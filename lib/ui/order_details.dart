@@ -4,10 +4,10 @@ class _DeliveryProgress extends StatelessWidget {
   const _DeliveryProgress(this.status);
   final String status;
   static const stages = [
-    'Pending',
-    'Preparing',
-    'Out for delivery',
-    'Delivered',
+    'Хүлээгдэж буй',
+    'Бэлтгэж байна',
+    'Хүргэлтэд гарсан',
+    'Хүргэгдсэн',
   ];
   static const codes = [
     'ORDER_STATUS_PENDING',
@@ -21,24 +21,65 @@ class _DeliveryProgress extends StatelessWidget {
     final stage = codes.indexOf(status);
     if (stage < 0) {
       final message = switch (status) {
-        'ORDER_STATUS_RETURNED' => 'Returned · Review and correct the order before sending it back to preparation.',
+        'ORDER_STATUS_RETURNED' =>
+          'Буцаагдсан · Захиалгаа шалгаж засаад дахин бэлтгэлд шилжүүлнэ үү.',
         'ORDER_STATUS_FAILED_DELIVERY' =>
-          'Delivery failed · Retry delivery or cancel the order.',
-        'ORDER_STATUS_CANCELLED' => 'Cancelled · Delivery stopped.',
-        _ => 'Delivery status unavailable',
+          'Хүргэлт амжилтгүй · Дахин хүргэх эсвэл захиалгыг цуцална уу.',
+        'ORDER_STATUS_CANCELLED' => 'Цуцлагдсан · Хүргэлт зогссон.',
+        _ => 'Хүргэлтийн төлөв тодорхойгүй',
       };
-      return Text(message, style: const TextStyle(fontWeight: FontWeight.w600));
+      return Row(
+        children: [
+          Icon(
+            status == 'ORDER_STATUS_RETURNED'
+                ? Icons.assignment_return_outlined
+                : Icons.info_outline,
+            color: warningInk,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: warningInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Step ${stage + 1} of 4 · ${stages[stage]}${stage < 3 ? '  →  Next: ${stages[stage + 1]}' : ''}',
+          '4 үе шатны ${stage + 1} · ${stages[stage]}${stage < 3 ? '  →  Дараагийн шат: ${stages[stage + 1]}' : ''}',
         ),
         const SizedBox(height: 6),
-        LinearProgressIndicator(
-          value: (stage + 1) / 4,
-          semanticsLabel: 'Delivery stage',
+        Semantics(
+          label: 'Хүргэлтийн 4 үе шатны ${stage + 1}',
+          child: Row(
+            children: List.generate(
+              stages.length,
+              (i) => Expanded(
+                child: Container(
+                  height: 5,
+                  margin: EdgeInsets.only(
+                    right: i == stages.length - 1 ? 0 : 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: i < stage
+                        ? aquaGlow
+                        : i == stage
+                        ? green
+                        : lineColor,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -64,12 +105,40 @@ class _OrderDetails extends StatefulWidget {
   State<_OrderDetails> createState() => _OrderDetailsState();
 }
 
+class _ReturnLine {
+  _ReturnLine(this.stock, this.quantity, this.price, this.taxShare);
+  factory _ReturnLine.fromOrder(Map<String, dynamic> row, bool vat) {
+    final gross =
+        _orderNumber(row['unit_price']) * _orderNumber(row['quantity']);
+    final share = gross > 0
+        ? _orderNumber(row['tax']) / gross
+        : (vat ? 1 / 11 : 0.0);
+    return _ReturnLine(
+      row,
+      row['quantity'].toString(),
+      row['unit_price'].toString(),
+      share,
+    );
+  }
+  final Map<String, dynamic> stock;
+  String quantity, price;
+  final double taxShare;
+  int revision = 0;
+  double get gross => _orderNumber(quantity) * _orderNumber(price);
+  double get tax => double.parse((gross * taxShare).toStringAsFixed(2));
+}
+
 class _OrderDetailsState extends State<_OrderDetails> {
   late bool editing = widget.startEditing;
   late final order = widget.order;
-  late final lines = List<Map<String, dynamic>>.from(order['items']);
-  late final quantities = lines.map((l) => l['quantity'].toString()).toList();
-  late final prices = lines.map((l) => l['unit_price'].toString()).toList();
+  late final original = List<Map<String, dynamic>>.from(order['items']);
+  late final vat =
+      _orderNumber(order['tax']) > 0 ||
+      ['true', '1'].contains(order['is_vat'].toString().toLowerCase());
+  late final lines = original
+      .map((r) => _ReturnLine.fromOrder(r, vat))
+      .toList();
+  bool loadingStock = false;
   late String note = order['note']?.toString() ?? '';
   bool saving = false;
   String? error;
@@ -77,17 +146,85 @@ class _OrderDetailsState extends State<_OrderDetails> {
   String get status => order['status_code']?.toString() ?? '';
   double get total {
     var result = _orderNumber(order['total_gross'] ?? order['total']);
-    for (var i = 0; i < lines.length; i++) {
-      result +=
-          _orderNumber(quantities[i]) * _orderNumber(prices[i]) -
-          _orderNumber(lines[i]['quantity']) *
-              _orderNumber(lines[i]['unit_price']);
+    for (final row in original) {
+      result -= _orderNumber(row['quantity']) * _orderNumber(row['unit_price']);
     }
-    return result;
+    return lines.fold(result, (sum, l) => sum + l.gross);
+  }
+
+  Future<void> addProduct() async {
+    final branch = order['branch_id']?.toString() ?? '';
+    if (loadingStock || saving || branch.isEmpty) return;
+    setState(() {
+      loadingStock = true;
+      error = null;
+    });
+    try {
+      final response = await widget.api.get(
+        '/order/get-available-stocks?branch_id=${Uri.encodeQueryComponent(branch)}',
+      );
+      if (!mounted) return;
+      final stocks = _asMapList(response)
+          .where(
+            (r) =>
+                _hasOrderIds(r) &&
+                (r['branch_id'] == null || r['branch_id'].toString() == branch),
+          )
+          .toList();
+      setState(() => loadingStock = false);
+      final stock = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (_) => _WarehouseSearch(
+          widget.api.token,
+          cachedStocks: stocks,
+          selectable: true,
+          orderBranchOnly: true,
+        ),
+      );
+      if (stock == null || !mounted) return;
+      final key = _stockLineKey(stock);
+      final existing = lines
+          .where((l) => _stockLineKey(l.stock) == key)
+          .firstOrNull;
+      final next = existing == null ? 1.0 : _orderNumber(existing.quantity) + 1;
+      setState(() {
+        if (existing != null) {
+          existing.quantity = next.toString();
+          existing.revision++;
+        } else {
+          final net = _orderNumber(
+            stock['unit_price'] ?? stock['base_unit_price'] ?? stock['price'],
+          );
+          final gross = vat ? net * 1.1 : net;
+          lines.add(
+            _ReturnLine(
+              {
+                ...stock,
+                'product_name': Product.fromApi(stock).name,
+                'lot_no': stock['lot_no'] ?? stock['lot_number'],
+                'variant_code': stock['barcode'] ?? stock['variant_code'],
+                'discount': 0,
+                'note': '',
+              },
+              '1',
+              gross.toStringAsFixed(2),
+              vat ? 1 / 11 : 0,
+            ),
+          );
+        }
+      });
+    } catch (e) {
+      if (mounted)
+        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => loadingStock = false);
+    }
   }
 
   Future<void> save() async {
     if (saving ||
+        lines.isEmpty ||
+        loadingStock ||
         status != 'ORDER_STATUS_RETURNED' ||
         !form.currentState!.validate())
       return;
@@ -100,29 +237,25 @@ class _OrderDetailsState extends State<_OrderDetails> {
       if (fresh['status_code'] != status ||
           jsonEncode(fresh) != jsonEncode(order)) {
         throw Exception(
-          'This order changed. Close and reopen it to review the latest version.',
+          'Захиалга өөрчлөгдсөн байна. Хаагаад дахин нээж шинэ мэдээллийг шалгана уу.',
         );
       }
       final items = <Map<String, dynamic>>[];
       var tax = _orderNumber(order['tax']);
-      for (var i = 0; i < lines.length; i++) {
-        final line = lines[i];
-        final qty = double.parse(quantities[i]);
-        final gross = double.parse(prices[i]);
-        final originalGross =
-            _orderNumber(line['unit_price']) * _orderNumber(line['quantity']);
-        final oldTax = _orderNumber(line['tax']);
-        final newTax = originalGross > 0
-            ? double.parse(
-                (qty * gross * oldTax / originalGross).toStringAsFixed(2),
-              )
-            : oldTax;
-        tax += newTax - oldTax;
+      for (final row in original) {
+        tax -= _orderNumber(row['tax']);
+      }
+      for (final draft in lines) {
+        final line = draft.stock;
+        final qty = double.parse(draft.quantity);
+        final gross = double.parse(draft.price);
+        final newTax = draft.tax;
+        tax += newTax;
         items.add({
           'productId': line['product_id'],
           'variantId': line['variant_id'],
           'warehouseId': line['warehouse_id'],
-          'inInvoiceId': line['in_invoice_id'],
+          'inInvoiceId': _orderInvoiceId(line),
           'quantity': qty,
           'grossUnitPrice': gross,
           'netUnitPrice': gross - newTax / qty,
@@ -163,26 +296,35 @@ class _OrderDetailsState extends State<_OrderDetails> {
   Widget numberField(int i, {required bool price}) => SizedBox(
     width: 150,
     child: TextFormField(
-      initialValue: price ? prices[i] : quantities[i],
+      key: ValueKey((lines[i], price, price ? 0 : lines[i].revision)),
+      initialValue: price ? lines[i].price : lines[i].quantity,
       enabled: !saving,
       decoration: InputDecoration(
-        labelText: price ? 'Unit price (₮)' : 'Quantity',
+        labelText: price
+            ? (vat ? 'НӨАТ-тай нэгж үнэ (₮)' : 'Нэгж үнэ (₮)')
+            : 'Тоо хэмжээ',
       ),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       validator: (text) {
         final n = double.tryParse(text ?? '');
         if (n == null || !n.isFinite || n < 0 || (!price && n == 0))
-          return 'Enter a valid amount';
+          return 'Зөв тоон утга оруулна уу';
         return null;
       },
-      onChanged: (v) => setState(() => (price ? prices : quantities)[i] = v),
+      onChanged: (v) => setState(() {
+        if (price) {
+          lines[i].price = v;
+        } else {
+          lines[i].quantity = v;
+        }
+      }),
     ),
   );
 
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
-      '${editing ? 'Edit returned order' : 'Order details'} · ${order['invoice_number'] ?? widget.id}',
+      '${editing ? 'Буцаагдсан захиалгыг засах' : 'Захиалгын дэлгэрэнгүй'} · ${order['invoice_number'] ?? widget.id}',
     ),
     content: SizedBox(
       width: 640,
@@ -202,24 +344,37 @@ class _OrderDetailsState extends State<_OrderDetails> {
                 ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
               ),
               Text(
-                'Invoice ${_displayApiDate(order['invoice_date'])}   Due ${_displayApiDate(order['due_date'])}',
+                'Баримтын огноо: ${_displayApiDate(order['invoice_date'])}   Төлөх огноо: ${_displayApiDate(order['due_date'])}',
               ),
-              if (lines.isEmpty) const Text('No order items.'),
+              if (editing)
+                OutlinedButton.icon(
+                  onPressed:
+                      saving || loadingStock || order['branch_id'] == null
+                      ? null
+                      : addProduct,
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: const Text('Бараа нэмэх'),
+                ),
+              if (loadingStock) const LinearProgressIndicator(),
+              if (lines.isEmpty) const Text('Захиалгад бараа байхгүй.'),
               for (var i = 0; i < lines.length; i++) ...[
                 const Divider(height: 24),
                 Text(
-                  (lines[i]['product_name'] ?? lines[i]['name'] ?? 'Product')
+                  (lines[i].stock['product_name'] ??
+                          lines[i].stock['name'] ??
+                          'Бараа')
                       .toString(),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 Text(
                   [
-                    lines[i]['variant_name'],
-                    lines[i]['variant_code'],
-                    lines[i]['warehouse_name'],
-                    if (lines[i]['lot_no'] != null) 'Lot ${lines[i]['lot_no']}',
-                    if (lines[i]['expiration_date'] != null)
-                      'Expires ${_displayApiDate(lines[i]['expiration_date'])}',
+                    lines[i].stock['variant_name'],
+                    lines[i].stock['variant_code'],
+                    lines[i].stock['warehouse_name'],
+                    if (lines[i].stock['lot_no'] != null)
+                      'Лот: ${lines[i].stock['lot_no']}',
+                    if (lines[i].stock['expiration_date'] != null)
+                      'Дуусах: ${_displayApiDate(lines[i].stock['expiration_date'])}',
                   ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
                 ),
                 if (editing)
@@ -229,11 +384,18 @@ class _OrderDetailsState extends State<_OrderDetails> {
                     children: [
                       numberField(i, price: false),
                       numberField(i, price: true),
+                      TextButton.icon(
+                        onPressed: saving || loadingStock
+                            ? null
+                            : () => setState(() => lines.removeAt(i)),
+                        icon: const Icon(Icons.remove_circle_outline),
+                        label: const Text('Мөр хасах'),
+                      ),
                     ],
                   )
                 else
                   Text(
-                    '${quantities[i]} × ${_orderMoney(_orderNumber(prices[i]))}',
+                    '${lines[i].quantity} × ${_orderMoney(_orderNumber(lines[i].price))}',
                   ),
               ],
               const Divider(height: 24),
@@ -241,14 +403,16 @@ class _OrderDetailsState extends State<_OrderDetails> {
                 TextFormField(
                   initialValue: note,
                   enabled: !saving,
-                  decoration: const InputDecoration(labelText: 'Order note'),
+                  decoration: const InputDecoration(
+                    labelText: 'Захиалгын тэмдэглэл',
+                  ),
                   onChanged: (v) => note = v,
                 )
               else if (note.isNotEmpty)
                 Text(note),
               const SizedBox(height: 12),
               Text(
-                'Order total  ${_orderMoney(total)}',
+                'Захиалгын нийт дүн  ${_orderMoney(total)}',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               if (error != null)
@@ -265,16 +429,18 @@ class _OrderDetailsState extends State<_OrderDetails> {
     actions: [
       TextButton(
         onPressed: saving ? null : () => Navigator.pop(context),
-        child: Text(editing ? 'Cancel' : 'Close'),
+        child: Text(editing ? 'Болих' : 'Хаах'),
       ),
       if (status == 'ORDER_STATUS_RETURNED')
         FilledButton(
-          onPressed: saving
+          onPressed: saving || loadingStock || (editing && lines.isEmpty)
               ? null
               : editing
               ? save
               : () => setState(() => editing = true),
-          child: Text(editing ? 'Save changes' : 'Edit returned order'),
+          child: Text(
+            editing ? 'Өөрчлөлт хадгалах' : 'Буцаагдсан захиалгыг засах',
+          ),
         ),
     ],
   );

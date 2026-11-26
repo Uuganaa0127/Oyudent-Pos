@@ -3,10 +3,12 @@ part of '../main.dart';
 class PosShell extends StatefulWidget {
   final String initialToken;
   final String userName;
+  final String? accountId;
   const PosShell({
     super.key,
+    this.accountId,
     this.initialToken = '',
-    this.userName = 'Oyudent user',
+    this.userName = 'Оюудентийн хэрэглэгч',
   });
   @override
   State<PosShell> createState() => _PosShellState();
@@ -15,9 +17,23 @@ class PosShell extends StatefulWidget {
 class _PosShellState extends State<PosShell> {
   static const lowStockThreshold = 5;
   OyudentApi get _api => OyudentApi(apiToken);
+  void _resetSaleSearch() {
+    searchController.clear();
+    setState(() => searchQuery = '');
+  }
+
+  _PosRelease? availableUpdate;
   int page = 0;
+  final scanFocus = FocusNode();
+  late String? activeDraftUser = widget.accountId;
+  bool draftReady = false, recoveredDraft = false;
+  void _editCart(VoidCallback change) {
+    setState(change);
+    _saveDraft();
+  }
+
   String selectedCompany = 'Oyudent';
-  String selectedCategory = 'All items';
+  String selectedCategory = 'Бүх бараа';
   String searchQuery = '';
   bool withVat = true;
   bool apiBusy = false;
@@ -37,6 +53,32 @@ class _PosShellState extends State<PosShell> {
   final searchController = TextEditingController();
   final Map<int, int> cart = {};
   final Map<int, String> lineNotes = {};
+  final Map<int, double> salePrices = {};
+
+  double _salePrice(int index) =>
+      salePrices[index] ?? products[index].price.toDouble();
+
+  void _clearCart() {
+    cart.clear();
+    lineNotes.clear();
+    salePrices.clear();
+  }
+
+  Future<void> _editSalePrice(int index) async {
+    final product = products[index];
+    final price = await showDialog<double>(
+      context: context,
+      builder: (_) =>
+          _SalePriceDialog(product: product, price: _salePrice(index)),
+    );
+    if (price == null ||
+        !mounted ||
+        !cart.containsKey(index) ||
+        !identical(product, products[index]))
+      return;
+    _editCart(() => salePrices[index] = price);
+  }
+
   final vatAccountController = TextEditingController();
   final noVatAccountController = TextEditingController();
   DateTime invoiceDate = DateTime.now();
@@ -48,6 +90,13 @@ class _PosShellState extends State<PosShell> {
   @override
   void initState() {
     super.initState();
+    noteController.addListener(_saveDraft);
+    if (Platform.isMacOS || Platform.isWindows) {
+      _checkPosRelease().then((release) {
+        if (mounted && release.installer != null)
+          setState(() => availableUpdate = release);
+      }, onError: (Object _) {});
+    }
     apiToken = widget.initialToken;
     if (apiToken.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -59,10 +108,10 @@ class _PosShellState extends State<PosShell> {
   final demoProducts = const [
     Product(
       'Americano',
-      'Coffee · Hot',
+      'Кофе · Халуун',
       6500,
       '☕',
-      Color(0xFFF5E9DF),
+      warningSurface,
       reference: 'REF-10001',
       lotNumber: 'LOT-2611-01',
       barcode: '10001001',
@@ -71,10 +120,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Cappuccino',
-      'Coffee · Hot',
+      'Кофе · Халуун',
       8500,
       '🥛',
-      Color(0xFFE9EFE4),
+      deepSpaceMid,
       reference: 'REF-10002',
       lotNumber: 'LOT-2611-02',
       barcode: '10001002',
@@ -83,10 +132,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Iced latte',
-      'Coffee · Cold',
+      'Кофе · Хүйтэн',
       9500,
       '🧋',
-      Color(0xFFE6EDF4),
+      deepSpaceMid,
       reference: 'REF-10003',
       lotNumber: 'LOT-2611-03',
       barcode: '10001003',
@@ -95,10 +144,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Blueberry muffin',
-      'Bakery',
+      'Нарийн боов',
       7000,
       '🫐',
-      Color(0xFFF2E9F0),
+      errorSurface,
       reference: 'REF-20001',
       lotNumber: 'LOT-2611-04',
       barcode: '20001001',
@@ -107,10 +156,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Matcha latte',
-      'Tea · Cold',
+      'Цай · Хүйтэн',
       11000,
       '🍵',
-      Color(0xFFE7F0E1),
+      activeSurface,
       reference: 'REF-30001',
       lotNumber: 'LOT-2611-05',
       barcode: '30001001',
@@ -119,10 +168,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Butter croissant',
-      'Bakery',
+      'Нарийн боов',
       7500,
       '🥐',
-      Color(0xFFF7EFDE),
+      warningSurface,
       reference: 'REF-20002',
       lotNumber: 'LOT-2611-06',
       barcode: '20001002',
@@ -131,10 +180,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Flat white',
-      'Coffee · Hot',
+      'Кофе · Халуун',
       8000,
       '☕',
-      Color(0xFFF2E7DD),
+      deepSpaceMid,
       reference: 'REF-10004',
       lotNumber: 'LOT-2611-07',
       barcode: '10001004',
@@ -143,10 +192,10 @@ class _PosShellState extends State<PosShell> {
     ),
     Product(
       'Lemon tea',
-      'Tea · Hot',
+      'Цай · Халуун',
       6000,
       '🍋',
-      Color(0xFFF3F1DB),
+      activeSurface,
       reference: 'REF-30002',
       lotNumber: 'LOT-2611-08',
       barcode: '30001002',
@@ -155,13 +204,27 @@ class _PosShellState extends State<PosShell> {
     ),
   ];
   List<Product> get products => apiProducts ?? demoProducts;
+  List<Product>? _groupedSource;
+  List<_ProductGroup> _groups = [];
+  List<_ProductGroup> get productGroups {
+    if (!identical(_groupedSource, products)) {
+      _groupedSource = products;
+      _groups = _ProductGroup.byProduct(products);
+    }
+    return _groups;
+  }
+
+  num _groupStock(_ProductGroup group) => group.product.apiStock == null
+      ? _stockFor(group.product)
+      : group.branchQuantity;
+
   List<MapEntry<String, String>> get categoryOptions {
     if (apiProducts == null) {
       return const [
-        MapEntry('All items', 'All items'),
-        MapEntry('Coffee', 'Coffee'),
-        MapEntry('Tea', 'Tea'),
-        MapEntry('Bakery', 'Bakery'),
+        MapEntry('Бүх бараа', 'Бүх бараа'),
+        MapEntry('Кофе', 'Кофе'),
+        MapEntry('Цай', 'Цай'),
+        MapEntry('Нарийн боов', 'Нарийн боов'),
       ];
     }
     final options = <MapEntry<String, String>>[];
@@ -193,12 +256,17 @@ class _PosShellState extends State<PosShell> {
         }
       }
     }
-    return [const MapEntry('All items', 'All items'), ...options];
+    return [const MapEntry('Бүх бараа', 'Бүх бараа'), ...options];
   }
 
   double get total =>
-      cart.entries.fold(0, (sum, e) => sum + products[e.key].price * e.value);
-  double get vat => withVat ? total * .1 : 0;
+      cart.entries.fold(0, (sum, e) => sum + _salePrice(e.key) * e.value);
+  double _lineVat(int index, int quantity) =>
+      double.parse((_salePrice(index) * quantity * .1).toStringAsFixed(2));
+  double _taxFor(bool includeVat) => includeVat
+      ? cart.entries.fold<double>(0, (sum, e) => sum + _lineVat(e.key, e.value))
+      : 0;
+  double get vat => _taxFor(withVat);
   String get currentWarehouse {
     final branch = apiBranches.cast<Map<String, dynamic>?>().firstWhere(
       (b) => b?['id']?.toString() == selectedBranchId,
@@ -206,8 +274,8 @@ class _PosShellState extends State<PosShell> {
     );
     if (branch != null) return _refName(branch);
     return selectedCompany == 'Centech'
-        ? 'Centech Central Warehouse'
-        : 'Oyudent Main Warehouse';
+        ? 'Сентекийн төв агуулах'
+        : 'Оюудентийн үндсэн агуулах';
   }
 
   String get currentBusinessName {
@@ -225,9 +293,9 @@ class _PosShellState extends State<PosShell> {
   }
 
   bool get isApiConnected => apiToken.isNotEmpty && apiProducts != null;
-  int _stockFor(Product product) {
+  num _stockFor(Product product) {
     if (product.apiStock != null) {
-      return _asInt(product.apiStock!['quantity']);
+      return product.oyudentStock;
     }
     if (apiProducts != null) return 0;
     final index = products.indexOf(product);
@@ -237,12 +305,8 @@ class _PosShellState extends State<PosShell> {
     return baseStock + (stockAdjustments[selectedCompany]?[index] ?? 0);
   }
 
-  List<Product> get lowStockProducts => products
-      .where(
-        (product) =>
-            (apiProducts == null || product.apiStock != null) &&
-            _stockFor(product) <= lowStockThreshold,
-      )
+  List<_ProductGroup> get lowStockProducts => productGroups
+      .where((group) => _groupStock(group) <= lowStockThreshold)
       .toList();
 
   void _selectCompany(String? company) {
@@ -255,7 +319,7 @@ class _PosShellState extends State<PosShell> {
     final token = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Connect to Oyudent'),
+        title: const Text('Оюудентийн системд холбогдох'),
         content: SizedBox(
           width: 410,
           child: Column(
@@ -263,21 +327,21 @@ class _PosShellState extends State<PosShell> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Paste an Oyudent API Bearer token to load branches, companies, warehouse stock, and prices.',
+                'Салбар, байгууллага, үлдэгдэл, үнийг ачаалахын тулд хандалтын токеноо оруулна уу.',
               ),
               const SizedBox(height: 14),
               TextField(
                 controller: controller,
                 obscureText: true,
                 decoration: const InputDecoration(
-                  labelText: 'API access token',
-                  hintText: 'Bearer token',
+                  labelText: 'API хандалтын токен',
+                  hintText: 'Хандалтын токен',
                   prefixIcon: Icon(Icons.lock_outline),
                 ),
               ),
               const SizedBox(height: 8),
               const Text(
-                'The token is kept only in memory while this app is open.',
+                'Токен зөвхөн апп нээлттэй үед санах ойд байна.',
                 style: TextStyle(color: muted, fontSize: 11),
               ),
             ],
@@ -286,23 +350,28 @@ class _PosShellState extends State<PosShell> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: const Text('Болих'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, controller.text.trim()),
             style: FilledButton.styleFrom(backgroundColor: green),
-            child: const Text('Connect'),
+            child: const Text('Холбогдох'),
           ),
         ],
       ),
     );
     controller.dispose();
     if (token == null || token.isEmpty) return;
+    _saveDraft();
+    draftReady = false;
+    activeDraftUser = null;
     await _connectApi(token);
   }
 
   Future<void> _connectApi(String token) async {
+    draftReady = false;
     setState(() {
+      _clearCart();
       apiToken = token;
       apiProducts = null;
       apiBranches = [];
@@ -332,14 +401,19 @@ class _PosShellState extends State<PosShell> {
       selectedBranchId ??= apiBranches.isEmpty
           ? null
           : apiBranches.first['id']?.toString();
-      selectedCategory = 'All items';
-      if (selectedBranchId != null) await _loadApiStock();
+      selectedCategory = 'Бүх бараа';
+      if (selectedBranchId != null) {
+        await _loadApiStock();
+        if (mounted) await _offerDraft();
+      }
       if (mounted) setState(() {});
     } catch (error) {
       if (mounted) {
         setState(() => apiError = '$error');
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not connect to Oyudent: $error')),
+          SnackBar(
+            content: Text('Оюудентийн системд холбогдож чадсангүй: $error'),
+          ),
         );
       }
     } finally {
@@ -348,14 +422,23 @@ class _PosShellState extends State<PosShell> {
   }
 
   Widget _profileMenu({required Widget child}) => PopupMenuButton<String>(
-    tooltip: 'Profile',
+    tooltip: 'Хэрэглэгчийн мэдээлэл',
     onSelected: (value) {
       if (value == 'sign_out') _signOut();
+      if (value == 'update') _showPosUpdate(context);
     },
     itemBuilder: (context) => [
       PopupMenuItem<String>(
         enabled: false,
-        child: Text('Signed in as $userName'),
+        child: Text('Нэвтэрсэн хэрэглэгч: $userName'),
+      ),
+      const PopupMenuItem<String>(
+        value: 'update',
+        child: ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.download_outlined),
+          title: Text('Шинэчлэлт шалгах'),
+        ),
       ),
       const PopupMenuDivider(),
       const PopupMenuItem<String>(
@@ -364,7 +447,7 @@ class _PosShellState extends State<PosShell> {
           children: [
             Icon(Icons.logout, size: 18),
             SizedBox(width: 10),
-            Text('Sign out'),
+            Text('Гарах'),
           ],
         ),
       ),
@@ -373,6 +456,8 @@ class _PosShellState extends State<PosShell> {
   );
 
   void _signOut() {
+    _saveDraft();
+    draftReady = false;
     apiToken = '';
     apiProducts = null;
     apiBranches.clear();
@@ -380,8 +465,7 @@ class _PosShellState extends State<PosShell> {
     apiCategories.clear();
     apiCatalog.clear();
     apiStockRows.clear();
-    cart.clear();
-    lineNotes.clear();
+    _clearCart();
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginPage()),
       (_) => false,
@@ -397,7 +481,7 @@ class _PosShellState extends State<PosShell> {
     );
     apiStockRows = _asMapList(response['data']);
     _rebuildApiProducts();
-    cart.clear();
+    _clearCart();
   }
 
   void _rebuildApiProducts() {
@@ -425,33 +509,68 @@ class _PosShellState extends State<PosShell> {
 
   Future<void> _refreshProductsWithoutClearingCart() async {
     if (apiToken.isEmpty) return;
-    final previous = <String, int>{};
-    final previousNotes = <String, String>{};
-    for (final entry in cart.entries) {
-      final product = products[entry.key];
-      final key = '${product.reference}|${product.barcode}';
-      previous[key] = entry.value;
-      final note = lineNotes[entry.key];
-      if (note != null) previousNotes[key] = note;
-    }
+    final branch = selectedBranchId;
+    final token = apiToken;
     final results = await Future.wait([
       _apiGet('/product/list?no_paginate=1&sort=-created_at,-id'),
       if (selectedBranchId != null)
         _apiGet('/order/get-available-stocks?branch_id=$selectedBranchId'),
     ]);
+    if (!mounted || selectedBranchId != branch || apiToken != token) return;
     apiCatalog = _asMapList(results.first);
     if (selectedBranchId != null && results.length > 1) {
-      apiStockRows = _asMapList(results[1]['data']);
+      _replaceStockRows(_asMapList(results[1]));
+    } else {
+      _replaceStockRows(apiStockRows);
     }
+  }
+
+  bool _showReceivedStock(String branch, List<Map<String, dynamic>> rows) {
+    if (!mounted || apiBusy) return false;
+    if (branch != selectedBranchId) {
+      if (cart.isNotEmpty ||
+          !apiBranches.any((b) => b['id']?.toString() == branch))
+        return false;
+      draftReady = false;
+      recoveredDraft = false;
+      selectedBranchId = branch;
+      branchPickerRevision++;
+      selectedCategory = 'Бүх бараа';
+      searchController.clear();
+      searchQuery = '';
+    }
+    _replaceStockRows(rows);
+    if (!draftReady)
+      _offerDraft().then((_) {
+        if (mounted) setState(() {});
+      });
+    return true;
+  }
+
+  void _replaceStockRows(List<Map<String, dynamic>> rows) {
+    final previous = <String, int>{};
+    final previousNotes = <String, String>{};
+    final previousPrices = <String, double>{};
+    for (final entry in cart.entries) {
+      final product = products[entry.key];
+      final key = _stockLineKey(product.apiStock ?? {});
+      previous[key] = entry.value;
+      final price = salePrices[entry.key];
+      if (price != null) previousPrices[key] = price;
+      final note = lineNotes[entry.key];
+      if (note != null) previousNotes[key] = note;
+    }
+    apiStockRows = rows;
     _rebuildApiProducts();
-    cart.clear();
-    lineNotes.clear();
+    _clearCart();
     for (var index = 0; index < products.length; index++) {
       final product = products[index];
-      final key = '${product.reference}|${product.barcode}';
-      final quantity = previous[key];
+      final key = _stockLineKey(product.apiStock ?? {});
+      final quantity = previous.remove(key);
       if (quantity != null) {
         cart[index] = quantity;
+        final price = previousPrices[key];
+        if (price != null) salePrices[index] = price;
         final note = previousNotes[key];
         if (note != null) lineNotes[index] = note;
       }
@@ -466,18 +585,18 @@ class _PosShellState extends State<PosShell> {
       final clearCurrentOrder = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Switch branch?'),
+          title: const Text('Салбар солих уу?'),
           content: const Text(
-            'Changing branch clears the current order so items from different warehouses are not mixed.',
+            'Өөр агуулахын бараа холилдохоос сэргийлж одоогийн захиалгыг цэвэрлэнэ.',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Keep current order'),
+              child: const Text('Захиалгаа үргэлжлүүлэх'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Switch branch'),
+              child: const Text('Салбар солих'),
             ),
           ],
         ),
@@ -487,6 +606,8 @@ class _PosShellState extends State<PosShell> {
         return;
       }
     }
+    _saveDraft();
+    draftReady = false;
     setState(() {
       selectedBranchId = id;
       apiBusy = true;
@@ -494,21 +615,26 @@ class _PosShellState extends State<PosShell> {
     });
     try {
       await _loadApiStock();
+      noteController.clear();
+      invoiceDate = DateTime.now();
+      if (mounted) await _offerDraft();
     } catch (error) {
       if (mounted) {
         setState(() {
           selectedBranchId = previousBranchId;
+          draftReady = true;
           apiError = '$error';
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load this branch: $error')),
+          SnackBar(
+            content: Text('Салбарын мэдээллийг ачаалж чадсангүй: $error'),
+          ),
         );
       }
     }
     if (mounted) {
       setState(() {
         apiBusy = false;
-        if (selectedBranchId == id) lineNotes.clear();
       });
     }
   }
@@ -521,7 +647,7 @@ class _PosShellState extends State<PosShell> {
       lastDate: DateTime(2100),
     );
     if (selected != null) {
-      setState(
+      _editCart(
         () => invoiceDate = DateTime(
           selected.year,
           selected.month,
@@ -537,20 +663,22 @@ class _PosShellState extends State<PosShell> {
     required bool includeVat,
   }) async {
     if (selectedBranchId == null || selectedApiCompanyId == null) {
-      throw Exception('Select a branch and company before saving the order.');
+      throw Exception(
+        'Захиалгаа хадгалахаас өмнө салбар, байгууллага сонгоно уу.',
+      );
     }
     final items = cart.entries.map((entry) {
       final product = products[entry.key];
       final stock = product.apiStock;
-      if (stock == null)
-        throw Exception('Refresh live stock before placing this order.');
-      final netPrice = product.price.toDouble();
-      final lineVat = includeVat ? netPrice * .1 * entry.value : 0.0;
+      if (!_hasOrderIds(stock))
+        throw Exception('Барааны хувилбар, агуулахыг сонгоно уу.');
+      final netPrice = _salePrice(entry.key);
+      final lineVat = includeVat ? _lineVat(entry.key, entry.value) : 0.0;
       return {
-        'productId': stock['product_id'],
+        'productId': stock!['product_id'],
         'variantId': stock['variant_id'],
         'warehouseId': stock['warehouse_id'],
-        'inInvoiceId': stock['in_invoice_id'],
+        'inInvoiceId': _orderInvoiceId(stock),
         'netUnitPrice': netPrice,
         'grossUnitPrice': netPrice + (includeVat ? netPrice * .1 : 0),
         'quantity': entry.value,
@@ -559,7 +687,7 @@ class _PosShellState extends State<PosShell> {
         'note': lineNotes[entry.key] ?? '',
       };
     }).toList();
-    final invoiceTax = includeVat ? total * .1 : 0.0;
+    final invoiceTax = _taxFor(includeVat);
     final generatedInvoiceNumber = await _nextOutgoingInvoiceNumber(
       invoiceDate,
     );
@@ -583,10 +711,10 @@ class _PosShellState extends State<PosShell> {
       'loanStart': '',
     };
     final decoded = await _api.post('/order/', orderBody);
+    recoveredDraft = false;
     decoded['_generatedInvoiceNumber'] = generatedInvoiceNumber;
     setState(() {
-      cart.clear();
-      lineNotes.clear();
+      _clearCart();
       noteController.clear();
     });
     try {
@@ -595,7 +723,9 @@ class _PosShellState extends State<PosShell> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Invoice saved; stock refresh failed: $error'),
+            content: Text(
+              'Баримт хадгалагдсан боловч үлдэгдлийг шинэчилж чадсангүй: $error',
+            ),
           ),
         );
       }
@@ -623,111 +753,86 @@ class _PosShellState extends State<PosShell> {
     return '$datePrefix-001/$serial/01';
   }
 
-  Future<void> _showAddCompanyDialog() async {
-    final registerController = TextEditingController();
-    final nameController = TextEditingController();
-    final addressController = TextEditingController();
-    final phoneController = TextEditingController();
-    final emailController = TextEditingController();
-    var isPerson = false;
-    var allowLoan = true;
-    final values = await showDialog<Map<String, dynamic>>(
+  Future<void> _pickCompany() async {
+    var query = '';
+    final id = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add new company'),
-          content: SizedBox(
-            width: 430,
-            child: SingleChildScrollView(
+        builder: (context, update) {
+          final matches = apiCompanies
+              .where(
+                (company) =>
+                    company['id'] != null &&
+                    (_refName(company).toLowerCase().contains(query) ||
+                        (company['register_number'] ??
+                                company['registerNumber'] ??
+                                '')
+                            .toString()
+                            .toLowerCase()
+                            .contains(query)),
+              )
+              .toList();
+          return AlertDialog(
+            title: const Text('Байгууллага сонгох'),
+            content: SizedBox(
+              width: 430,
+              height: 360,
               child: Column(
-                mainAxisSize: MainAxisSize.min,
                 children: [
                   TextField(
-                    controller: registerController,
-                    decoration: const InputDecoration(
-                      labelText: 'Register number',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(
-                      labelText: 'Company name *',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: addressController,
-                    decoration: const InputDecoration(labelText: 'Address'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: phoneController,
-                    decoration: const InputDecoration(
-                      labelText: 'Contact phone',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: emailController,
-                    decoration: const InputDecoration(
-                      labelText: 'Email (optional)',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Individual customer'),
-                    value: isPerson,
+                    autofocus: true,
                     onChanged: (value) =>
-                        setDialogState(() => isPerson = value ?? false),
+                        update(() => query = value.trim().toLowerCase()),
+                    decoration: const InputDecoration(
+                      labelText: 'Нэр эсвэл регистрээр хайх',
+                      prefixIcon: Icon(Icons.search),
+                    ),
                   ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Allow credit sales'),
-                    value: allowLoan,
-                    onChanged: (value) =>
-                        setDialogState(() => allowLoan = value ?? false),
+                  Expanded(
+                    child: matches.isEmpty
+                        ? const Center(child: Text('Байгууллага олдсонгүй.'))
+                        : ListView.builder(
+                            itemCount: matches.length,
+                            itemBuilder: (context, index) {
+                              final row = matches[index];
+                              final id = row['id'].toString();
+                              final register =
+                                  (row['register_number'] ??
+                                          row['registerNumber'] ??
+                                          '')
+                                      .toString();
+                              return ListTile(
+                                title: Text(_refName(row)),
+                                subtitle: register.isEmpty
+                                    ? null
+                                    : Text(register),
+                                selected: id == selectedApiCompanyId,
+                                onTap: () => Navigator.pop(context, id),
+                              );
+                            },
+                          ),
                   ),
                 ],
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (nameController.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Company name is required.')),
-                  );
-                  return;
-                }
-                Navigator.pop(context, {
-                  'register_number': registerController.text.trim(),
-                  'name': nameController.text.trim(),
-                  'address': addressController.text.trim(),
-                  'contact_phone_number': phoneController.text.trim(),
-                  'email': emailController.text.trim(),
-                  'is_person': isPerson,
-                  'is_loan': allowLoan,
-                });
-              },
-              style: FilledButton.styleFrom(backgroundColor: green),
-              child: const Text('Save company'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Болих'),
+              ),
+            ],
+          );
+        },
       ),
     );
-    registerController.dispose();
-    nameController.dispose();
-    addressController.dispose();
-    phoneController.dispose();
-    emailController.dispose();
+    if (id != null && mounted) _editCart(() => selectedApiCompanyId = id);
+  }
+
+  Future<void> _showAddCompanyDialog() async {
+    final values = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _CompanyForm(api: _api),
+    );
     if (values == null || !mounted) return;
 
     setState(() => apiBusy = true);
@@ -743,18 +848,18 @@ class _PosShellState extends State<PosShell> {
             _refName(company).toLowerCase() == companyName?.toLowerCase();
       }).firstOrNull;
       if (mounted) {
-        setState(() {
+        _editCart(() {
           apiCompanies = companies;
           selectedApiCompanyId = match?['id']?.toString() ?? createdId;
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Company "$companyName" added.')),
+          SnackBar(content: Text('«$companyName» байгууллагыг нэмлээ.')),
         );
       }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not add company: $error')),
+          SnackBar(content: Text('Байгууллага нэмж чадсангүй: $error')),
         );
       }
     } finally {
@@ -763,78 +868,83 @@ class _PosShellState extends State<PosShell> {
   }
 
   void _showLowStockDetails() {
+    final groups = lowStockProducts;
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Low stock · $currentWarehouse'),
+        title: Text('Үлдэгдэл багатай бараа · $currentWarehouse'),
         content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: lowStockProducts
-                .map(
-                  (product) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        Expanded(child: Text(product.name)),
-                        Text(
-                          '${_stockFor(product)} left',
-                          style: const TextStyle(
-                            color: Color(0xFFB45309),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-                .toList(),
+          width: 420,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: groups.length,
+            itemBuilder: (_, i) => ListTile(
+              title: Text(groups[i].product.name),
+              trailing: Text('Үлдэгдэл: ${_stockText(_groupStock(groups[i]))}'),
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            child: const Text('Хаах'),
           ),
         ],
       ),
     );
   }
 
-  List<Product> get visibleProducts => products.where((product) {
-    final matchesQuery =
-        searchQuery.isEmpty ||
-        product.searchText.contains(searchQuery.toLowerCase());
-    final matchesCategory =
-        selectedCategory == 'All items' ||
-        product.categoryCode == selectedCategory ||
-        product.categoryName.toLowerCase() == selectedCategory.toLowerCase() ||
-        (apiProducts == null &&
-            product.detail.toLowerCase().contains(
-              selectedCategory.toLowerCase(),
-            ));
-    return matchesQuery && matchesCategory;
-  }).toList();
+  List<_ProductGroup> get visibleGroups {
+    final query = searchQuery.toLowerCase();
+    return productGroups.where((group) {
+      final p = group.product;
+      return (selectedCategory == 'Бүх бараа' ||
+              p.categoryCode == selectedCategory ||
+              p.categoryName.toLowerCase() == selectedCategory.toLowerCase() ||
+              (apiProducts == null &&
+                  p.detail.toLowerCase().contains(
+                    selectedCategory.toLowerCase(),
+                  ))) &&
+          group.matches(query);
+    }).toList();
+  }
+
+  Future<void> _chooseSaleLine(_ProductGroup group) async {
+    if (apiBusy) return;
+    final options = group.choices(searchQuery.toLowerCase());
+    final product = options.length == 1
+        ? options.single
+        : await showDialog<Product>(
+            context: context,
+            builder: (_) => _StockOptions(
+              group: group,
+              query: searchQuery,
+              stockFor: _stockFor,
+            ),
+          );
+    if (mounted && product != null && products.contains(product))
+      _addToCart(product);
+  }
+
   int get count => cart.values.fold(0, (a, b) => a + b);
 
   void _addToCart(Product product) {
     final productIndex = products.indexOf(product);
-    final alreadyInCart = cart[productIndex] ?? 0;
-    if (alreadyInCart >= _stockFor(product)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No more ${product.name} left in $currentWarehouse.'),
-        ),
+    if (apiBusy || productIndex < 0) return;
+    if (isApiConnected && !_hasOrderIds(product.apiStock)) {
+      _notice(
+        context,
+        'Энэ бараанд захиалж болох хувилбар, агуулах бүртгэгдээгүй байна.',
+        failed: true,
       );
       return;
     }
-    setState(() => cart[productIndex] = alreadyInCart + 1);
+    _editCart(() => cart[productIndex] = (cart[productIndex] ?? 0) + 1);
   }
 
   @override
   void dispose() {
+    scanFocus.dispose();
     searchController.dispose();
     noteController.dispose();
     vatAccountController.dispose();
@@ -842,251 +952,338 @@ class _PosShellState extends State<PosShell> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Row(
-      children: [
-        Container(
-          width: 220,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [deepSpace, deepSpaceMid, Color(0xFF102D3B)],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Color(0x220A1424),
-                blurRadius: 24,
-                offset: Offset(8, 0),
-              ),
-            ],
+  Widget _sidebar(BuildContext context, {required bool drawer}) {
+    void selectPage(int next) {
+      if (drawer) Navigator.pop(context);
+      setState(() => page = next);
+    }
+
+    return Container(
+      width: 220,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [deepSpace, deepSpaceMid, inputSurface],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x220A1424),
+            blurRadius: 24,
+            offset: Offset(8, 0),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(22, 26, 16, 34),
-                child: _Brand(inverse: true),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 15),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (apiBranches.isEmpty) ...[
-                      const Text(
-                        'COMPANY',
-                        style: TextStyle(
-                          color: Color(0xFF93B0A0),
-                          fontSize: 9,
-                          letterSpacing: 1.3,
-                          fontWeight: FontWeight.w700,
-                        ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(22, 26, 16, 34),
+            child: _Brand(),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (apiBranches.isEmpty) ...[
+                  const Text(
+                    'БАЙГУУЛЛАГА',
+                    style: TextStyle(
+                      color: aquaGlow,
+                      fontSize: 9,
+                      letterSpacing: 1.3,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _ReferenceDropdown(
+                    initialValue: selectedCompany,
+                    dropdownColor: deepSpaceMid,
+                    style: const TextStyle(color: ink, fontSize: 12),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: panelColor,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
                       ),
-                      const SizedBox(height: 6),
-                      _ReferenceDropdown(
-                        initialValue: selectedCompany,
-                        dropdownColor: deepSpaceMid,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                        ),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: Colors.white.withValues(alpha: .08),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 3,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(9),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                        items: ['Oyudent', 'Centech']
-                            .map(
-                              (name) => DropdownMenuItem(
-                                value: name,
-                                child: Text(name),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: count == 0 ? _selectCompany : null,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide.none,
                       ),
-                      if (count > 0)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 5),
-                          child: Text(
-                            'Finish current sale to switch',
-                            style: TextStyle(
-                              color: Color(0xFFAFC4B6),
-                              fontSize: 8,
+                    ),
+                    items: ['Oyudent', 'Centech']
+                        .map(
+                          (name) =>
+                              DropdownMenuItem(value: name, child: Text(name)),
+                        )
+                        .toList(),
+                    onChanged: count == 0 ? _selectCompany : null,
+                  ),
+                  if (count > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 5),
+                      child: Text(
+                        'Солихын өмнө захиалгаа дуусгана уу',
+                        style: TextStyle(color: muted, fontSize: 8),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  Text(
+                    currentWarehouse,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, fontSize: 9),
+                  ),
+                ],
+                if (apiBranches.isNotEmpty) ...[
+                  const Text(
+                    'САЛБАР / АГУУЛАХ',
+                    style: TextStyle(
+                      color: aquaGlow,
+                      fontSize: 9,
+                      letterSpacing: 1.1,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  _ReferenceDropdown(
+                    key: ValueKey('$selectedBranchId:$branchPickerRevision'),
+                    initialValue: selectedBranchId,
+                    dropdownColor: deepSpaceMid,
+                    style: const TextStyle(color: ink, fontSize: 11),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: panelColor,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 1,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    items: apiBranches
+                        .map(
+                          (branch) => DropdownMenuItem(
+                            value: branch['id']?.toString(),
+                            child: Text(
+                              _refName(branch),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        ),
-                      const SizedBox(height: 6),
-                      Text(
-                        currentWarehouse,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFAFC4B6),
-                          fontSize: 9,
-                        ),
-                      ),
-                    ],
-                    if (apiBranches.isNotEmpty) ...[
-                      const Text(
-                        'BRANCH / WAREHOUSE',
-                        style: TextStyle(
-                          color: Color(0xFF93B0A0),
-                          fontSize: 9,
-                          letterSpacing: 1.1,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 7),
-                      _ReferenceDropdown(
-                        key: ValueKey(
-                          '$selectedBranchId:$branchPickerRevision',
-                        ),
-                        initialValue: selectedBranchId,
-                        dropdownColor: deepSpaceMid,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                        ),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: Colors.white.withValues(alpha: .08),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 1,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(9),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                        items: apiBranches
-                            .map(
-                              (branch) => DropdownMenuItem(
-                                value: branch['id']?.toString(),
-                                child: Text(
-                                  _refName(branch),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: apiBusy ? null : _selectApiBranch,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        currentWarehouse,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFAFC4B6),
-                          fontSize: 9,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(22, 0, 0, 12),
-                child: Text(
-                  'WORKSPACE',
-                  style: TextStyle(
-                    color: Color(0xFF93B0A0),
-                    fontSize: 10,
-                    letterSpacing: 1.5,
-                    fontWeight: FontWeight.w700,
+                        )
+                        .toList(),
+                    onChanged: apiBusy ? null : _selectApiBranch,
                   ),
-                ),
-              ),
-              _NavItem(
-                icon: Icons.point_of_sale_outlined,
-                label: 'Point of sale',
-                selected: page == 0,
-                onTap: () => setState(() => page = 0),
-              ),
-              _NavItem(
-                icon: Icons.receipt_long_outlined,
-                label: 'Zarlaga',
-                selected: page == 1,
-                onTap: () => setState(() => page = 1),
-              ),
-              _NavItem(
-                icon: Icons.inventory_2_outlined,
-                label: 'Products',
-                selected: page == 2,
-                onTap: () => setState(() => page = 2),
-              ),
-              _NavItem(
-                icon: Icons.move_to_inbox_outlined,
-                label: 'Orlogo',
-                selected: page == 3,
-                onTap: () => setState(() => page = 3),
-              ),
-              _NavItem(
-                icon: Icons.list_alt,
-                label: "Туслах утга",
-                selected: page == 4,
-                onTap: () => setState(() => page = 4),
-              ),
-              const Spacer(),
-              _profileMenu(
-                child: Container(
-                  margin: const EdgeInsets.all(14),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: .08),
-                    borderRadius: BorderRadius.circular(13),
+                  const SizedBox(height: 6),
+                  Text(
+                    currentWarehouse,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, fontSize: 9),
                   ),
-                  child: Row(
-                    children: [
-                      const CircleAvatar(
-                        radius: 17,
-                        backgroundColor: Color(0xFFB9D5C2),
-                        child: Text(
-                          'OY',
+                ],
+              ],
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(22, 0, 0, 12),
+            child: Text(
+              'ҮНДСЭН ЦЭС',
+              style: TextStyle(
+                color: aquaGlow,
+                fontSize: 10,
+                letterSpacing: 1.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          _NavItem(
+            icon: Icons.point_of_sale_outlined,
+            label: 'Борлуулалт',
+            selected: page == 0,
+            onTap: () => selectPage(0),
+          ),
+          _NavItem(
+            icon: Icons.receipt_long_outlined,
+            label: 'Зарлага',
+            selected: page == 1,
+            onTap: () => selectPage(1),
+          ),
+          _NavItem(
+            icon: Icons.inventory_2_outlined,
+            label: 'Бараа',
+            selected: page == 2,
+            onTap: () => selectPage(2),
+          ),
+          _NavItem(
+            icon: Icons.move_to_inbox_outlined,
+            label: 'Орлого',
+            selected: page == 3,
+            onTap: () => selectPage(3),
+          ),
+          _NavItem(
+            icon: Icons.list_alt,
+            label: "Туслах утга",
+            selected: page == 4,
+            onTap: () => selectPage(4),
+          ),
+          const Spacer(),
+          _profileMenu(
+            child: Container(
+              margin: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: panelColor,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    radius: 17,
+                    backgroundColor: aquaGlow,
+                    child: Text(
+                      'OY',
+                      style: TextStyle(
+                        color: deepSpace,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          userName,
                           style: TextStyle(
-                            color: Color(0xFF123E31),
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
+                            color: ink,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              userName,
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            SizedBox(height: 3),
-                            Text(
-                              isApiConnected ? currentWarehouse : 'Connecting…',
-                              style: TextStyle(
-                                color: Color(0xFFAFC4B6),
-                                fontSize: 10,
-                              ),
-                            ),
-                          ],
+                        SizedBox(height: 3),
+                        Text(
+                          isApiConnected
+                              ? currentWarehouse
+                              : 'Холбогдож байна…',
+                          style: TextStyle(color: muted, fontSize: 10),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 1060;
+    final lowStock = lowStockProducts;
+    return Scaffold(
+      drawer: compact
+          ? Drawer(
+              width: 236,
+              child: Builder(
+                builder: (context) => _sidebar(context, drawer: true),
+              ),
+            )
+          : null,
+      appBar: compact ? AppBar(toolbarHeight: 44, title: const _Brand()) : null,
+      body: Row(
+        children: [
+          if (!compact) _sidebar(context, drawer: false),
+          Expanded(
+            child: Column(
+              children: [
+                if (lowStock.isNotEmpty)
+                  _GlobalStockWarning(
+                    company: currentBusinessName,
+                    warehouse: currentWarehouse,
+                    count: lowStock.length,
+                    onTap: _showLowStockDetails,
+                  ),
+                Expanded(
+                  child: page == 0
+                      ? _salesPage()
+                      : page == 1
+                      ? apiToken.isEmpty
+                            ? const ExpensePage()
+                            : ZarlagaInvoicePage(
+                                apiToken: apiToken,
+                                branches: apiBranches,
+                              )
+                      : page == 2
+                      ? ProductsPage(
+                          groups: productGroups,
+                          warehouse: currentWarehouse,
+                          stockFor: _stockFor,
+                          apiToken: apiToken,
+                          onReload: _refreshProductsWithoutClearingCart,
+                        )
+                      : page == 4
+                      ? _ReferencePage(apiToken: apiToken)
+                      : IncomingInvoicesPage(
+                          branches: apiBranches,
+                          onStock: _showReceivedStock,
+                          apiToken: apiToken,
+                          initialBranchId: selectedBranchId,
+                          onReload: _refreshProductsWithoutClearingCart,
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _salesPage() {
+    final visible = visibleGroups;
+    return Column(
+      children: [
+        _TopBar(
+          title: 'Борлуулалт',
+          subtitle: currentWarehouse,
+          trailing: Row(
+            children: [
+              if (availableUpdate != null)
+                IconButton(
+                  icon: const Icon(Icons.download),
+                  tooltip: 'Шинэ хувилбар татах',
+                  onPressed: () =>
+                      _showPosUpdate(context, release: availableUpdate),
+                ),
+              _ConnectionPill(
+                connected: isApiConnected,
+                loading: apiBusy,
+                onTap: _showApiConnection,
+              ),
+              const SizedBox(width: 15),
+
+              _profileMenu(
+                child: const CircleAvatar(
+                  radius: 16,
+                  backgroundColor: activeSurface,
+                  child: Text(
+                    'O',
+                    style: TextStyle(
+                      color: green,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ),
@@ -1094,248 +1291,182 @@ class _PosShellState extends State<PosShell> {
           ),
         ),
         Expanded(
-          child: Column(
+          child: Row(
             children: [
-              if (lowStockProducts.isNotEmpty)
-                _GlobalStockWarning(
-                  company: currentBusinessName,
-                  warehouse: currentWarehouse,
-                  count: lowStockProducts.length,
-                  onTap: _showLowStockDetails,
-                ),
               Expanded(
-                child: page == 0
-                    ? _salesPage()
-                    : page == 1
-                    ? apiToken.isEmpty
-                          ? const ExpensePage()
-                          : ZarlagaInvoicePage(apiToken: apiToken)
-                    : page == 2
-                    ? ProductsPage(
-                        products: products,
-                        warehouse: currentWarehouse,
-                        stockFor: _stockFor,
-                        apiToken: apiToken,
-                        onReload: _refreshProductsWithoutClearingCart,
-                      )
-                    : page == 4
-                    ? _ReferencePage(apiToken: apiToken)
-                    : IncomingInvoicesPage(
-                        apiToken: apiToken,
-                        initialBranchId: selectedBranchId,
-                        onReload: _refreshProductsWithoutClearingCart,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(26, 23, 18, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              height: 43,
+                              decoration: BoxDecoration(
+                                color: panelColor,
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                              child: TextField(
+                                controller: searchController,
+                                focusNode: scanFocus,
+                                onSubmitted: _scanSale,
+                                autofocus: true,
+                                onChanged: (value) =>
+                                    setState(() => searchQuery = value.trim()),
+                                decoration: InputDecoration(
+                                  hintText: 'Бараа хайх…',
+                                  prefixIcon: Icon(Icons.search, size: 19),
+                                  suffixIcon: searchQuery.isEmpty
+                                      ? null
+                                      : IconButton(
+                                          tooltip: 'Хайлтыг арилгах',
+                                          onPressed: () {
+                                            searchController.clear();
+                                            setState(() => searchQuery = '');
+                                          },
+                                          icon: const Icon(
+                                            Icons.close,
+                                            size: 17,
+                                          ),
+                                        ),
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.only(top: 5),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 20),
+                      _categoryChips(),
+                      const SizedBox(height: 21),
+                      Row(
+                        children: [
+                          Text(
+                            searchQuery.isNotEmpty
+                                ? 'Хайлтын үр дүн'
+                                : '$selectedCategory',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: ink,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${visible.length} бараа',
+                            style: const TextStyle(color: muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Expanded(
+                        child: visible.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  'Тохирох бараа олдсонгүй',
+                                  style: TextStyle(color: muted, fontSize: 13),
+                                ),
+                              )
+                            : GridView.builder(
+                                itemCount: visible.length,
+                                gridDelegate:
+                                    const SliverGridDelegateWithMaxCrossAxisExtent(
+                                      maxCrossAxisExtent: 230,
+                                      mainAxisSpacing: 12,
+                                      crossAxisSpacing: 12,
+                                      mainAxisExtent: 190,
+                                    ),
+                                itemBuilder: (context, i) => _ProductCard(
+                                  group: visible[i],
+                                  stock: _groupStock(visible[i]),
+                                  onTap: () => _chooseSaleLine(visible[i]),
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                width: 318,
+                decoration: const BoxDecoration(
+                  color: panelColor,
+                  border: Border(left: BorderSide(color: lineColor)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 18),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Одоогийн захиалга',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: ink,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: activeSurface,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              '$count ш',
+                              style: const TextStyle(
+                                color: green,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          IconButton(
+                            onPressed: () => _editCart(_clearCart),
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: muted,
+                              size: 19,
+                            ),
+                            tooltip: 'Захиалга цэвэрлэх',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(child: _cartContents()),
+                    const Divider(height: 1),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .48,
+                      ),
+                      child: SingleChildScrollView(
+                        child: Material(
+                          color: panelColor,
+                          child: _orderTotals(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
       ],
-    ),
-  );
-
-  Widget _salesPage() => Column(
-    children: [
-      _TopBar(
-        title: 'Point of sale',
-        subtitle: 'Tuesday, November 17',
-        trailing: Row(
-          children: [
-            _ConnectionPill(
-              connected: isApiConnected,
-              loading: apiBusy,
-              onTap: _showApiConnection,
-            ),
-            const SizedBox(width: 15),
-            IconButton(
-              onPressed: () {},
-              icon: const Icon(Icons.notifications_none, color: muted),
-            ),
-            _profileMenu(
-              child: const CircleAvatar(
-                radius: 16,
-                backgroundColor: Color(0xFFE3EBE5),
-                child: Text(
-                  'O',
-                  style: TextStyle(
-                    color: green,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      Expanded(
-        child: Row(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(26, 23, 18, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            height: 43,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: TextField(
-                              controller: searchController,
-                              autofocus: true,
-                              onChanged: (value) =>
-                                  setState(() => searchQuery = value.trim()),
-                              decoration: InputDecoration(
-                                hintText: 'Search products...',
-                                prefixIcon: Icon(Icons.search, size: 19),
-                                suffixIcon: searchQuery.isEmpty
-                                    ? null
-                                    : IconButton(
-                                        tooltip: 'Clear search',
-                                        onPressed: () {
-                                          searchController.clear();
-                                          setState(() => searchQuery = '');
-                                        },
-                                        icon: const Icon(Icons.close, size: 17),
-                                      ),
-                                border: InputBorder.none,
-                                contentPadding: EdgeInsets.only(top: 5),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        IconButton.filledTonal(
-                          onPressed: () {},
-                          icon: const Icon(Icons.tune, size: 19),
-                          style: IconButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    _categoryChips(),
-                    const SizedBox(height: 21),
-                    Row(
-                      children: [
-                        Text(
-                          searchQuery.isNotEmpty
-                              ? 'Search results'
-                              : '$selectedCategory products',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: ink,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '${visibleProducts.length} found',
-                          style: const TextStyle(color: muted, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Expanded(
-                      child: visibleProducts.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'No matching products',
-                                style: TextStyle(color: muted, fontSize: 13),
-                              ),
-                            )
-                          : GridView.builder(
-                              itemCount: visibleProducts.length,
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 3,
-                                    mainAxisSpacing: 12,
-                                    crossAxisSpacing: 12,
-                                    childAspectRatio: 1.28,
-                                  ),
-                              itemBuilder: (context, i) => _ProductCard(
-                                product: visibleProducts[i],
-                                stock: _stockFor(visibleProducts[i]),
-                                onTap: () => _addToCart(visibleProducts[i]),
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Container(
-              width: 318,
-              color: Colors.white,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 18),
-                    child: Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Current order',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEAF2EC),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '$count items',
-                            style: const TextStyle(
-                              color: green,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 9),
-                        IconButton(
-                          onPressed: () => setState(cart.clear),
-                          icon: const Icon(
-                            Icons.delete_outline,
-                            color: muted,
-                            size: 19,
-                          ),
-                          tooltip: 'Clear order',
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  Expanded(child: _cartContents()),
-                  const Divider(height: 1),
-                  _orderTotals(),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
+    );
+  }
 
   Widget _categoryChips() => SingleChildScrollView(
     scrollDirection: Axis.horizontal,
@@ -1357,25 +1488,23 @@ class _PosShellState extends State<PosShell> {
 
   Widget _cartContents() => cart.isEmpty
       ? const Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.shopping_bag_outlined,
-                size: 34,
-                color: Color(0xFFCAD3CC),
-              ),
-              SizedBox(height: 12),
-              Text(
-                'Your order is empty',
-                style: TextStyle(color: muted, fontSize: 13),
-              ),
-              SizedBox(height: 4),
-              Text(
-                'Select an item to get started',
-                style: TextStyle(color: Color(0xFFA3ADA6), fontSize: 11),
-              ),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.shopping_bag_outlined, size: 34, color: lineColor),
+                SizedBox(height: 12),
+                Text(
+                  'Захиалга хоосон байна',
+                  style: TextStyle(color: muted, fontSize: 13),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Бараа сонгож захиалгаа эхлүүлнэ үү',
+                  style: TextStyle(color: muted, fontSize: 11),
+                ),
+              ],
+            ),
           ),
         )
       : ListView(
@@ -1385,9 +1514,14 @@ class _PosShellState extends State<PosShell> {
                 (e) => _CartLine(
                   product: products[e.key],
                   quantity: e.value,
-                  onMinus: () => setState(() {
+                  stock: _stockFor(products[e.key]),
+                  price: _salePrice(e.key),
+                  editPrice: apiBusy ? null : () => _editSalePrice(e.key),
+                  onMinus: () => _editCart(() {
                     if (e.value <= 1) {
                       cart.remove(e.key);
+                      salePrices.remove(e.key);
+                      lineNotes.remove(e.key);
                     } else {
                       cart[e.key] = e.value - 1;
                     }
@@ -1395,7 +1529,7 @@ class _PosShellState extends State<PosShell> {
                   onPlus: () => _addToCart(products[e.key]),
                   note: lineNotes[e.key] ?? '',
                   onNoteChanged: (value) =>
-                      setState(() => lineNotes[e.key] = value),
+                      _editCart(() => lineNotes[e.key] = value),
                 ),
               )
               .toList(),
@@ -1410,12 +1544,12 @@ class _PosShellState extends State<PosShell> {
             children: [
               const Expanded(
                 child: Text(
-                  'Bill to company',
+                  'Худалдан авагч байгууллага',
                   style: TextStyle(color: muted, fontSize: 11),
                 ),
               ),
               IconButton(
-                tooltip: 'Add company',
+                tooltip: 'Байгууллага нэмэх',
                 visualDensity: VisualDensity.compact,
                 onPressed: apiBusy ? null : _showAddCompanyDialog,
                 icon: const Icon(Icons.person_add_alt_1_outlined, size: 17),
@@ -1424,37 +1558,23 @@ class _PosShellState extends State<PosShell> {
           ),
           const SizedBox(height: 6),
           if (apiCompanies.isNotEmpty)
-            _ReferenceDropdown(
-              key: ValueKey(selectedApiCompanyId),
-              initialValue:
-                  apiCompanies.any(
-                    (item) => item['id']?.toString() == selectedApiCompanyId,
-                  )
-                  ? selectedApiCompanyId
-                  : null,
-              decoration: const InputDecoration(
-                hintText: 'Select company',
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
+            OutlinedButton.icon(
+              onPressed: apiBusy ? null : _pickCompany,
+              icon: const Icon(Icons.search, size: 18),
+              label: Text(
+                apiCompanies
+                        .where(
+                          (row) =>
+                              row['id']?.toString() == selectedApiCompanyId,
+                        )
+                        .map(_refName)
+                        .firstOrNull ??
+                    'Байгууллага сонгох',
+                overflow: TextOverflow.ellipsis,
               ),
-              items: apiCompanies
-                  .map(
-                    (company) => DropdownMenuItem(
-                      value: company['id']?.toString(),
-                      child: Text(
-                        _refName(company),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (id) => setState(() => selectedApiCompanyId = id),
             )
           else
-            const Text('No companies loaded. Use + to add one.'),
+            const Text('Байгууллага олдсонгүй. + товчоор нэмнэ үү.'),
           const SizedBox(height: 9),
         ],
         TextField(
@@ -1462,7 +1582,7 @@ class _PosShellState extends State<PosShell> {
           minLines: 1,
           maxLines: 2,
           decoration: const InputDecoration(
-            labelText: 'Order note',
+            labelText: 'Захиалгын тэмдэглэл',
             prefixIcon: Icon(Icons.notes_outlined, size: 17),
             contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           ),
@@ -1473,7 +1593,7 @@ class _PosShellState extends State<PosShell> {
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 8),
             title: const Text(
-              'Invoice details',
+              'Баримтын дэлгэрэнгүй',
               style: TextStyle(fontSize: 11, color: muted),
             ),
             children: [
@@ -1481,7 +1601,7 @@ class _PosShellState extends State<PosShell> {
                 readOnly: true,
                 onTap: _pickInvoiceDate,
                 decoration: InputDecoration(
-                  labelText: 'Invoice date',
+                  labelText: 'Баримтын огноо',
                   hintText: _formatInvoiceDate(invoiceDate),
                   prefixIcon: const Icon(
                     Icons.calendar_today_outlined,
@@ -1493,14 +1613,14 @@ class _PosShellState extends State<PosShell> {
               TextField(
                 controller: vatAccountController,
                 decoration: const InputDecoration(
-                  labelText: 'VAT bank account number',
+                  labelText: 'НӨАТ-тай төлбөрийн данс',
                 ),
               ),
               const SizedBox(height: 7),
               TextField(
                 controller: noVatAccountController,
                 decoration: const InputDecoration(
-                  labelText: 'No-VAT bank account number',
+                  labelText: 'НӨАТ-гүй төлбөрийн данс',
                 ),
               ),
             ],
@@ -1508,7 +1628,7 @@ class _PosShellState extends State<PosShell> {
         Row(
           children: [
             const Text(
-              'Subtotal',
+              'Завсрын дүн',
               style: TextStyle(color: muted, fontSize: 12),
             ),
             const Spacer(),
@@ -1522,7 +1642,7 @@ class _PosShellState extends State<PosShell> {
         Row(
           children: [
             const Text(
-              'VAT (10%)',
+              'НӨАТ (10%)',
               style: TextStyle(color: muted, fontSize: 12),
             ),
             const Spacer(),
@@ -1533,23 +1653,26 @@ class _PosShellState extends State<PosShell> {
           ],
         ),
         const SizedBox(height: 10),
-        Row(
+        Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             const Text(
-              'Payment receipt VAT',
+              'Баримтын төрөл',
               style: TextStyle(color: muted, fontSize: 11),
             ),
-            const Spacer(),
+
             _VatChoice(
-              label: 'With VAT',
+              label: 'НӨАТ-тай',
               selected: withVat,
-              onTap: () => setState(() => withVat = true),
+              onTap: () => _editCart(() => withVat = true),
             ),
-            const SizedBox(width: 5),
+
             _VatChoice(
-              label: 'Without VAT',
+              label: 'НӨАТ-гүй',
               selected: !withVat,
-              onTap: () => setState(() => withVat = false),
+              onTap: () => _editCart(() => withVat = false),
             ),
           ],
         ),
@@ -1557,7 +1680,7 @@ class _PosShellState extends State<PosShell> {
         Row(
           children: [
             const Text(
-              'Total',
+              'Нийт',
               style: TextStyle(
                 color: ink,
                 fontSize: 15,
@@ -1585,11 +1708,11 @@ class _PosShellState extends State<PosShell> {
                 : () => _checkout(
                     context,
                     includeVat: withVat,
-                    documentTitle: 'Payment receipt',
+                    documentTitle: 'Төлбөрийн баримт',
                   ),
             style: FilledButton.styleFrom(
               backgroundColor: green,
-              disabledBackgroundColor: const Color(0xFFDDE3DE),
+              disabledBackgroundColor: lineColor,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(11),
               ),
@@ -1599,9 +1722,12 @@ class _PosShellState extends State<PosShell> {
               children: [
                 const Icon(Icons.receipt_long_outlined, size: 17),
                 const SizedBox(width: 8),
-                const Text(
-                  'Төлбөрийн баримт',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                const Flexible(
+                  child: Text(
+                    'Төлбөрийн баримт',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
                 const SizedBox(width: 6),
                 if (apiBusy)
@@ -1629,10 +1755,10 @@ class _PosShellState extends State<PosShell> {
                     : () => _checkout(
                         context,
                         includeVat: true,
-                        documentTitle: 'VAT invoice',
+                        documentTitle: 'НӨАТ-тай нэхэмжлэх',
                       ),
                 icon: const Icon(Icons.receipt_outlined, size: 15),
-                label: const Text('Invoice with VAT', maxLines: 1),
+                label: const Text('НӨАТ-тай нэхэмжлэх', maxLines: 1),
               ),
             ),
             const SizedBox(width: 7),
@@ -1643,10 +1769,10 @@ class _PosShellState extends State<PosShell> {
                     : () => _checkout(
                         context,
                         includeVat: false,
-                        documentTitle: 'Invoice without VAT',
+                        documentTitle: 'НӨАТ-гүй нэхэмжлэх',
                       ),
                 icon: const Icon(Icons.receipt_outlined, size: 15),
-                label: const Text('Without VAT', maxLines: 1),
+                label: const Text('НӨАТ-гүй', maxLines: 1),
               ),
             ),
           ],
@@ -1660,6 +1786,40 @@ class _PosShellState extends State<PosShell> {
     required bool includeVat,
     required String documentTitle,
   }) async {
+    if (apiBusy) return;
+    if (isApiConnected && recoveredDraft) {
+      setState(() => apiBusy = true);
+      try {
+        final branch = selectedBranchId;
+        final rows = _asMapList(
+          await _apiGet('/order/get-available-stocks?branch_id=$branch'),
+        );
+        if (!mounted || branch != selectedBranchId) return;
+        for (final entry in cart.entries) {
+          final product = products[entry.key];
+          final key = _stockLineKey(product.apiStock!);
+          final matches = rows.where((r) => _stockLineKey(r) == key).toList();
+          if (matches.length != 1 ||
+              (num.tryParse('${matches.first['quantity']}') ?? 0) <
+                  entry.value ||
+              Product.fromApi({...?product.apiStock, ...matches.first}).price !=
+                  product.price) {
+            _notice(
+              context,
+              'Үлдэгдэл эсвэл үнэ өөрчлөгдсөн: ${product.name}. Нооргийг дахин нээж шалгана уу.',
+              failed: true,
+            );
+            return;
+          }
+        }
+      } catch (e) {
+        if (mounted)
+          _notice(context, 'Үлдэгдэл шалгаж чадсангүй: $e', failed: true);
+        return;
+      } finally {
+        if (mounted) setState(() => apiBusy = false);
+      }
+    }
     final receiptItems = cart.entries.map((entry) {
       final product = products[entry.key];
       final stock = product.apiStock ?? const <String, dynamic>{};
@@ -1670,11 +1830,11 @@ class _PosShellState extends State<PosShell> {
         'lot': stock['lot_number'] ?? product.lotNumber,
         'expiry': stock['expiration_date'] ?? '',
         'quantity': entry.value,
-        'unitPrice': product.price,
+        'unitPrice': _salePrice(entry.key),
       };
     }).toList();
     final receiptSubtotal = total;
-    final receiptTax = includeVat ? total * .1 : 0.0;
+    final receiptTax = _taxFor(includeVat);
     final receiptTotal = receiptSubtotal + receiptTax;
     final company = apiCompanies.cast<Map<String, dynamic>?>().firstWhere(
       (item) => item?['id']?.toString() == selectedApiCompanyId,
@@ -1698,7 +1858,7 @@ class _PosShellState extends State<PosShell> {
             : serverInvoiceNumber;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$documentTitle saved to Oyudent.')),
+            SnackBar(content: Text('$documentTitle хадгалагдлаа.')),
           );
           await _showPaymentReceipt(
             documentTitle: documentTitle,
@@ -1715,7 +1875,7 @@ class _PosShellState extends State<PosShell> {
         if (mounted) {
           setState(() => apiError = '$error');
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Order was not saved: $error')),
+            SnackBar(content: Text('Захиалга хадгалагдсангүй: $error')),
           );
         }
       } finally {
@@ -1726,9 +1886,9 @@ class _PosShellState extends State<PosShell> {
     showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
-        title: Text('$documentTitle (demo)'),
+        title: Text('$documentTitle (туршилт)'),
         content: Text(
-          'Subtotal: ₮${_money(receiptSubtotal)}\nVAT: ₮${_money(receiptTax)}\nTotal: ₮${_money(receiptTotal)}\nConnect your sales API to save live transactions.',
+          'Завсрын дүн: ₮${_money(receiptSubtotal)}\nНӨАТ: ₮${_money(receiptTax)}\nНийт: ₮${_money(receiptTotal)}\nГүйлгээг бүртгэхийн тулд системд холбогдоно уу.',
         ),
         actions: [
           FilledButton(
@@ -1740,10 +1900,10 @@ class _PosShellState extends State<PosShell> {
                   adjustments[entry.key] =
                       (adjustments[entry.key] ?? 0) - entry.value;
                 }
-                cart.clear();
+                _clearCart();
               });
             },
-            child: const Text('Done'),
+            child: const Text('Дуусгах'),
           ),
         ],
       ),
@@ -1769,7 +1929,7 @@ class _PosShellState extends State<PosShell> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           return Dialog.fullscreen(
-            backgroundColor: const Color(0xff20232c),
+            backgroundColor: panelColor,
             child: Column(
               children: [
                 Container(
@@ -1779,13 +1939,13 @@ class _PosShellState extends State<PosShell> {
                   child: const Text(
                     'Зарлагын баримт',
                     style: TextStyle(
-                      color: Color(0xffe6e6f4),
+                      color: ink,
                       fontSize: 22,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                const Divider(height: 1, color: Color(0xff3a3d46)),
+                const Divider(height: 1, color: lineColor),
                 Expanded(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(24),
@@ -1932,12 +2092,12 @@ class _PosShellState extends State<PosShell> {
                       OutlinedButton(
                         onPressed: () =>
                             setDialogState(() => landscape = false),
-                        child: const Text('Portrait'),
+                        child: const Text('Босоо'),
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton(
                         onPressed: () => setDialogState(() => landscape = true),
-                        child: const Text('Landscape'),
+                        child: const Text('Хөндлөн'),
                       ),
                       const SizedBox(width: 12),
                       FilledButton.icon(
@@ -2035,7 +2195,7 @@ class _PosShellState extends State<PosShell> {
           ...items.asMap().entries.map((entry) {
             final item = entry.value;
             final quantity = _asInt(item['quantity']);
-            final unitPrice = _asInt(item['unitPrice']).toDouble();
+            final unitPrice = _orderNumber(item['unitPrice']);
             return IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2140,4 +2300,161 @@ class _PosShellState extends State<PosShell> {
           ],
         ),
       );
+}
+
+class _CompanyForm extends StatefulWidget {
+  const _CompanyForm({required this.api});
+  final OyudentApi api;
+  @override
+  State<_CompanyForm> createState() => _CompanyFormState();
+}
+
+class _CompanyFormState extends State<_CompanyForm> {
+  final registerController = TextEditingController();
+  final nameController = TextEditingController();
+  final addressController = TextEditingController();
+  final phoneController = TextEditingController();
+  final emailController = TextEditingController();
+  bool isPerson = false, allowLoan = true, lookingUp = false;
+  String? issue;
+  int request = 0;
+
+  Future<void> lookup() async {
+    final reg = registerController.text.trim();
+    if (reg.isEmpty || lookingUp) return;
+    final current = ++request;
+    final oldName = nameController.text;
+    setState(() {
+      lookingUp = true;
+      issue = null;
+    });
+    try {
+      final name = await widget.api.companyNameByRegister(reg);
+      if (mounted && current == request && nameController.text == oldName)
+        nameController.text = name;
+    } catch (error) {
+      if (mounted && current == request)
+        setState(() => issue = error.toString());
+    } finally {
+      if (mounted && current == request) setState(() => lookingUp = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final controller in [
+      registerController,
+      nameController,
+      addressController,
+      phoneController,
+      emailController,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Байгууллага нэмэх'),
+    content: SizedBox(
+      width: 430,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: registerController,
+              onChanged: (_) => setState(() {
+                request++;
+                lookingUp = false;
+                issue = null;
+              }),
+              onSubmitted: (_) => lookup(),
+              decoration: InputDecoration(
+                errorText: issue,
+                suffixIcon: IconButton(
+                  tooltip: 'Регистрээр хайх',
+                  onPressed: lookingUp || registerController.text.trim().isEmpty
+                      ? null
+                      : lookup,
+                  icon: lookingUp
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.search),
+                ),
+                labelText: 'Регистрийн дугаар',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: 'Байгууллагын нэр *',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: addressController,
+              decoration: const InputDecoration(labelText: 'Хаяг'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: phoneController,
+              decoration: const InputDecoration(labelText: 'Утас'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: emailController,
+              decoration: const InputDecoration(
+                labelText: 'Цахим шуудан (заавал биш)',
+              ),
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Хувь хүн'),
+              value: isPerson,
+              onChanged: (value) => setState(() => isPerson = value ?? false),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Зээлээр борлуулахыг зөвшөөрөх'),
+              value: allowLoan,
+              onChanged: (value) => setState(() => allowLoan = value ?? false),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Болих'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (nameController.text.trim().isEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Байгууллагын нэрийг оруулна уу.')),
+            );
+            return;
+          }
+          Navigator.pop(context, {
+            'register_number': registerController.text.trim(),
+            'name': nameController.text.trim(),
+            'address': addressController.text.trim(),
+            'contact_phone_number': phoneController.text.trim(),
+            'email': emailController.text.trim(),
+            'is_person': isPerson,
+            'is_loan': allowLoan,
+          });
+        },
+        style: FilledButton.styleFrom(backgroundColor: green),
+        child: const Text('Байгууллага хадгалах'),
+      ),
+    ],
+  );
 }

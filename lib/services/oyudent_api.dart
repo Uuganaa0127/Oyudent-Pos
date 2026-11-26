@@ -21,7 +21,7 @@ class OyudentApi {
 
   Future<Map<String, dynamic>> get(
     String path, {
-    String stage = 'Loading Oyudent data',
+    String stage = 'Оюудентийн мэдээллийг ачаалж байна',
     Duration limit = const Duration(seconds: 30),
   }) async {
     final response = await timedHttp(
@@ -46,11 +46,43 @@ class OyudentApi {
     return _checked(response);
   }
 
+  Future<String> companyNameByRegister(String registerNumber) async {
+    final response = await timedHttp(
+      'Байгууллага хайж байна',
+      const Duration(seconds: 20),
+      (client) => client.post(
+        Uri.https('admin.oyudent.com', '/api/company/check-info'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({'regNo': registerNumber.trim()}),
+      ),
+    );
+    final body = jsonDecode(utf8.decode(response.bodyBytes));
+    final result = body is Map ? body['result'] : null;
+    final data = result is Map ? result['data'] : null;
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        data is! Map) {
+      throw Exception(
+        (body is Map ? body['message'] : null) ??
+            (result is Map ? result['msg'] : null) ??
+            'Байгууллагын мэдээллийг авч чадсангүй.',
+      );
+    }
+    final name = data['name']?.toString().trim() ?? '';
+    if (data['found'] == false || name.isEmpty) {
+      throw const FormatException('Байгууллага олдсонгүй.');
+    }
+    return name;
+  }
+
   Future<Map<String, dynamic>> orderDetails(String id) async {
     final response = await get('/order/detail/${Uri.encodeComponent(id)}');
     final data = response['data'];
     if (data is! Map<String, dynamic> || data['items'] is! List) {
-      throw const FormatException('Order details are unavailable.');
+      throw const FormatException('Захиалгын мэдээлэл авах боломжгүй байна.');
     }
     return data;
   }
@@ -69,8 +101,9 @@ class OyudentApi {
     required PlatformFile image,
     String fieldName = 'image',
   }) async {
-    if (token.isEmpty) throw Exception('Sign in before uploading images.');
-    if (image.bytes == null) throw Exception('Could not read ${image.name}.');
+    if (token.isEmpty) throw Exception('Зураг оруулахын өмнө нэвтэрнэ үү.');
+    if (image.bytes == null)
+      throw Exception('${image.name} файлыг уншиж чадсангүй.');
     final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'))
       ..headers['Authorization'] = 'Bearer $token'
       ..headers['Accept'] = 'application/json'
@@ -105,7 +138,9 @@ class OyudentApi {
       final errors = body['errors'];
       final message = errors is List && errors.isNotEmpty
           ? errors.first.toString()
-          : (body['message'] ?? body['error'] ?? 'API request failed ($status)')
+          : (body['message'] ??
+                    body['error'] ??
+                    'Системийн хүсэлт амжилтгүй ($status)')
                 .toString();
       throw Exception(message);
     }

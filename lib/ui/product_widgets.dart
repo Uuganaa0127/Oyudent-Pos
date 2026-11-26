@@ -1,20 +1,23 @@
 part of '../main.dart';
 
 class _ProductCard extends StatelessWidget {
-  final Product product;
-  final int stock;
+  final _ProductGroup group;
+  Product get product => group.product;
+  final num stock;
   final VoidCallback onTap;
   const _ProductCard({
-    required this.product,
+    required this.group,
     required this.stock,
     required this.onTap,
   });
   @override
   Widget build(BuildContext context) => Material(
-    color: Colors.white,
-    borderRadius: BorderRadius.circular(18),
-    elevation: 2,
-    shadowColor: const Color(0x180A1424),
+    color: panelColor,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+      side: const BorderSide(color: lineColor),
+    ),
+    clipBehavior: Clip.antiAlias,
     child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(18),
@@ -50,25 +53,22 @@ class _ProductCard extends StatelessWidget {
             ),
             const SizedBox(height: 3),
             Text(
-              [product.reference, product.lotNumber]
-                      .where((value) => value.trim().isNotEmpty)
-                      .join(' · ')
-                      .isEmpty
-                  ? product.categoryName
+              group.multiple
+                  ? group.optionsLabel
                   : [
                       product.reference,
                       product.lotNumber,
-                    ].where((value) => value.trim().isNotEmpty).join(' · '),
+                    ].where((v) => v.isNotEmpty).join(' · '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: muted, fontSize: 8),
+              style: const TextStyle(color: muted, fontSize: 10),
             ),
             const SizedBox(height: 3),
             Text(
-              'Stock: $stock left',
+              'Үлдэгдэл: ${_stockText(stock)}',
               style: TextStyle(
-                color: stock <= 5 ? const Color(0xFFB45309) : muted,
-                fontSize: 8,
+                color: stock <= 5 ? warningInk : muted,
+                fontSize: 10,
                 fontWeight: stock <= 5 ? FontWeight.w700 : FontWeight.w400,
               ),
             ),
@@ -77,19 +77,26 @@ class _ProductCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    product.detail,
+                    group.multiple
+                        ? [
+                                product.apiStock?['code'],
+                                product.apiStock?['supplier_name'],
+                                product.categoryName,
+                              ]
+                              .whereType<String>()
+                              .where((s) => s.trim().isNotEmpty)
+                              .join(' · ')
+                        : product.detail,
                     style: const TextStyle(color: muted, fontSize: 9),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 Text(
-                  stock <= 0 && product.apiStock == null
-                      ? 'No branch stock'
+                  group.multiple
+                      ? 'Сонгох'
                       : '₮${_money(product.price.toDouble())}',
                   style: TextStyle(
-                    color: stock <= 0 && product.apiStock == null
-                        ? const Color(0xFFB45309)
-                        : green,
+                    color: green,
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
                   ),
@@ -101,6 +108,185 @@ class _ProductCard extends StatelessWidget {
       ),
     ),
   );
+}
+
+String _stockText(num quantity) => quantity == quantity.truncate()
+    ? quantity.truncate().toString()
+    : quantity.toString();
+
+String _optionDescription(Product p) {
+  final row = p.apiStock;
+  if (row == null) return p.detail;
+  return [
+    row['color_name'],
+    row['size_name'],
+    row['weight'],
+    row['unit_name'],
+    row['warehouse_name'],
+    if (p.barcode.isNotEmpty) p.barcode,
+    if ((row['lot_number'] ?? row['lot_no']) != null)
+      'Лот: ${row['lot_number'] ?? row['lot_no']}',
+    if (row['expiration_date'] != null)
+      'Дуусах: ${_displayApiDate(row['expiration_date'])}',
+  ].where((v) => v != null && v.toString().trim().isNotEmpty).join(' · ');
+}
+
+class _StockOptions extends StatefulWidget {
+  const _StockOptions({
+    required this.group,
+    required this.query,
+    required this.stockFor,
+    this.selectable = true,
+  });
+  final _ProductGroup group;
+  final String query;
+  final num Function(Product) stockFor;
+  final bool selectable;
+  @override
+  State<_StockOptions> createState() => _StockOptionsState();
+}
+
+class _StockOptionsState extends State<_StockOptions> {
+  late String query = widget.query;
+  @override
+  Widget build(BuildContext context) {
+    final matches = widget.group.choices(query.trim().toLowerCase());
+    final options = [
+      ...matches.where((p) => widget.stockFor(p) > 0),
+      ...matches.where((p) => widget.stockFor(p) <= 0),
+    ];
+    final variants = _ProductGroup.groupRows(
+      options,
+      _ProductGroup.variantKey,
+    ).values.toList();
+    return AlertDialog(
+      title: Text(widget.group.product.name),
+      content: SizedBox(
+        width: 560,
+        height: 420,
+        child: Column(
+          children: [
+            TextFormField(
+              initialValue: query,
+              decoration: const InputDecoration(
+                labelText: 'Хувилбар, агуулах, лот, баркодоор хайх',
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (v) => setState(() => query = v),
+            ),
+            Expanded(
+              child: options.isEmpty
+                  ? const Center(child: Text('Тохирох сонголт олдсонгүй.'))
+                  : ListView.separated(
+                      itemCount: variants.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) =>
+                          variantTile(variants[i], variants.length == 1),
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Хаах'),
+        ),
+      ],
+    );
+  }
+
+  String stockLabel(Iterable<Product> lines) =>
+      'Үлдэгдэл: ${_stockText(lines.fold<num>(0, (s, p) => s + widget.stockFor(p)))}';
+
+  String warehouseLabel(Product p) {
+    final row = p.apiStock;
+    final name = row?['warehouse_name'] ?? row?['warehouse_id'] ?? 'Агуулах';
+    return [
+      row?['scope'] ?? row?['branch_name'],
+      name,
+    ].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
+  }
+
+  Widget stockTile(
+    Product p,
+    String title, {
+    bool showWarehouse = false,
+    bool showReceipt = false,
+  }) {
+    final row = p.apiStock;
+    final lot = row?['lot_number'] ?? row?['lot_no'];
+    final receipt =
+        row?['invoice_number'] ?? (row == null ? null : _orderInvoiceId(row));
+    final detail = [
+      if (showWarehouse) warehouseLabel(p),
+      if (lot != null && lot.toString().isNotEmpty) 'Лот: $lot',
+      if (row?['expiration_date'] != null)
+        'Дуусах: ${_displayApiDate(row?['expiration_date'])}',
+      if (showReceipt && receipt != null && receipt.toString().isNotEmpty)
+        'Баримт: $receipt',
+      '${stockLabel([p])} · ₮${_money(p.price.toDouble())}',
+    ].join(' · ');
+    return ListTile(
+      title: Text(title),
+      subtitle: Text(detail),
+      onTap: widget.selectable ? () => Navigator.pop(context, p) : null,
+    );
+  }
+
+  Widget variantTile(List<Product> lines, bool onlyVariant) {
+    final p = lines.first;
+    final row = p.apiStock;
+    final title =
+        [
+              row?['color_name'],
+              row?['size_name'],
+              row?['weight'],
+              row?['unit_name'],
+              p.reference,
+              p.barcode,
+            ]
+            .where((s) => s != null && s.toString().trim().isNotEmpty)
+            .toSet()
+            .join(' · ');
+    final label = title.isEmpty ? p.name : title;
+    if (lines.length == 1) return stockTile(p, label, showWarehouse: true);
+    final locations = _ProductGroup.groupRows(
+      lines,
+      _ProductGroup.warehouseKey,
+    );
+    return ExpansionTile(
+      key: PageStorageKey(_ProductGroup.variantKey(p)),
+      initiallyExpanded: onlyVariant,
+      title: Text(label),
+      subtitle: Text('${locations.length} агуулах · ${stockLabel(lines)}'),
+      childrenPadding: const EdgeInsets.only(left: 16),
+      children: [
+        for (final entry in locations.entries)
+          if (entry.value.length == 1)
+            stockTile(entry.value.single, warehouseLabel(entry.value.single))
+          else
+            ExpansionTile(
+              key: PageStorageKey((_ProductGroup.variantKey(p), entry.key)),
+              title: Text(warehouseLabel(entry.value.first)),
+              subtitle: Text(
+                '${entry.value.length} үлдэгдлийн мөр · ${stockLabel(entry.value)}',
+              ),
+              childrenPadding: const EdgeInsets.only(left: 12),
+              children: [
+                for (final line in entry.value)
+                  stockTile(
+                    line,
+                    _orderInvoiceId(line.apiStock!) == ''
+                        ? 'Орлогын баримтгүй'
+                        : 'Орлогын мөр',
+                    showReceipt: true,
+                  ),
+              ],
+            ),
+      ],
+    );
+  }
 }
 
 class _ProductImage extends StatelessWidget {
@@ -130,15 +316,82 @@ class _ProductImage extends StatelessWidget {
   );
 }
 
+class _SalePriceDialog extends StatefulWidget {
+  const _SalePriceDialog({required this.product, required this.price});
+  final Product product;
+  final double price;
+  @override
+  State<_SalePriceDialog> createState() => _SalePriceDialogState();
+}
+
+class _SalePriceDialogState extends State<_SalePriceDialog> {
+  final form = GlobalKey<FormState>();
+  late String amount = widget.price.toStringAsFixed(2);
+  void submit() {
+    if (form.currentState!.validate())
+      Navigator.pop(context, double.parse(amount));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Борлуулах үнэ засах'),
+    content: Form(
+      key: form,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.product.name),
+          const SizedBox(height: 12),
+          TextFormField(
+            initialValue: amount,
+            autofocus: true,
+            selectAllOnFocus: true,
+            decoration: const InputDecoration(
+              labelText: 'НӨАТ-гүй нэгж үнэ (₮)',
+            ),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (v) => amount = v.trim(),
+            onFieldSubmitted: (_) => submit(),
+            validator: (_) =>
+                RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(amount) &&
+                    (double.tryParse(amount)?.isFinite ?? false)
+                ? null
+                : 'Үнийг хоёр хүртэл орны нарийвчлалтай оруулна уу.',
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Болих'),
+      ),
+      TextButton(
+        onPressed: () =>
+            Navigator.pop(context, widget.product.price.toDouble()),
+        child: const Text('Үндсэн үнэ'),
+      ),
+      FilledButton(onPressed: submit, child: const Text('Хэрэглэх')),
+    ],
+  );
+}
+
 class _CartLine extends StatelessWidget {
   final Product product;
   final int quantity;
+  final num stock;
+  final double price;
+  final VoidCallback? editPrice;
   final VoidCallback onMinus, onPlus;
   final String note;
   final ValueChanged<String> onNoteChanged;
   const _CartLine({
     required this.product,
     required this.quantity,
+    required this.stock,
+    required this.price,
+    required this.editPrice,
     required this.onMinus,
     required this.onPlus,
     required this.note,
@@ -177,10 +430,27 @@ class _CartLine extends StatelessWidget {
                       fontSize: 11,
                     ),
                   ),
+                  if (product.apiStock != null)
+                    Text(
+                      _optionDescription(product),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: muted, fontSize: 10),
+                    ),
+                  if (quantity > stock)
+                    Text(
+                      'Зарлагын дараах үлдэгдэл: ${_stockText(stock - quantity)}',
+                      style: const TextStyle(color: warningInk, fontSize: 10),
+                    ),
                   const SizedBox(height: 4),
-                  Text(
-                    '₮${_money(product.price.toDouble())}',
-                    style: const TextStyle(color: muted, fontSize: 10),
+                  TextButton.icon(
+                    onPressed: editPrice,
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 32),
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 14),
+                    label: Text('₮${_money(price)}'),
                   ),
                 ],
               ),
@@ -214,13 +484,11 @@ class _CartLine extends StatelessWidget {
         if (product.apiStock != null) ...[
           const SizedBox(height: 6),
           TextFormField(
-            key: ValueKey(
-              '${product.barcode}:${product.apiStock?['variant_id']}',
-            ),
+            key: ValueKey(_stockLineKey(product.apiStock!)),
             initialValue: note,
             onChanged: onNoteChanged,
             decoration: const InputDecoration(
-              hintText: 'Line note',
+              hintText: 'Мөрийн тэмдэглэл',
               prefixIcon: Icon(Icons.notes_outlined, size: 15),
               contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             ),
@@ -238,13 +506,13 @@ class _InventoryHeader extends StatelessWidget {
     padding: EdgeInsets.symmetric(horizontal: 18, vertical: 13),
     child: Row(
       children: [
-        Expanded(flex: 4, child: Text('PRODUCT', style: _tableHead)),
-        Expanded(flex: 2, child: Text('REFERENCE', style: _tableHead)),
-        Expanded(flex: 2, child: Text('LOT NUMBER', style: _tableHead)),
+        Expanded(flex: 4, child: Text('БАРАА', style: _tableHead)),
+        Expanded(flex: 2, child: Text('ЛАВЛАХ ДУГААР', style: _tableHead)),
+        Expanded(flex: 2, child: Text('ЛОТ ДУГААР', style: _tableHead)),
         SizedBox(
           width: 90,
           child: Text(
-            'QUANTITY LEFT',
+            'ҮЛДЭГДЭЛ',
             textAlign: TextAlign.right,
             style: _tableHead,
           ),
@@ -255,9 +523,10 @@ class _InventoryHeader extends StatelessWidget {
 }
 
 class _InventoryRow extends StatelessWidget {
-  final Product product;
-  final int quantity;
-  const _InventoryRow({required this.product, required this.quantity});
+  final _ProductGroup group;
+  Product get product => group.product;
+  final num quantity;
+  const _InventoryRow({required this.group, required this.quantity});
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -288,7 +557,7 @@ class _InventoryRow extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                product.detail,
+                group.multiple ? product.categoryName : product.detail,
                 style: const TextStyle(color: muted, fontSize: 9),
               ),
             ],
@@ -297,24 +566,26 @@ class _InventoryRow extends StatelessWidget {
         Expanded(
           flex: 2,
           child: Text(
-            product.reference,
+            group.multiple
+                ? (product.apiStock?['code'] ?? '').toString()
+                : product.reference,
             style: const TextStyle(color: muted, fontSize: 10),
           ),
         ),
         Expanded(
           flex: 2,
           child: Text(
-            product.lotNumber,
+            group.multiple ? group.optionsLabel : product.lotNumber,
             style: const TextStyle(color: muted, fontSize: 10),
           ),
         ),
         SizedBox(
           width: 90,
           child: Text(
-            '$quantity',
+            _stockText(quantity),
             textAlign: TextAlign.right,
             style: TextStyle(
-              color: quantity <= 5 ? const Color(0xFFB45309) : ink,
+              color: quantity <= 5 ? warningInk : ink,
               fontSize: 11,
               fontWeight: FontWeight.w700,
             ),
@@ -340,7 +611,7 @@ class _MetricCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: panelColor,
       borderRadius: BorderRadius.circular(14),
     ),
     child: Column(

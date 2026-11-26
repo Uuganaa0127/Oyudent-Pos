@@ -5,11 +5,13 @@ class _WarehouseSearch extends StatefulWidget {
   final List<Map<String, dynamic>>? cachedStocks, knownProducts;
   final ValueChanged<List<Map<String, dynamic>>>? onLoaded;
   final bool selectable;
+  final bool orderBranchOnly;
   const _WarehouseSearch(
     this.token, {
     this.query = '',
     this.maker = '',
     this.selectable = false,
+    this.orderBranchOnly = false,
     this.cachedStocks,
     this.knownProducts,
     this.onLoaded,
@@ -20,10 +22,10 @@ class _WarehouseSearch extends StatefulWidget {
 
 class _WarehouseSearchState extends State<_WarehouseSearch> {
   late String query = widget.query, maker = widget.maker;
-  String scope = 'Both';
+  String scope = 'Хоёулаа';
   bool loading = true;
   String? error;
-  List<Map<String, dynamic>> stocks = [];
+  List<Product> stocks = [];
   String norm(dynamic v) => (v ?? '')
       .toString()
       .toLowerCase()
@@ -34,7 +36,7 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
   void initState() {
     super.initState();
     if (widget.cachedStocks != null) {
-      stocks = widget.cachedStocks!;
+      stocks = widget.cachedStocks!.map(Product.fromApi).toList();
       loading = false;
     } else {
       load();
@@ -86,8 +88,9 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
             }),
       );
       if (mounted) {
-        setState(() => stocks = groups.expand((g) => g).toList());
-        widget.onLoaded?.call(stocks);
+        final rows = groups.expand((g) => g).toList();
+        setState(() => stocks = rows.map(Product.fromApi).toList());
+        widget.onLoaded?.call(rows);
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -102,9 +105,10 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
         .split(RegExp(r'[^a-zа-яёөү0-9]+'))
         .where((x) => x.isNotEmpty)
         .toSet();
-    final matches = <({int score, Map<String, dynamic> row})>[];
-    for (final row in stocks) {
-      if (scope != 'Both' && scope != row['scope']) continue;
+    final matches = <({int score, Product product})>[];
+    for (final product in stocks) {
+      final row = product.apiStock!;
+      if (scope != 'Хоёулаа' && scope != row['scope']) continue;
       final brand = norm(row['supplier_name']).trim();
       final preferred =
           brand.isNotEmpty &&
@@ -118,7 +122,12 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
           row['size_name'],
           row['color_name'],
           row['sku'],
+          row['product_code'],
+          row['reference'],
+          row['lot_number'],
+          row['lot_no'],
           row['barcode'],
+          row['warehouse_name'],
           brand,
         ].join(' '),
       );
@@ -132,10 +141,11 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
             (query.trim().isNotEmpty && text.contains(norm(query).trim())
                 ? 5
                 : 0),
-        row: row,
+        product: product,
       ));
     }
-    matches.sort((a, b) => b.score.compareTo(a.score));
+    if (words.isNotEmpty) matches.sort((a, b) => b.score.compareTo(a.score));
+    final groups = _ProductGroup.byProduct(matches.map((m) => m.product));
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720, maxHeight: 650),
@@ -147,7 +157,7 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
                 children: [
                   const Expanded(
                     child: Text(
-                      'Warehouse stock search',
+                      'Агуулахын үлдэгдэл хайх',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
@@ -160,81 +170,91 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
                   ),
                 ],
               ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final s in ['Both', 'Centech', 'Oyudent'])
-                    ChoiceChip(
-                      label: Text(s),
-                      selected: scope == s,
-                      onSelected: (_) => setState(() => scope = s),
-                    ),
-                ],
-              ),
+              if (!widget.orderBranchOnly)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final s in ['Хоёулаа', 'Centech', 'Oyudent'])
+                      ChoiceChip(
+                        label: Text(s),
+                        selected: scope == s,
+                        onSelected: (_) => setState(() => scope = s),
+                      ),
+                  ],
+                ),
               TextFormField(
                 initialValue: maker,
-                decoration: const InputDecoration(
-                  labelText: 'Preferred manufacturer',
-                ),
+                decoration: const InputDecoration(labelText: 'Үйлдвэрлэгч'),
                 onChanged: (s) => setState(() => maker = s),
               ),
               TextFormField(
                 initialValue: query,
                 decoration: const InputDecoration(
-                  labelText: 'Product name, reference, size or shade',
+                  labelText: 'Барааны нэр, лавлах дугаар, хэмжээ эсвэл өнгө',
                 ),
                 onChanged: (s) => setState(() => query = s),
               ),
-              if (widget.selectable)
+              if (widget.selectable && !widget.orderBranchOnly)
                 TextButton.icon(
                   icon: const Icon(Icons.search),
                   label: const Text(
-                    'No suitable stock? Choose a catalog variant',
+                    'Тохирох үлдэгдэл алга уу? Каталогоос хувилбар сонгох',
                   ),
                   onPressed: () =>
                       Navigator.pop(context, {'browse_catalog': true}),
                 ),
               Expanded(
                 child: loading
-                    ? const _BusyBar('Loading warehouse stock…')
+                    ? const _BusyBar('Агуулахын үлдэгдлийг ачаалж байна…')
                     : error != null
                     ? Center(
                         child: TextButton(
                           onPressed: load,
-                          child: Text('$error · Retry'),
+                          child: Text('$error · Дахин оролдох'),
                         ),
                       )
                     : matches.isEmpty
                     ? const Center(
-                        child: Text('No available stock matches this search.'),
+                        child: Text(
+                          'Хайлтанд тохирох үлдэгдэлтэй бараа олдсонгүй.',
+                        ),
                       )
                     : ListView.builder(
-                        itemCount: matches.length,
+                        itemCount: groups.length,
                         itemBuilder: (_, i) {
-                          final r = matches[i].row;
+                          final group = groups[i];
+                          final p = group.product;
                           return ListTile(
-                            title: Text(
-                              [
-                                r['product_name'],
-                                r['product_mn_name'],
-                              ].whereType<String>().join(' · '),
-                            ),
+                            title: Text(p.name),
                             subtitle: Text(
-                              [
-                                    r['supplier_name'],
-                                    r['size_name'],
-                                    r['color_name'],
-                                    r['barcode'],
-                                    r['scope'],
-                                    r['warehouse_name'],
-                                  ]
-                                  .whereType<String>()
-                                  .where((v) => v.isNotEmpty)
-                                  .join(' · '),
+                              group.multiple
+                                  ? group.optionsLabel
+                                  : [
+                                      p.apiStock?['scope'],
+                                      _optionDescription(p),
+                                    ].whereType<String>().join(' · '),
                             ),
-                            trailing: Text('Qty ${r['quantity']}'),
-                            onTap: widget.selectable
-                                ? () => Navigator.pop(context, r)
+                            trailing: Text(
+                              'Үлдэгдэл: ${_stockText(group.branchQuantity)}',
+                            ),
+                            onTap: group.multiple || widget.selectable
+                                ? () async {
+                                    final choice = group.multiple
+                                        ? await showDialog<Product>(
+                                            context: context,
+                                            builder: (_) => _StockOptions(
+                                              group: group,
+                                              query: '',
+                                              stockFor: (p) => p.oyudentStock,
+                                              selectable: widget.selectable,
+                                            ),
+                                          )
+                                        : p;
+                                    if (mounted &&
+                                        widget.selectable &&
+                                        choice != null)
+                                      Navigator.pop(context, choice.apiStock);
+                                  }
                                 : null,
                           );
                         },
