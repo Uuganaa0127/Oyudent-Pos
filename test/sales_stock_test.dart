@@ -208,12 +208,14 @@ void main() {
           await tester.tap(find.text('Хаах'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Хүргэлт цуцлах'));
-          await tester.pumpAndSettle();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
           await tester.tap(find.text('Буцах'));
           await tester.pumpAndSettle();
           expect(writes, isEmpty);
           await tester.tap(find.text('Хүргэлт цуцлах'));
-          await tester.pumpAndSettle();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
           await tester.tap(find.text('Тийм, цуцлах'));
           await tester.pumpAndSettle();
           expect(writes, [
