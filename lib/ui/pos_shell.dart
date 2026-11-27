@@ -4,9 +4,11 @@ class PosShell extends StatefulWidget {
   final String initialToken;
   final String userName;
   final String? accountId;
+  final Directory? draftDirectory;
   const PosShell({
     super.key,
     this.accountId,
+    this.draftDirectory,
     this.initialToken = '',
     this.userName = 'Оюудентийн хэрэглэгч',
   });
@@ -26,6 +28,8 @@ class _PosShellState extends State<PosShell> {
   int page = 0;
   final scanFocus = FocusNode();
   late String? activeDraftUser = widget.accountId;
+  Map<String, dynamic>? printedOrder;
+  bool checkoutBusy = false;
   bool draftReady = false, recoveredDraft = false;
   void _editCart(VoidCallback change) {
     setState(change);
@@ -385,6 +389,13 @@ class _PosShellState extends State<PosShell> {
       apiError = null;
     });
     try {
+      if (activeDraftUser == null) {
+        final profile = (await _apiGet('/admin-user/info'))['data'];
+        if (profile is Map)
+          activeDraftUser =
+              (profile['id'] ?? profile['username'] ?? profile['email'])
+                  ?.toString();
+      }
       final responses = await Future.wait([
         _apiGet('/company/ref'),
         _apiGet('/branch/ref'),
@@ -659,9 +670,10 @@ class _PosShellState extends State<PosShell> {
     }
   }
 
-  Future<Map<String, dynamic>> _submitApiOrder({
+  Map<String, dynamic> _orderBody(
+    String invoiceNumber, {
     required bool includeVat,
-  }) async {
+  }) {
     if (selectedBranchId == null || selectedApiCompanyId == null) {
       throw Exception(
         'Захиалгаа хадгалахаас өмнө салбар, байгууллага сонгоно уу.',
@@ -688,13 +700,10 @@ class _PosShellState extends State<PosShell> {
       };
     }).toList();
     final invoiceTax = _taxFor(includeVat);
-    final generatedInvoiceNumber = await _nextOutgoingInvoiceNumber(
-      invoiceDate,
-    );
-    final orderBody = {
+    return {
       'branchId': selectedBranchId,
       'id': '',
-      'invoiceNumber': generatedInvoiceNumber,
+      'invoiceNumber': invoiceNumber,
       'companyId': selectedApiCompanyId,
       'isVat': includeVat,
       'tax': invoiceTax,
@@ -710,28 +719,30 @@ class _PosShellState extends State<PosShell> {
       'loanMonths': 0,
       'loanStart': '',
     };
-    final decoded = await _api.post('/order/', orderBody);
+  }
+
+  Future<void> _sendPrintedOrder(Map<String, dynamic> body) async {
+    final response = await _api.post('/order/', body);
+    if (response['status'] != 'success' && response['data'] is! Map) {
+      throw const FormatException('Сервер захиалгыг баталгаажуулаагүй байна.');
+    }
+  }
+
+  Future<void> _completeSale(String number) async {
+    printedOrder = null;
     recoveredDraft = false;
-    decoded['_generatedInvoiceNumber'] = generatedInvoiceNumber;
     setState(() {
       _clearCart();
       noteController.clear();
     });
+    _saveDraft(strict: true);
+    _notice(context, 'Захиалга хадгалагдлаа · № $number');
     try {
       await _loadApiStock();
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Баримт хадгалагдсан боловч үлдэгдлийг шинэчилж чадсангүй: $error',
-            ),
-          ),
-        );
-      }
+    } catch (e) {
+      if (mounted)
+        _notice(context, 'Үлдэгдлийг шинэчилж чадсангүй: $e', failed: true);
     }
-    if (mounted) setState(() {});
-    return decoded;
   }
 
   Future<String> _nextOutgoingInvoiceNumber(DateTime date) async {
@@ -1191,66 +1202,87 @@ class _PosShellState extends State<PosShell> {
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 1060;
     final lowStock = lowStockProducts;
-    return Scaffold(
-      drawer: compact
-          ? Drawer(
-              width: 236,
-              child: Builder(
-                builder: (context) => _sidebar(context, drawer: true),
-              ),
-            )
-          : null,
-      appBar: compact ? AppBar(toolbarHeight: 44, title: const _Brand()) : null,
-      body: Row(
-        children: [
-          if (!compact) _sidebar(context, drawer: false),
-          Expanded(
-            child: Column(
-              children: [
-                if (lowStock.isNotEmpty)
-                  _GlobalStockWarning(
-                    company: currentBusinessName,
-                    warehouse: currentWarehouse,
-                    count: lowStock.length,
-                    onTap: _showLowStockDetails,
-                  ),
-                Expanded(
-                  child: page == 0
-                      ? _salesPage()
-                      : page == 1
-                      ? apiToken.isEmpty
-                            ? const ExpensePage()
-                            : ZarlagaInvoicePage(
-                                apiToken: apiToken,
-                                branches: apiBranches,
-                              )
-                      : page == 2
-                      ? ProductsPage(
-                          groups: productGroups,
-                          warehouse: currentWarehouse,
-                          stockFor: _stockFor,
-                          apiToken: apiToken,
-                          onReload: _refreshProductsWithoutClearingCart,
-                        )
-                      : page == 4
-                      ? _ReferencePage(apiToken: apiToken)
-                      : IncomingInvoicesPage(
-                          branches: apiBranches,
-                          onStock: _showReceivedStock,
-                          apiToken: apiToken,
-                          initialBranchId: selectedBranchId,
-                          onReload: _refreshProductsWithoutClearingCart,
-                        ),
+    return AbsorbPointer(
+      absorbing: checkoutBusy,
+      child: Scaffold(
+        drawer: compact
+            ? Drawer(
+                width: 236,
+                child: Builder(
+                  builder: (context) => _sidebar(context, drawer: true),
                 ),
-              ],
+              )
+            : null,
+        appBar: compact
+            ? AppBar(toolbarHeight: 44, title: const _Brand())
+            : null,
+        body: Row(
+          children: [
+            if (!compact) _sidebar(context, drawer: false),
+            Expanded(
+              child: Column(
+                children: [
+                  if (lowStock.isNotEmpty)
+                    _GlobalStockWarning(
+                      company: currentBusinessName,
+                      warehouse: currentWarehouse,
+                      count: lowStock.length,
+                      onTap: _showLowStockDetails,
+                    ),
+                  Expanded(
+                    child: page == 0
+                        ? _salesPage()
+                        : page == 1
+                        ? apiToken.isEmpty
+                              ? const ExpensePage()
+                              : ZarlagaInvoicePage(
+                                  apiToken: apiToken,
+                                  branches: apiBranches,
+                                )
+                        : page == 2
+                        ? ProductsPage(
+                            groups: productGroups,
+                            warehouse: currentWarehouse,
+                            stockFor: _stockFor,
+                            apiToken: apiToken,
+                            onReload: _refreshProductsWithoutClearingCart,
+                          )
+                        : page == 4
+                        ? _ReferencePage(apiToken: apiToken)
+                        : IncomingInvoicesPage(
+                            branches: apiBranches,
+                            onStock: _showReceivedStock,
+                            apiToken: apiToken,
+                            initialBranchId: selectedBranchId,
+                            onReload: _refreshProductsWithoutClearingCart,
+                          ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
   Widget _salesPage() {
+    if (printedOrder != null)
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Хэвлэсэн баримт № ${printedOrder!['invoiceNumber']}'),
+            const Text('Серверт хадгалагдсан эсэхийг шалгана уу.'),
+            FilledButton.icon(
+              onPressed: apiBusy || checkoutBusy ? null : _reviewPrintedOrder,
+              icon: const Icon(Icons.sync),
+              label: const Text('Төлөв шалгах'),
+            ),
+          ],
+        ),
+      );
+
     final visible = visibleGroups;
     return Column(
       children: [
@@ -1786,10 +1818,13 @@ class _PosShellState extends State<PosShell> {
     required bool includeVat,
     required String documentTitle,
   }) async {
-    if (apiBusy) return;
-    if (isApiConnected && recoveredDraft) {
-      setState(() => apiBusy = true);
-      try {
+    if (apiBusy || checkoutBusy || printedOrder != null || cart.isEmpty) return;
+    setState(() => checkoutBusy = true);
+    try {
+      if (isApiConnected) {
+        _saveDraft(strict: true);
+      }
+      if (isApiConnected && recoveredDraft) {
         final branch = selectedBranchId;
         final rows = _asMapList(
           await _apiGet('/order/get-available-stocks?branch_id=$branch'),
@@ -1812,494 +1847,191 @@ class _PosShellState extends State<PosShell> {
             return;
           }
         }
-      } catch (e) {
-        if (mounted)
-          _notice(context, 'Үлдэгдэл шалгаж чадсангүй: $e', failed: true);
-        return;
-      } finally {
-        if (mounted) setState(() => apiBusy = false);
       }
-    }
-    final receiptItems = cart.entries.map((entry) {
-      final product = products[entry.key];
-      final stock = product.apiStock ?? const <String, dynamic>{};
-      return {
-        'name': product.name,
-        'variant': product.detail,
-        'code': product.reference,
-        'lot': stock['lot_number'] ?? product.lotNumber,
-        'expiry': stock['expiration_date'] ?? '',
-        'quantity': entry.value,
-        'unitPrice': _salePrice(entry.key),
-      };
-    }).toList();
-    final receiptSubtotal = total;
-    final receiptTax = _taxFor(includeVat);
-    final receiptTotal = receiptSubtotal + receiptTax;
-    final company = apiCompanies.cast<Map<String, dynamic>?>().firstWhere(
-      (item) => item?['id']?.toString() == selectedApiCompanyId,
-      orElse: () => null,
-    );
-    final companyName = company == null ? selectedCompany : _refName(company);
-    if (isApiConnected) {
-      setState(() {
-        apiBusy = true;
-        apiError = null;
-      });
-      try {
-        final response = await _submitApiOrder(includeVat: includeVat);
-        final data = response['data'];
-        final serverInvoiceNumber = data is Map
-            ? (data['invoice_number'] ?? data['invoiceNumber'])?.toString()
-            : null;
-        final invoiceNumber =
-            (serverInvoiceNumber == null || serverInvoiceNumber.isEmpty)
-            ? (response['_generatedInvoiceNumber'] ?? '').toString()
-            : serverInvoiceNumber;
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$documentTitle хадгалагдлаа.')),
-          );
-          await _showPaymentReceipt(
-            documentTitle: documentTitle,
-            invoiceNumber: invoiceNumber,
-            companyName: companyName,
-            items: receiptItems,
-            subtotal: receiptSubtotal,
-            tax: receiptTax,
-            total: receiptTotal,
-            includeVat: includeVat,
-          );
-        }
-      } catch (error) {
-        if (mounted) {
-          setState(() => apiError = '$error');
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Захиалга хадгалагдсангүй: $error')),
-          );
-        }
-      } finally {
-        if (mounted) setState(() => apiBusy = false);
+      final receiptItems = cart.entries.map((entry) {
+        final product = products[entry.key];
+        final stock = product.apiStock ?? const <String, dynamic>{};
+        return {
+          'name': product.name,
+          'variant': product.detail,
+          'code': product.reference,
+          'lot': stock['lot_number'] ?? product.lotNumber,
+          'expiry': stock['expiration_date'] ?? '',
+          'quantity': entry.value,
+          'unitPrice': _salePrice(entry.key),
+        };
+      }).toList();
+      final receiptSubtotal = total;
+      final receiptTax = _taxFor(includeVat);
+      final receiptTotal = receiptSubtotal + receiptTax;
+      final company = apiCompanies.cast<Map<String, dynamic>?>().firstWhere(
+        (item) => item?['id']?.toString() == selectedApiCompanyId,
+        orElse: () => null,
+      );
+      final companyName = company == null ? selectedCompany : _refName(company);
+      final number = isApiConnected
+          ? await _nextOutgoingInvoiceNumber(invoiceDate)
+          : 'DEMO';
+      if (!mounted) return;
+      final body = isApiConnected
+          ? _orderBody(number, includeVat: includeVat)
+          : null;
+      final receipt = _Receipt(
+        title: documentTitle,
+        number: number,
+        seller: currentBusinessName,
+        warehouse: currentWarehouse,
+        buyer: companyName,
+        register:
+            (company?['register_number'] ??
+                    company?['company_register_number'] ??
+                    '')
+                .toString(),
+        date: _displayApiDate(_formatInvoiceDate(invoiceDate)),
+        account:
+            (includeVat ? vatAccountController : noVatAccountController).text,
+        lines: receiptItems,
+        tax: receiptTax,
+        total: receiptTotal,
+        note: noteController.text,
+      );
+      final printed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ReceiptPreview(receipt, checkout: true),
+      );
+      if (printed != true || !mounted) return;
+      if (body != null) {
+        printedOrder = body;
+        _saveDraft(strict: true);
+        await _sendPrintedOrder(body);
+        if (mounted) await _completeSale(number);
+      } else {
+        setState(() {
+          for (final e in cart.entries) {
+            final adjustments = stockAdjustments[selectedCompany]!;
+            adjustments[e.key] = (adjustments[e.key] ?? 0) - e.value;
+          }
+          _clearCart();
+        });
+        _notice(context, 'Туршилтын борлуулалт дууслаа.');
       }
-      return;
+    } catch (e) {
+      if (mounted)
+        _notice(
+          context,
+          printedOrder == null
+              ? 'Баримт бэлтгэж чадсангүй: $e'
+              : 'Хэвлэсэн баримтын хадгалалтыг шалгана уу: $e',
+          failed: true,
+        );
+    } finally {
+      if (mounted) setState(() => checkoutBusy = false);
     }
-    showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('$documentTitle (туршилт)'),
-        content: Text(
-          'Завсрын дүн: ₮${_money(receiptSubtotal)}\nНӨАТ: ₮${_money(receiptTax)}\nНийт: ₮${_money(receiptTotal)}\nГүйлгээг бүртгэхийн тулд системд холбогдоно уу.',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                final adjustments = stockAdjustments[selectedCompany]!;
-                for (final entry in cart.entries) {
-                  adjustments[entry.key] =
-                      (adjustments[entry.key] ?? 0) - entry.value;
-                }
-                _clearCart();
-              });
-            },
-            child: const Text('Дуусгах'),
-          ),
-        ],
-      ),
-    );
   }
 
-  Future<void> _showPaymentReceipt({
-    required String documentTitle,
-    required String invoiceNumber,
-    required String companyName,
-    required List<Map<String, dynamic>> items,
-    required double subtotal,
-    required double tax,
-    required double total,
-    required bool includeVat,
-  }) async {
-    final dateLabel =
-        '${invoiceDate.year} оны ${invoiceDate.month} сарын ${invoiceDate.day} өдөр';
-    var landscape = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return Dialog.fullscreen(
-            backgroundColor: panelColor,
-            child: Column(
-              children: [
-                Container(
-                  height: 68,
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  alignment: Alignment.centerLeft,
-                  child: const Text(
-                    'Зарлагын баримт',
-                    style: TextStyle(
-                      color: ink,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const Divider(height: 1, color: lineColor),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Center(
-                      child: Container(
-                        constraints: BoxConstraints(
-                          maxWidth: landscape ? 1320 : 1120,
-                        ),
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(40, 34, 40, 38),
-                        color: Colors.white,
-                        child: DefaultTextStyle(
-                          style: const TextStyle(
-                            color: Color(0xff171717),
-                            fontSize: 14,
-                            height: 1.3,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  'Сангийн сайдын 2017 оны 12 дугаар сарын\n05 өдрийн 347 тоот тушаалын хавсралт',
-                                  textAlign: TextAlign.right,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                'ЗАРЛАГЫН БАРИМТ № ${invoiceNumber.isEmpty ? '—' : invoiceNumber}',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 22),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          currentBusinessName,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                        const Text(
-                                          '/байгууллагын нэр/',
-                                          style: TextStyle(
-                                            color: Color(0xff666666),
-                                          ),
-                                        ),
-                                        const Text('Регистрийн №: —'),
-                                        Text(dateLabel),
-                                        Text(
-                                          '${includeVat ? 'НӨАТ-ын данс' : 'НӨАТ-гүй данс'}: ${includeVat ? vatAccountController.text : noVatAccountController.text}'
-                                              .trim(),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Худалдан авагчийн нэр:',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                        Text(companyName),
-                                        const Text(
-                                          'Регистрийн №:',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        const Text('—'),
-                                        const Text(
-                                          'Төлөөлөгчийн хаяг: —',
-                                          style: TextStyle(
-                                            color: Color(0xff666666),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              _invoiceTable(items, total),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: SizedBox(
-                                  width: 360,
-                                  child: Column(
-                                    children: [
-                                      if (includeVat)
-                                        _invoiceSummaryRow('НӨАТ', tax),
-                                      _invoiceSummaryRow(
-                                        'Нийт',
-                                        total,
-                                        bold: true,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              const Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  'Хүлээлгэн өгсөн ........................................\nХүлээн авсан .............................................\nШалгасан нягтлан бодогч ............................',
-                                  textAlign: TextAlign.left,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Container(
-                  height: 72,
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialogContext),
-                        child: const Text('Хаах'),
-                      ),
-                      const SizedBox(width: 12),
-                      OutlinedButton(
-                        onPressed: () =>
-                            setDialogState(() => landscape = false),
-                        child: const Text('Босоо'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () => setDialogState(() => landscape = true),
-                        child: const Text('Хөндлөн'),
-                      ),
-                      const SizedBox(width: 12),
-                      FilledButton.icon(
-                        onPressed: () => ScaffoldMessenger.of(context)
-                            .showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'PDF хэвлэх үйлдэл дараагийн шинэчлэлтээр нэмэгдэнэ.',
-                                ),
-                              ),
-                            ),
-                        icon: const Icon(Icons.print),
-                        label: const Text('Хэвлэх / PDF'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _invoiceTable(List<Map<String, dynamic>> items, double total) {
-    const border = BorderSide(color: Color(0xff222222), width: 1);
-    Widget cell(
-      Widget child, {
-      bool header = false,
-      Alignment alignment = Alignment.centerLeft,
-    }) => Container(
-      alignment: alignment,
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-      decoration: BoxDecoration(
-        color: header ? const Color(0xfff2f2f2) : Colors.white,
-        border: const Border(right: border, bottom: border),
-      ),
-      child: DefaultTextStyle.merge(
-        style: TextStyle(
-          fontWeight: header ? FontWeight.bold : FontWeight.normal,
-        ),
-        child: child,
-      ),
-    );
-    return Container(
-      decoration: const BoxDecoration(
-        border: Border(left: border, top: border),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              SizedBox(
-                width: 42,
-                child: cell(
-                  const Text('№', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              Expanded(
-                child: cell(
-                  const Text('Бараа мэдээлэл', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              SizedBox(
-                width: 68,
-                child: cell(
-                  const Text('Тоо', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              SizedBox(
-                width: 125,
-                child: cell(
-                  const Text('Нэгж үнэ', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              SizedBox(
-                width: 140,
-                child: cell(
-                  const Text('Нийт дүн', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-            ],
+  Future<void> _reviewPrintedOrder() async {
+    final body = printedOrder;
+    if (body == null || checkoutBusy) return;
+    final number = body['invoiceNumber'].toString();
+    setState(() => checkoutBusy = true);
+    try {
+      final rows = _asMapList(
+        await _apiGet('/order/list?no_paginate=1&sort=-created_at,-id'),
+      );
+      final matches = rows
+          .where((r) => (r['invoice_number'] ?? r['invoiceNumber']) == number)
+          .toList();
+      if (!mounted) return;
+      if (matches.length == 1) {
+        final details = await _api.orderDetails(
+          matches.single['id'].toString(),
+        );
+        final row = {...matches.single, ...details};
+        if (_samePrintedOrder(body, row)) {
+          if (mounted) await _completeSale(number);
+          return;
+        }
+      }
+      if (!mounted) return;
+      final edit = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Баримт № $number'),
+          content: Text(
+            matches.isEmpty
+                ? 'Ижил дугаартай захиалга олдсонгүй. Зарлагын жагсаалтыг шалгаад сагсаа засах эсвэл хадгалахыг дахин оролдоно уу.'
+                : 'Дугаар давхцсан боловч захиалгын мэдээлэл тохирсонгүй. Зарлагын жагсаалтыг шалгана уу.',
           ),
-          ...items.asMap().entries.map((entry) {
-            final item = entry.value;
-            final quantity = _asInt(item['quantity']);
-            final unitPrice = _orderNumber(item['unitPrice']);
-            return IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: 42,
-                    child: cell(
-                      Text('${entry.key + 1}'),
-                      alignment: Alignment.topCenter,
-                    ),
-                  ),
-                  Expanded(
-                    child: cell(
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${item['name']}',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          if ((item['variant'] ?? '').toString().isNotEmpty)
-                            Text('${item['variant']}'),
-                          if ((item['code'] ?? '').toString().isNotEmpty)
-                            Text('Код савлагаа: ${item['code']}'),
-                          if ((item['lot'] ?? '').toString().isNotEmpty)
-                            Text('Лот цувралын дугаар: ${item['lot']}'),
-                          if ((item['expiry'] ?? '').toString().isNotEmpty)
-                            Text('Дуусах: ${item['expiry']}'),
-                        ],
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 68,
-                    child: cell(
-                      Text('$quantity'),
-                      alignment: Alignment.topRight,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 125,
-                    child: cell(
-                      Text(_money(unitPrice)),
-                      alignment: Alignment.topRight,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 140,
-                    child: cell(
-                      Text(_money(unitPrice * quantity)),
-                      alignment: Alignment.topRight,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
-          Row(
-            children: [
-              const Expanded(child: SizedBox()),
-              SizedBox(
-                width: 193,
-                child: cell(
-                  const Text('Нийт', textAlign: TextAlign.right),
-                  header: true,
-                  alignment: Alignment.centerRight,
-                ),
-              ),
-              SizedBox(
-                width: 140,
-                child: cell(
-                  Text(_money(total), textAlign: TextAlign.right),
-                  header: true,
-                  alignment: Alignment.centerRight,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _invoiceSummaryRow(String label, double amount, {bool bold = false}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-              ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Хаах'),
             ),
-            const Spacer(),
-            Text(
-              _money(amount),
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Сагс руу буцах'),
             ),
+            if (matches.isEmpty)
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Дахин хадгалах'),
+              ),
           ],
         ),
       );
+      if (!mounted || edit == null) return;
+      if (edit) {
+        await _sendPrintedOrder(body);
+        if (mounted) await _completeSale(number);
+      } else {
+        printedOrder = null;
+        _saveDraft(strict: true);
+      }
+    } catch (e) {
+      if (mounted)
+        _notice(context, 'Захиалгыг баталгаажуулж чадсангүй: $e', failed: true);
+    } finally {
+      if (mounted) setState(() => checkoutBusy = false);
+    }
+  }
+
+  bool _samePrintedOrder(Map<String, dynamic> body, Map<String, dynamic> row) {
+    String signature(Map line, bool saved) {
+      final lot = saved
+          ? _orderInvoiceId(Map<String, dynamic>.from(line))
+          : line['inInvoiceId'];
+      return jsonEncode([
+        for (final key
+            in saved
+                ? ['product_id', 'variant_id', 'warehouse_id']
+                : ['productId', 'variantId', 'warehouseId'])
+          line[key]?.toString(),
+        lot?.toString() ?? '',
+        _orderNumber(line['quantity']),
+        _orderNumber(
+          saved
+              ? (line['gross_unit_price'] ?? line['unit_price'])
+              : line['grossUnitPrice'],
+        ).toStringAsFixed(2),
+      ]);
+    }
+
+    final expected = [for (final l in body['items']) signature(l, false)]
+      ..sort();
+    final actual = [
+      for (final l in _asMapList(row['items'])) signature(l, true),
+    ]..sort();
+    return row['branch_id']?.toString() == body['branchId']?.toString() &&
+        row['company_id']?.toString() == body['companyId']?.toString() &&
+        (_orderNumber(
+                      row['total_gross'] ?? row['total_amount'] ?? row['total'],
+                    ) -
+                    _orderNumber(body['total']))
+                .abs() <
+            0.01 &&
+        jsonEncode(expected) == jsonEncode(actual);
+  }
 }
 
 class _CompanyForm extends StatefulWidget {

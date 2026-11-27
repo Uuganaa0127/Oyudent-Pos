@@ -34,6 +34,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
       'ORDER_STATUS_CANCELLED',
     ],
     'ORDER_STATUS_SHIPPING': [
+      'ORDER_STATUS_CANCELLED',
       'ORDER_STATUS_DELIVERED',
       'ORDER_STATUS_FAILED_DELIVERY',
       'ORDER_STATUS_RETURNED',
@@ -139,6 +140,26 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     }
   }
 
+  Future<void> _printOrder(Map<String, dynamic> order) async {
+    final id = order['id']?.toString();
+    if (id == null || busyOrderIds.contains(id)) return;
+    setState(() => busyOrderIds.add(id));
+    try {
+      final detail = await api.orderDetails(id);
+      if (mounted)
+        await showDialog<bool>(
+          context: context,
+          builder: (_) =>
+              _ReceiptPreview(_Receipt.saved({...order, ...detail})),
+        );
+    } catch (e) {
+      if (mounted)
+        _notice(context, 'Баримтыг нээж чадсангүй: $e', failed: true);
+    } finally {
+      if (mounted) setState(() => busyOrderIds.remove(id));
+    }
+  }
+
   Future<void> _changeStatus(
     Map<String, dynamic> order,
     String statusCode,
@@ -147,6 +168,28 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     if (id == null || id.isEmpty || busyOrderIds.contains(id)) return;
     setState(() => busyOrderIds.add(id));
     try {
+      if (statusCode == 'ORDER_STATUS_CANCELLED') {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Захиалгыг цуцлах уу?'),
+            content: Text(
+              'Баримт № ${order['invoice_number'] ?? id} · ${order['company_name'] ?? ''}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Буцах'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Тийм, цуцлах'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
       await api.post('/order/change-status', {
         'id': id,
         'statusCode': statusCode,
@@ -478,6 +521,19 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                 icon: const Icon(Icons.receipt_long_outlined),
                 label: const Text('Захиалга харах'),
               ),
+              TextButton.icon(
+                onPressed: rowBusy ? null : () => _printOrder(order),
+                icon: const Icon(Icons.print_outlined),
+                label: const Text('Хэвлэх / PDF'),
+              ),
+              if (statusCode == 'ORDER_STATUS_SHIPPING')
+                TextButton.icon(
+                  onPressed: rowBusy || pending.contains(orderId)
+                      ? null
+                      : () => _changeStatus(order, 'ORDER_STATUS_CANCELLED'),
+                  icon: const Icon(Icons.cancel_outlined),
+                  label: const Text('Хүргэлт цуцлах'),
+                ),
               if (statusCode == 'ORDER_STATUS_RETURNED')
                 OutlinedButton.icon(
                   onPressed: rowBusy

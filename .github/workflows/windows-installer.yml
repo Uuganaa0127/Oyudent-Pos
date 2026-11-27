@@ -46,6 +46,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Oyudent-POS-1.0.5-Windows-x64
+          name: Oyudent-POS-1.0.6-Windows-x64
           path: build/installers/*-windows-x64.exe
           if-no-files-found: error

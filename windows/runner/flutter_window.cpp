@@ -1,10 +1,11 @@
 #include "flutter_window.h"
 
+#include "receipt_print.h"
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
+FlutterWindow::FlutterWindow(const flutter::DartProject &project)
     : project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
@@ -25,11 +26,27 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  print_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "oyudent/printing",
+          &flutter::StandardMethodCodec::GetInstance());
+  print_channel_->SetMethodCallHandler([this](const auto &call, auto result) {
+    if (call.method_name() != "print") {
+      result->NotImplemented();
+      return;
+    }
+    const auto *args =
+        call.arguments() ? std::get_if<flutter::EncodableMap>(call.arguments())
+                         : nullptr;
+    if (!args) {
+      result->Error("arguments", "Missing document");
+      return;
+    }
+    PrintReceipt(GetHandle(), *args, result.get());
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  flutter_controller_->engine()->SetNextFrameCallback([&]() { this->Show(); });
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -41,6 +58,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   if (flutter_controller_) {
+    print_channel_.reset();
     flutter_controller_ = nullptr;
   }
 
@@ -62,9 +80,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
+  case WM_FONTCHANGE:
+    flutter_controller_->engine()->ReloadSystemFonts();
+    break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

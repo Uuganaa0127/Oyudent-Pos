@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-File _posFile(String collection, List<String> key) {
+File _posFile(String collection, List<String> key, {Directory? directory}) {
   final env = Platform.environment;
   final home = env['HOME'] ?? env['USERPROFILE'];
   final root = Platform.isWindows
@@ -11,7 +11,8 @@ File _posFile(String collection, List<String> key) {
   if (root == null)
     throw const FileSystemException('Хадгалах хавтас олдсонгүй');
   final name = base64Url.encode(utf8.encode(jsonEncode(key)));
-  return File('$root/Oyudent POS/$collection/$name.json');
+  final storage = directory?.path ?? '$root/Oyudent POS';
+  return File('$storage/$collection/$name.json');
 }
 
 void _writeLocal(File file, Map<String, dynamic>? data) {
@@ -28,19 +29,32 @@ void _writeLocal(File file, Map<String, dynamic>? data) {
 extension _SalesRecovery on _PosShellState {
   File? get _draftFile => activeDraftUser == null || selectedBranchId == null
       ? null
-      : _posFile('drafts', [activeDraftUser!, selectedBranchId!]);
+      : _posFile('drafts', [
+          activeDraftUser!,
+          selectedBranchId!,
+        ], directory: widget.draftDirectory);
 
-  void _saveDraft() {
-    if (!draftReady || !mounted || !isApiConnected) return;
+  void _saveDraft({bool strict = false}) {
+    if (!draftReady || !mounted || !isApiConnected) {
+      if (strict) throw StateError('Ноорог хадгалахад бэлэн биш байна.');
+      return;
+    }
     try {
       final file = _draftFile;
-      if (file == null) return;
+      if (file == null) {
+        if (strict)
+          throw StateError('Ноорог хадгалахын тулд дахин нэвтэрнэ үү.');
+        return;
+      }
       _writeLocal(
         file,
-        cart.isEmpty
+        cart.isEmpty && printedOrder == null
             ? null
             : {
                 'company': selectedApiCompanyId,
+                'printedOrder': printedOrder,
+                'vatAccount': vatAccountController.text,
+                'noVatAccount': noVatAccountController.text,
                 'note': noteController.text,
                 'vat': withVat,
                 'date': invoiceDate.toIso8601String(),
@@ -58,6 +72,7 @@ extension _SalesRecovery on _PosShellState {
               },
       );
     } catch (_) {
+      if (strict) rethrow;
       _notice(context, 'Нооргийг төхөөрөмжид хадгалж чадсангүй.', failed: true);
     }
   }
@@ -65,30 +80,34 @@ extension _SalesRecovery on _PosShellState {
   Future<void> _offerDraft() async {
     draftReady = false;
     recoveredDraft = false;
+    printedOrder = null;
     final branch = selectedBranchId;
     try {
       final file = _draftFile;
       if (file == null || !file.existsSync()) return;
       final data = jsonDecode(file.readAsStringSync()) as Map;
       final lines = data['lines'] as List;
-      final restore = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Дуусаагүй борлуулалт'),
-          content: Text('$currentWarehouse · ${lines.length} мөр'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Ноорог устгах'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Ноорог сэргээх'),
-            ),
-          ],
-        ),
-      );
+      printedOrder = data['printedOrder'] as Map<String, dynamic>?;
+      final restore = printedOrder != null
+          ? true
+          : await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Дуусаагүй борлуулалт'),
+                content: Text('$currentWarehouse · ${lines.length} мөр'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Ноорог устгах'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Ноорог сэргээх'),
+                  ),
+                ],
+              ),
+            );
       if (!mounted || branch != selectedBranchId) return;
       if (restore == false) {
         _writeLocal(file, null);
@@ -125,6 +144,10 @@ extension _SalesRecovery on _PosShellState {
       final buyer = data['company'];
       selectedApiCompanyId =
           apiCompanies.any((r) => r['id'].toString() == buyer) ? buyer : null;
+      vatAccountController.text =
+          data['vatAccount']?.toString() ?? vatAccountController.text;
+      noVatAccountController.text =
+          data['noVatAccount']?.toString() ?? noVatAccountController.text;
       withVat = data['vat'] == true;
       invoiceDate = DateTime.tryParse('${data['date']}') ?? DateTime.now();
       noteController.text = data['note']?.toString() ?? '';

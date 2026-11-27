@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -15,6 +17,15 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final posted = <Map<String, dynamic>>[];
+      final drafts = Directory.systemTemp.createTempSync(
+        'oyudent-checkout-test',
+      );
+      addTearDown(() => drafts.deleteSync(recursive: true));
+      var acceptPrint = false;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const printer = MethodChannel('oyudent/printing');
+      messenger.setMockMethodCallHandler(printer, (call) async => acceptPrint);
+      addTearDown(() => messenger.setMockMethodCallHandler(printer, null));
       final stock = [
         for (var i = 0; i < 12; i++)
           {
@@ -76,7 +87,13 @@ void main() {
 
       await http.runWithClient(() async {
         await tester.pumpWidget(
-          const MaterialApp(home: PosShell(initialToken: 'fixture')),
+          MaterialApp(
+            home: PosShell(
+              draftDirectory: drafts,
+              initialToken: 'fixture',
+              accountId: 'checkout-test-fixture',
+            ),
+          ),
         );
         await tester.pumpAndSettle();
         expect(find.text('2 бараа'), findsOneWidget);
@@ -122,6 +139,28 @@ void main() {
         await tester.tap(find.text('Төлбөрийн баримт'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
+        expect(posted, isEmpty);
+        await tester.tap(find.text('Сагс руу буцах'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Төлбөрийн баримт'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        Future<void> printAndWait(String label) async {
+          await tester.tap(find.text('Хэвлээд захиалга хадгалах'));
+          for (var i = 0; i < 150; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump(const Duration(milliseconds: 30));
+            if (find.textContaining(label).evaluate().isNotEmpty) return;
+          }
+          fail('Expected print result: $label');
+        }
+
+        await printAndWait('Хэвлэхийг цуцаллаа.');
+        expect(posted, isEmpty);
+        acceptPrint = true;
+        await printAndWait('Захиалга хадгалагдлаа');
         expect(posted, hasLength(1));
         final items = posted.single['items'] as List;
         expect(items, hasLength(3));
@@ -136,6 +175,78 @@ void main() {
         expect(items.last, containsPair('inInvoiceId', 'receipt-1'));
         expect(items.last, containsPair('warehouseId', 'w-1'));
       }, () => MockClient(respond));
+    },
+  );
+  testWidgets(
+    'A dispatched order can be reprinted and cancellation requires confirmation',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1300, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final writes = <Map<String, dynamic>>[];
+      final order = <String, dynamic>{
+        'id': 'out',
+        'status_code': 'ORDER_STATUS_SHIPPING',
+        'invoice_number': 'OUT-01',
+        'company_name': 'Centech',
+        'total': 110,
+        'tax': 10,
+      };
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            const MaterialApp(
+              home: Scaffold(body: ZarlagaInvoicePage(apiToken: 'fixture')),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Хэвлэх / PDF'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.text('PDF хадгалах'), findsOneWidget);
+          await tester.tap(find.text('Хаах'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Хүргэлт цуцлах'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Буцах'));
+          await tester.pumpAndSettle();
+          expect(writes, isEmpty);
+          await tester.tap(find.text('Хүргэлт цуцлах'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Тийм, цуцлах'));
+          await tester.pumpAndSettle();
+          expect(writes, [
+            {'id': 'out', 'statusCode': 'ORDER_STATUS_CANCELLED'},
+          ]);
+          expect(find.text('Хүргэлт цуцлах'), findsNothing);
+        },
+        () => MockClient((request) async {
+          final path = request.url.path.split('/v1/').last;
+          if (path == 'order/change-status' && request.method == 'POST') {
+            final payload = jsonDecode(request.body) as Map<String, dynamic>;
+            writes.add(payload);
+            order['status_code'] = payload['statusCode'];
+            return http.Response('{"status":"success"}', 200);
+          }
+          final data = switch (path) {
+            'order/list' => [order],
+            'order/detail/out' => {
+              ...order,
+              'items': [
+                {
+                  'product_name': 'Disc',
+                  'unit_price': 110,
+                  'quantity': 1,
+                  'tax': 10,
+                },
+              ],
+            },
+            _ => throw StateError(path),
+          };
+          return http.Response(jsonEncode({'data': data}), 200);
+        }),
+      );
     },
   );
   testWidgets(

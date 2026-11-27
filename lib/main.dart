@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'dart:async' show TimeoutException;
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show rootBundle, MethodChannel;
 import 'package:flutter/foundation.dart' show compute;
 import 'services/invoice_excel.dart';
 
@@ -24,6 +26,7 @@ part 'ui/identity.dart';
 part 'ui/reference_page.dart';
 part 'ui/login_page.dart';
 part 'ui/pos_shell.dart';
+part 'ui/receipt_print.dart';
 part 'ui/receive_picker.dart';
 part 'ui/app_update.dart';
 part 'ui/local_sales.dart';
