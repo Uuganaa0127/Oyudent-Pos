@@ -499,6 +499,15 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             ),
           ],
           const SizedBox(height: 12),
+          const Text(
+            'Баримт · Хадгалагдсан',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: green,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 4),
           _DeliveryProgress(statusCode),
           const Divider(height: 20),
           Wrap(

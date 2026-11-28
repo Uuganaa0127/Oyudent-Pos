@@ -70,7 +70,10 @@ void PrintReceipt(HWND owner, const flutter::EncodableMap &args,
     auto mode = static_cast<DEVMODEW *>(GlobalLock(dialog.hDevMode));
     if (mode) {
       const auto orientation = args.find(EncodableValue("landscape"));
-      mode->dmFields |= DM_ORIENTATION;
+      const auto cut = args.find(EncodableValue("cutSheet"));
+      mode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
+      mode->dmFields |= DM_ORIENTATION | DM_PAPERSIZE;
+      mode->dmPaperSize = (cut != args.end() && cut->second == EncodableValue(true)) ? DMPAPER_A5 : DMPAPER_A4;
       mode->dmOrientation = (orientation != args.end() &&
                              orientation->second == EncodableValue(true))
                                 ? DMORIENT_LANDSCAPE

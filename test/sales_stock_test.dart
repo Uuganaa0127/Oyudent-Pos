@@ -121,7 +121,10 @@ void main() {
         await tester.tap(find.byIcon(Icons.add_circle_outline));
         await tester.pumpAndSettle();
 
-        final search = find.widgetWithText(TextField, 'Бараа хайх…');
+        final search = find.widgetWithText(
+          TextField,
+          'Барааны нэр, код эсвэл баркод',
+        );
         await tester.enterText(search, 'SCAN-0-REF');
         await tester.pumpAndSettle();
         await tester.tap(find.text('Ceramic Disc').first);
@@ -136,17 +139,25 @@ void main() {
         expect(find.text('1 бараа'), findsOneWidget);
         await tester.tap(find.text('Ceramic Disc').first);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Төлбөрийн баримт'));
+        await tester.tap(find.text('Баримт шалгах'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.widgetWithText(ChoiceChip, '½ A4 · Дээд тал'),
+              )
+              .selected,
+          isTrue,
+        );
         expect(posted, isEmpty);
         await tester.tap(find.text('Сагс руу буцах'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Төлбөрийн баримт'));
+        await tester.tap(find.text('Баримт шалгах'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         Future<void> printAndWait(String label) async {
-          await tester.tap(find.text('Хэвлээд захиалга хадгалах'));
+          await tester.tap(find.text('Хэвлээд хадгалах'));
           for (var i = 0; i < 150; i++) {
             await tester.runAsync(
               () => Future<void>.delayed(const Duration(milliseconds: 20)),

@@ -11,7 +11,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(const MaterialApp(home: PosShell()));
-      final field = find.widgetWithText(TextField, 'Бараа хайх…');
+      final field = find.widgetWithText(
+        TextField,
+        'Барааны нэр, код эсвэл баркод',
+      );
       Future<void> scan(String text) async {
         await tester.enterText(field, text);
         await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -24,6 +27,9 @@ void main() {
         await scan('10001001');
       }
       expect(find.text('4 ш'), findsOneWidget);
+      expect(find.textContaining('Сагсанд 4 ш'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.textContaining('Сагсанд 4 ш'), findsNothing);
       await scan('10001001');
       expect(find.text('4 ш'), findsOneWidget);
     },

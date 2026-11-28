@@ -57,6 +57,7 @@ extension _SalesRecovery on _PosShellState {
                 'noVatAccount': noVatAccountController.text,
                 'note': noteController.text,
                 'vat': withVat,
+                'invoiceDocument': invoiceDocument,
                 'date': invoiceDate.toIso8601String(),
                 'lines': [
                   for (final e in cart.entries)
@@ -149,6 +150,7 @@ extension _SalesRecovery on _PosShellState {
       noVatAccountController.text =
           data['noVatAccount']?.toString() ?? noVatAccountController.text;
       withVat = data['vat'] == true;
+      invoiceDocument = data['invoiceDocument'] == true;
       invoiceDate = DateTime.tryParse('${data['date']}') ?? DateTime.now();
       noteController.text = data['note']?.toString() ?? '';
       recoveredDraft = true;
@@ -224,7 +226,10 @@ extension _SalesRecovery on _PosShellState {
       _notice(context, 'Энэ баркодын борлуулах үлдэгдэл хүрэлцэхгүй.');
     }
     if (!mounted) return;
-    if (selected != null) _addToCart(selected);
+    if (selected != null) {
+      _addToCart(selected);
+      _highlightScan(selected);
+    }
     _resetSaleSearch();
     scanFocus.requestFocus();
   }

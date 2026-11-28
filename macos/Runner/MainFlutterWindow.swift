@@ -20,6 +20,7 @@ class MainFlutterWindow: NSWindow {
             let settings = NSPrintInfo.shared.copy() as? NSPrintInfo else {
         reply(FlutterError(code: "document", message: "Invalid receipt", details: nil)); return
       }
+      settings.paperSize = args["cutSheet"] as? Bool == true ? NSSize(width: 420, height: 595) : NSSize(width: 595, height: 842)
       settings.orientation = (args["landscape"] as? Bool == true) ? .landscape : .portrait
       guard let operation = document.printOperation(for: settings, scalingMode: .pageScaleToFit, autoRotate: true) else {
         reply(FlutterError(code: "printer", message: "Print operation unavailable", details: nil)); return

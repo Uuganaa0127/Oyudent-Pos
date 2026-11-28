@@ -379,6 +379,7 @@ class _SalePriceDialogState extends State<_SalePriceDialog> {
 
 class _CartLine extends StatelessWidget {
   final Product product;
+  final bool highlighted;
   final int quantity;
   final num stock;
   final double price;
@@ -387,6 +388,8 @@ class _CartLine extends StatelessWidget {
   final String note;
   final ValueChanged<String> onNoteChanged;
   const _CartLine({
+    super.key,
+    required this.highlighted,
     required this.product,
     required this.quantity,
     required this.stock,
@@ -398,8 +401,15 @@ class _CartLine extends StatelessWidget {
     required this.onNoteChanged,
   });
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: const Duration(milliseconds: 180),
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: highlighted ? activeSurface : panelColor,
+      border: Border.all(color: highlighted ? green : lineColor),
+      borderRadius: BorderRadius.circular(8),
+    ),
     child: Column(
       children: [
         Row(
@@ -427,31 +437,29 @@ class _CartLine extends StatelessWidget {
                     style: const TextStyle(
                       color: ink,
                       fontWeight: FontWeight.w600,
-                      fontSize: 11,
+                      fontSize: 13,
                     ),
                   ),
-                  if (product.apiStock != null)
-                    Text(
-                      _optionDescription(product),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: muted, fontSize: 10),
-                    ),
+                  Text(
+                    [
+                      if (product.apiStock == null)
+                        product.detail
+                      else
+                        _receiptVariant(product.apiStock!),
+                      if ((product.apiStock?['lot_number'] ??
+                              product.apiStock?['lot_no']) !=
+                          null)
+                        'Лот: ${product.apiStock?['lot_number'] ?? product.apiStock?['lot_no']}',
+                    ].where((v) => v.isNotEmpty).join(' · '),
+
+                    style: const TextStyle(color: muted, fontSize: 10),
+                  ),
                   if (quantity > stock)
                     Text(
                       'Зарлагын дараах үлдэгдэл: ${_stockText(stock - quantity)}',
                       style: const TextStyle(color: warningInk, fontSize: 10),
                     ),
                   const SizedBox(height: 4),
-                  TextButton.icon(
-                    onPressed: editPrice,
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(0, 32),
-                    ),
-                    icon: const Icon(Icons.edit_outlined, size: 14),
-                    label: Text('₮${_money(price)}'),
-                  ),
                 ],
               ),
             ),
@@ -478,6 +486,28 @@ class _CartLine extends StatelessWidget {
                 size: 17,
                 color: green,
               ),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: editPrice,
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 32),
+                  ),
+                  icon: const Icon(Icons.edit_outlined, size: 14),
+                  label: Text('₮${_money(price)}'),
+                ),
+              ),
+            ),
+            Text(
+              '₮${_receiptMoney(price * quantity)}',
+              style: const TextStyle(fontWeight: FontWeight.w700, color: ink),
             ),
           ],
         ),

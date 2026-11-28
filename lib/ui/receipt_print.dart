@@ -12,6 +12,7 @@ class _Receipt {
     required this.total,
     this.account = '',
     this.register = '',
+    this.phone = '',
     this.warehouse = '',
     this.note = '',
     this.discount = 0,
@@ -23,6 +24,7 @@ class _Receipt {
       date,
       account,
       register,
+      phone,
       warehouse,
       note;
   final List<Map<String, dynamic>> lines;
@@ -35,6 +37,13 @@ class _Receipt {
       seller: (order['branch_name'] ?? 'Oyudent').toString(),
       buyer: (order['company_name'] ?? '—').toString(),
       date: _displayApiDate(order['invoice_date']),
+      phone:
+          (order['company_contact_phone_number'] ??
+                  order['company_phone_number'] ??
+                  order['contact_phone_number'] ??
+                  order['phone_number'] ??
+                  '')
+              .toString(),
       register: (order['company_register_number'] ?? '').toString(),
       account:
           ((order['is_vat'] == true || tax > 0)
@@ -47,8 +56,9 @@ class _Receipt {
         for (final r in _asMapList(order['items']))
           {
             'name': r['product_name'] ?? r['name'] ?? 'Бараа',
-            'variant': r['variant_name'] ?? r['variant_code'],
-            'code': r['sku'] ?? r['product_code'],
+            'variant': _receiptVariant(r),
+            'unit': r['unit_name'] ?? r['unit_of_measure'],
+            'code': r['sku'] ?? r['variant_code'] ?? r['product_code'],
             'lot': r['lot_no'] ?? r['lot_number'],
             'expiry': r['expiration_date'],
             'quantity': r['quantity'],
@@ -84,183 +94,228 @@ class _ReceiptPage {
   final int width, height;
 }
 
-// Preview, PDF output and the system print dialog share the same A4 pages.
-Future<List<_ReceiptPage>> _renderReceipt(_Receipt doc, bool landscape) async {
-  final w = landscape ? 842.0 : 595.0, h = landscape ? 595.0 : 842.0;
-  const margin = 32.0, scale = 2.0;
-  final right = w - margin, priceX = right - 142, qtyX = right - 186;
+enum _PaperLayout {
+  halfSheet('½ A4 · Дээд тал', 595, 842, 421),
+  cutSheet('A5 · Хөндлөн', 595, 420, 420),
+  portrait('A4 · Босоо', 595, 842, 842),
+  landscape('A4 · Хөндлөн', 842, 595, 595);
+
+  const _PaperLayout(this.label, this.width, this.height, this.formHeight);
+  final String label;
+  final double width, height, formHeight;
+  bool get rotated => width > height;
+}
+
+String _receiptVariant(Map<String, dynamic> row) =>
+    [row['variant_name'], row['color_name'], row['size_name'], row['weight']]
+        .where((v) => v != null && v.toString().trim().isNotEmpty)
+        .map((v) => v.toString())
+        .toSet()
+        .join(' · ');
+
+Future<List<_ReceiptPage>> _renderReceipt(
+  _Receipt doc,
+  _PaperLayout paper,
+) async {
+  const margin = 19.0, scale = 2.0;
+  const black = Color(0xff171717), gray = Color(0xff4b4b4b);
+  final width = paper.width - 2 * margin;
+  final bottom = paper.formHeight - 20;
+  final edges = <double>[margin];
+  for (final share in [0.035, .244, .085, .069, .088, .128, .055, .137, .159]) {
+    edges.add(edges.last + width * share);
+  }
   final pages = <_ReceiptPage>[];
+  late Canvas canvas;
   late ui.PictureRecorder recorder;
-  late Canvas c;
   double y = 0;
-  const navy = Color(0xff16313b),
-      teal = Color(0xff086651),
-      grey = Color(0xff52636a);
   TextPainter layout(
-    String s,
-    double width,
+    String text,
+    double w,
     double size, {
     bool bold = false,
-    Color color = navy,
     TextAlign align = TextAlign.left,
+    Color color = black,
   }) {
     return TextPainter(
       text: TextSpan(
-        text: s,
+        text: text,
         style: TextStyle(
           color: color,
           fontSize: size,
-          height: 1.2,
+          height: 1.12,
           fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
         ),
       ),
       textDirection: TextDirection.ltr,
       textAlign: align,
-    )..layout(minWidth: width, maxWidth: width);
+    )..layout(minWidth: w, maxWidth: w);
   }
 
-  double txt(
-    String s,
+  double write(
+    String text,
     double x,
     double top,
-    double width,
+    double w,
     double size, {
     bool bold = false,
-    Color color = navy,
     TextAlign align = TextAlign.left,
+    Color color = black,
   }) {
-    final p = layout(s, width, size, bold: bold, color: color, align: align);
-    p.paint(c, Offset(x, top));
+    final p = layout(text, w, size, bold: bold, align: align, color: color);
+    p.paint(canvas, Offset(x, top));
     final height = p.height;
     p.dispose();
     return height;
   }
 
-  void rule(double top) => c.drawLine(
-    Offset(margin, top),
-    Offset(right, top),
-    Paint()..color = const Color(0xffcfdcda),
-  );
+  void line(double x1, double y1, double x2, double y2) {
+    canvas.drawLine(
+      Offset(x1, y1),
+      Offset(x2, y2),
+      Paint()
+        ..color = gray
+        ..strokeWidth = .55,
+    );
+  }
+
+  void cell(
+    int first,
+    int end,
+    double top,
+    double h,
+    String text, {
+    bool heading = false,
+    bool bold = false,
+    TextAlign align = TextAlign.center,
+  }) {
+    final rect = Rect.fromLTRB(edges[first], top, edges[end], top + h);
+    if (heading)
+      canvas.drawRect(rect, Paint()..color = const Color(0xfff1f1f1));
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = gray
+        ..strokeWidth = .55
+        ..style = PaintingStyle.stroke,
+    );
+    final p = layout(
+      text,
+      rect.width - 4,
+      heading ? 7.5 : 8.5,
+      bold: bold || heading,
+      align: align,
+    );
+    canvas.save();
+    canvas.clipRect(rect);
+    p.paint(canvas, Offset(rect.left + 2, top + (h - p.height) / 2));
+    canvas.restore();
+    p.dispose();
+  }
+
+  void heading() {
+    const labels = [
+      '№',
+      'Материал, үнэт зүйлийн нэр, зэрэг, дугаар',
+      'Код / савлагаа',
+      'Хэмжих нэгж',
+      'Дуусах хугацаа',
+      'Лот дугаар',
+    ];
+    for (var i = 0; i < labels.length; i++) {
+      cell(i, i + 1, y, 30, labels[i], heading: true);
+    }
+    cell(6, 9, y, 14, 'Худалдах', heading: true);
+    for (var i = 0; i < 3; i++) {
+      cell(
+        6 + i,
+        7 + i,
+        y + 14,
+        16,
+        ['Тоо', 'Нэгж үнэ', 'Нийт дүн'][i],
+        heading: true,
+      );
+    }
+    y += 30;
+  }
+
   void start({required bool first}) {
     recorder = ui.PictureRecorder();
-    c = Canvas(recorder)..scale(scale);
-    c.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = Colors.white);
-    txt('OYUDENT   /   POS', margin, 28, 220, 14, bold: true, color: teal);
-    txt(
-      doc.date,
-      right - 190,
-      29,
-      190,
-      10,
-      align: TextAlign.right,
-      color: grey,
+    canvas = Canvas(recorder)..scale(scale);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, paper.width, paper.height),
+      Paint()..color = Colors.white,
     );
-    y = 54;
-    y += txt(
-      'ЗАРЛАГЫН БАРИМТ',
-      margin,
-      y,
-      right - margin,
-      first ? 23 : 15,
-      bold: true,
-    );
-    y += 4;
-    y +=
-        txt(
-          doc.title == 'Зарлагын баримт'
-              ? '№ ${doc.number}'
-              : '№ ${doc.number}  ·  ${doc.title}',
-          margin,
-          y,
-          right - margin,
-          12,
-          color: teal,
-          bold: true,
-        ) +
-        12;
-    if (first) {
+    y = margin;
+    if (first)
       y +=
-          txt(
-            'Сангийн сайдын 2017 оны 12 дугаар сарын 05 өдрийн 347 тоот тушаалын хавсралт',
+          write(
+            'Сангийн сайдын 2017 оны 12 дугаар сарын 05-ны өдрийн 347 тоот тушаалын хавсралт',
             margin,
             y,
-            right - margin,
-            8,
-            color: grey,
+            width,
+            7,
+            align: TextAlign.center,
+            color: gray,
           ) +
-          8;
-      rule(y);
-      y += 10;
-      final col = (w - 2 * margin - 18) / 2;
-      txt('НИЙЛҮҮЛЭГЧ', margin, y, col, 8, color: grey, bold: true);
-      txt(
-        'ХУДАЛДАН АВАГЧ',
-        margin + col + 18,
-        y,
-        col,
-        8,
-        color: grey,
-        bold: true,
-      );
-      y += 14;
-      final a = txt(
+          6;
+    y +=
+        write(
+          'ЗАРЛАГЫН БАРИМТ № ${doc.number}',
+          margin,
+          y,
+          width,
+          13,
+          bold: true,
+          align: TextAlign.center,
+        ) +
+        4;
+    if (first) {
+      if (doc.title != 'Зарлагын баримт')
+        y += write(doc.title, margin, y, width, 8, align: TextAlign.center) + 3;
+      final half = (width - 14) / 2;
+      final a = write(
         [
           doc.seller,
           if (doc.warehouse.isNotEmpty && doc.warehouse != doc.seller)
             doc.warehouse,
-          if (doc.account.isNotEmpty) 'Данс: ${doc.account}',
+          doc.date,
         ].join('\n'),
         margin,
         y,
-        col,
-        11,
+        half,
+        9,
+        bold: true,
       );
-      final b = txt(
+      final b = write(
         [
-          doc.buyer,
-          if (doc.register.isNotEmpty) 'Регистр: ${doc.register}',
+          'Худалдан авагч: ${doc.buyer}',
+          if (doc.register.isNotEmpty) 'Регистрийн №: ${doc.register}',
+          if (doc.phone.isNotEmpty) 'Утас: ${doc.phone}',
         ].join('\n'),
-        margin + col + 18,
+        margin + half + 14,
         y,
-        col,
-        11,
+        half,
+        9,
       );
-      y += (a > b ? a : b) + 14;
+      y += math.max(a, b) + 6;
     }
-    c.drawRect(
-      Rect.fromLTWH(margin, y, right - margin, 23),
-      Paint()..color = const Color(0xffe9f3ef),
-    );
-    txt(
-      '№   Бараа / хувилбар',
-      margin + 6,
-      y + 5,
-      qtyX - margin - 8,
-      10,
-      bold: true,
-    );
-    txt('Тоо', qtyX, y + 5, 40, 10, bold: true, align: TextAlign.right);
-    txt('Нэгж үнэ', priceX, y + 5, 67, 10, bold: true, align: TextAlign.right);
-    txt('Дүн ₮', right - 72, y + 5, 68, 10, bold: true, align: TextAlign.right);
-    y += 25;
   }
 
   Future<void> finish() async {
-    rule(h - 34);
-    txt('OYUDENT POS', margin, h - 26, 150, 8, color: grey);
-    txt(
+    write(
       'Хуудас ${pages.length + 1}',
-      right - 100,
-      h - 26,
-      100,
-      8,
+      margin,
+      bottom + 3,
+      width,
+      7,
       align: TextAlign.right,
-      color: grey,
+      color: gray,
     );
     final picture = recorder.endRecording();
     final image = await picture.toImage(
-      (w * scale).round(),
-      (h * scale).round(),
+      (paper.width * scale).round(),
+      (paper.height * scale).round(),
     );
     picture.dispose();
     try {
@@ -289,108 +344,151 @@ Future<List<_ReceiptPage>> _renderReceipt(_Receipt doc, bool landscape) async {
     }
   }
 
+  Future<void> nextPage({bool table = false}) async {
+    await finish();
+    start(first: false);
+    if (table) heading();
+  }
+
   start(first: true);
-  for (final (i, row) in doc.lines.indexed) {
-    final width = qtyX - margin - 14;
-    final name = '${i + 1}.  ${row['name'] ?? 'Бараа'}';
-    final detail = [
-      row['variant'],
-      row['code'],
-      if ((row['lot'] ?? '').toString().isNotEmpty) 'LOT ${row['lot']}',
-      if ((row['expiry'] ?? '').toString().isNotEmpty)
-        'Дуусах: ${row['expiry']}',
-    ].where((v) => v != null && v.toString().isNotEmpty).join(' · ');
-    final p = layout(name, width, 10, bold: true),
-        q = layout(detail, width, 9, color: grey);
-    final lineHeight = p.height + (detail.isEmpty ? 0 : q.height + 3) + 12;
-    if (y + lineHeight > h - 45) {
-      await finish();
-      start(first: false);
-    }
-    p.paint(c, Offset(margin + 5, y + 5));
-    if (detail.isNotEmpty) q.paint(c, Offset(margin + 5, y + 8 + p.height));
-    p.dispose();
-    q.dispose();
+  heading();
+  int rowsOnPage = 0;
+  for (final (index, row) in doc.lines.indexed) {
     final qty = _orderNumber(row['quantity']),
         price = _orderNumber(row['unitPrice']);
-    txt(_receiptMoney(qty), qtyX, y + 5, 40, 10, align: TextAlign.right);
-    txt(_receiptMoney(price), priceX, y + 5, 67, 10, align: TextAlign.right);
-    txt(
+    final values = [
+      '${index + 1}',
+      [
+        row['name'],
+        row['variant'],
+      ].where((v) => v != null && v.toString().trim().isNotEmpty).join(' · '),
+      row['code'] ?? '',
+      row['unit'] ?? '',
+      row['expiry'] ?? '',
+      row['lot'] ?? '',
+      _receiptMoney(qty),
+      _receiptMoney(price),
       _receiptMoney(qty * price),
-      right - 72,
-      y + 5,
-      68,
-      10,
-      bold: true,
-      align: TextAlign.right,
-    );
-    y += lineHeight;
-    rule(y);
-  }
-  if (y + 152 > h - 38) {
-    await finish();
-    start(first: false);
-  }
-  y += 10;
-  for (final entry in [
-    ('Завсрын дүн', doc.total - doc.tax + doc.discount),
-    if (doc.discount != 0) ('Хөнгөлөлт', -doc.discount),
-    ('НӨАТ', doc.tax),
-    ('Нийт төлөх', doc.total),
-  ]) {
-    final last = entry.$1 == 'Нийт төлөх';
-    txt(
-      entry.$1,
-      right - 220,
-      y,
-      110,
-      last ? 13 : 10,
-      bold: last,
-      color: last ? teal : grey,
-    );
-    txt(
-      '${_receiptMoney(entry.$2)} ₮',
-      right - 112,
-      y,
-      112,
-      last ? 13 : 10,
-      bold: last,
-      color: last ? teal : navy,
-      align: TextAlign.right,
-    );
-    y += last ? 27 : 18;
-  }
-  if (doc.note.isNotEmpty) {
-    final p = layout('Тэмдэглэл: ${doc.note}', right - margin, 10);
-    if (y + p.height > h - 86) {
-      await finish();
-      start(first: false);
+    ];
+    final painters = [
+      for (var i = 0; i < 9; i++)
+        layout(
+          values[i].toString(),
+          edges[i + 1] - edges[i] - 4,
+          8.5,
+          align: i >= 6
+              ? TextAlign.right
+              : i == 1
+              ? TextAlign.left
+              : TextAlign.center,
+        ),
+    ];
+    final rowHeight = painters.fold(0.0, (h, p) => math.max(h, p.height));
+    final lineHeight = painters.first.preferredLineHeight.ceilToDouble() + 1;
+    if (y + rowHeight + 4 > bottom && rowsOnPage > 0) {
+      await nextPage(table: true);
+      rowsOnPage = 0;
     }
-    p.paint(c, Offset(margin, y));
-    y += p.height + 9;
+    double offset = 0;
+    do {
+      final available = bottom - y - 4;
+      if (available < lineHeight) {
+        await nextPage(table: true);
+        rowsOnPage = 0;
+        continue;
+      }
+      final remaining = rowHeight - offset;
+      final slice = remaining <= available
+          ? remaining
+          : (available / lineHeight).floor() * lineHeight;
+      final h = math.max(14.0, slice + 4);
+      for (var i = 0; i < 9; i++) {
+        final rect = Rect.fromLTRB(edges[i], y, edges[i + 1], y + h);
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..color = gray
+            ..strokeWidth = .55
+            ..style = PaintingStyle.stroke,
+        );
+        canvas.save();
+        canvas.clipRect(
+          Rect.fromLTRB(rect.left, y + 2, rect.right, y + 2 + slice),
+        );
+        painters[i].paint(canvas, Offset(rect.left + 2, y + 2 - offset));
+        canvas.restore();
+      }
+      y += h;
+      rowsOnPage++;
+      offset += slice;
+    } while (offset < rowHeight);
+    for (final p in painters) {
+      p.dispose();
+    }
+  }
+  final totalsHeight =
+      17.0 + (doc.tax != 0 ? 24 : 0) + (doc.discount != 0 ? 12 : 0);
+  const signaturesHeight = 52.0;
+  if (pages.isEmpty) {
+    while (rowsOnPage < 10 &&
+        y + 14 + totalsHeight + signaturesHeight <= bottom) {
+      for (var i = 0; i < 9; i++) {
+        cell(i, i + 1, y, 14, i == 0 ? '${rowsOnPage + 1}' : '');
+      }
+      rowsOnPage++;
+      y += 14;
+    }
+  }
+  if (y + totalsHeight > bottom) await nextPage();
+  void totalLine(String label, double amount, {bool grand = false}) {
+    final h = grand ? 17.0 : 12.0;
+    cell(0, 8, y, h, label, bold: grand, align: TextAlign.right);
+    cell(
+      8,
+      9,
+      y,
+      h,
+      _receiptMoney(amount),
+      bold: grand,
+      align: TextAlign.right,
+    );
+    y += h;
+  }
+
+  if (doc.tax != 0)
+    totalLine('Завсрын дүн', doc.total - doc.tax + doc.discount);
+  if (doc.discount != 0) totalLine('Хөнгөлөлт', -doc.discount);
+  if (doc.tax != 0) totalLine('НӨАТ', doc.tax);
+  totalLine('Нийт төлөх (₮)', doc.total, grand: true);
+  if (y + signaturesHeight > bottom) await nextPage();
+  y += 7;
+  for (final label in [
+    'Хүлээлгэн өгсөн эд хариуцагч',
+    'Хүлээн авагч',
+    'Шалгасан нягтлан бодогч',
+  ]) {
+    write(label, margin, y, width * .53, 8, align: TextAlign.right);
+    line(margin + width * .55, y + 9, margin + width * .83, y + 9);
+    y += 13;
+  }
+  for (final text in [
+    if (doc.account.isNotEmpty) 'Төлбөр төлөх данс: ${doc.account}',
+    if (doc.note.isNotEmpty) 'Тэмдэглэл: ${doc.note}',
+  ]) {
+    final p = layout(text, width, 8.5);
+    double offset = 0;
+    while (offset < p.height) {
+      if (bottom - y < 15) await nextPage();
+      final h = math.min(p.height - offset, bottom - y);
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(margin, y, width, h));
+      p.paint(canvas, Offset(margin, y - offset));
+      canvas.restore();
+      offset += h;
+      y += h + 3;
+    }
     p.dispose();
   }
-  if (y + 52 > h - 34) {
-    await finish();
-    start(first: false);
-  }
-  y += 18;
-  txt(
-    'Хүлээлгэн өгсөн: __________________',
-    margin,
-    y,
-    (right - margin) / 2,
-    10,
-  );
-  txt('Хүлээн авсан: __________________', w / 2, y, right - w / 2, 10);
-  y += 17;
-  txt(
-    'Шалгасан нягтлан бодогч: __________________',
-    margin,
-    y,
-    right - margin,
-    10,
-  );
   await finish();
   return pages;
 }
@@ -454,9 +552,10 @@ class _ReceiptPreview extends StatefulWidget {
 }
 
 class _ReceiptPreviewState extends State<_ReceiptPreview> {
-  bool landscape = false, busy = false;
+  var paper = _PaperLayout.halfSheet;
+  bool busy = false;
   String? feedback;
-  late Future<List<_ReceiptPage>> pages = _renderReceipt(widget.doc, landscape);
+  late Future<List<_ReceiptPage>> pages = _renderReceipt(widget.doc, paper);
   Future<void> output(bool print) async {
     if (busy) return;
     setState(() {
@@ -471,7 +570,8 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
             await const MethodChannel('oyudent/printing')
                 .invokeMethod<bool>('print', {
                   'title': widget.doc.title,
-                  'landscape': landscape,
+                  'landscape': paper.rotated,
+                  'cutSheet': paper == _PaperLayout.cutSheet,
                   if (Platform.isMacOS)
                     'pdf': _receiptPdf(rendered)
                   else
@@ -514,16 +614,12 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
                   widget.checkout ? 'Баримтын ноорог' : 'Зарлагын баримт',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                ChoiceChip(
-                  label: const Text('Босоо'),
-                  selected: !landscape,
-                  onSelected: busy ? null : (_) => orient(false),
-                ),
-                ChoiceChip(
-                  label: const Text('Хөндлөн'),
-                  selected: landscape,
-                  onSelected: busy ? null : (_) => orient(true),
-                ),
+                for (final size in _PaperLayout.values)
+                  ChoiceChip(
+                    label: Text(size.label),
+                    selected: paper == size,
+                    onSelected: busy ? null : (_) => selectPaper(size),
+                  ),
               ],
             ),
           ),
@@ -541,7 +637,7 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       constraints: BoxConstraints(
-                        maxWidth: landscape ? 930 : 710,
+                        maxWidth: paper.rotated ? 930 : 710,
                       ),
                       child: Image.memory(s.data![i].png),
                     ),
@@ -565,9 +661,7 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
               FilledButton.icon(
                 onPressed: busy ? null : () => output(true),
                 icon: const Icon(Icons.print),
-                label: Text(
-                  widget.checkout ? 'Хэвлээд захиалга хадгалах' : 'Хэвлэх',
-                ),
+                label: Text(widget.checkout ? 'Хэвлээд хадгалах' : 'Хэвлэх'),
               ),
             ],
           ),
@@ -575,10 +669,10 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
       ),
     ),
   );
-  void orient(bool value) {
-    if (value != landscape)
+  void selectPaper(_PaperLayout value) {
+    if (value != paper)
       setState(() {
-        landscape = value;
+        paper = value;
         pages = _renderReceipt(widget.doc, value);
       });
   }
