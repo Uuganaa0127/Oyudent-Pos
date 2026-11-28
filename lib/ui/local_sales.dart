@@ -67,6 +67,10 @@ extension _SalesRecovery on _PosShellState {
                       'catalogPrice': products[e.key].price,
                       'price': salePrices[e.key],
                       'note': lineNotes[e.key],
+                      if (lineDispatchFields[e.key]?.expiry != null)
+                        'expiry': lineDispatchFields[e.key]!.expiry,
+                      if (lineDispatchFields[e.key]?.lot != null)
+                        'lotOverride': lineDispatchFields[e.key]!.lot,
                       'name': products[e.key].name,
                     },
                 ],
@@ -140,6 +144,10 @@ extension _SalesRecovery on _PosShellState {
         } else {
           changes.add('${products[i].name}: шинэ үнэ ${products[i].price} ₮');
         }
+        final expiry = _normalizedExpiry(line['expiry']?.toString() ?? '');
+        final lot = line['lotOverride'] as String?;
+        if (expiry != null || lot != null)
+          lineDispatchFields[i] = (lot: lot, expiry: expiry);
         lineNotes[i] = line['note']?.toString() ?? '';
       }
       final buyer = data['company'];

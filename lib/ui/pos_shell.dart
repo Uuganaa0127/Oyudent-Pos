@@ -59,6 +59,7 @@ class _PosShellState extends State<PosShell> {
   final noteController = TextEditingController();
   final searchController = TextEditingController();
   final Map<int, int> cart = {};
+  final Map<int, _DispatchFields> lineDispatchFields = {};
   final Map<int, String> lineNotes = {};
   final Map<int, double> salePrices = {};
 
@@ -69,6 +70,7 @@ class _PosShellState extends State<PosShell> {
     recentScan = null;
     cart.clear();
     lineNotes.clear();
+    lineDispatchFields.clear();
     salePrices.clear();
   }
 
@@ -564,6 +566,7 @@ class _PosShellState extends State<PosShell> {
 
   void _replaceStockRows(List<Map<String, dynamic>> rows) {
     final previous = <String, int>{};
+    final previousFields = <String, _DispatchFields>{};
     final previousNotes = <String, String>{};
     final previousPrices = <String, double>{};
     for (final entry in cart.entries) {
@@ -572,6 +575,8 @@ class _PosShellState extends State<PosShell> {
       previous[key] = entry.value;
       final price = salePrices[entry.key];
       if (price != null) previousPrices[key] = price;
+      final fields = lineDispatchFields[entry.key];
+      if (fields != null) previousFields[key] = fields;
       final note = lineNotes[entry.key];
       if (note != null) previousNotes[key] = note;
     }
@@ -586,6 +591,8 @@ class _PosShellState extends State<PosShell> {
         cart[index] = quantity;
         final price = previousPrices[key];
         if (price != null) salePrices[index] = price;
+        final fields = previousFields[key];
+        if (fields != null) lineDispatchFields[index] = fields;
         final note = previousNotes[key];
         if (note != null) lineNotes[index] = note;
       }
@@ -700,7 +707,10 @@ class _PosShellState extends State<PosShell> {
         'quantity': entry.value,
         'discount': 0,
         'tax': lineVat,
-        'note': lineNotes[entry.key] ?? '',
+        'note': _dispatchNote(
+          lineNotes[entry.key] ?? '',
+          lineDispatchFields[entry.key],
+        ),
       };
     }).toList();
     final invoiceTax = _taxFor(includeVat);
@@ -1596,11 +1606,22 @@ class _PosShellState extends State<PosShell> {
                       cart.remove(e.key);
                       salePrices.remove(e.key);
                       lineNotes.remove(e.key);
+                      lineDispatchFields.remove(e.key);
                     } else {
                       cart[e.key] = e.value - 1;
                     }
                   }),
                   onPlus: () => _addToCart(products[e.key]),
+                  fields: lineDispatchFields[e.key],
+                  editFields: apiBusy || checkoutBusy
+                      ? null
+                      : (fields) => _editCart(() {
+                          if (fields == _noDispatchFields) {
+                            lineDispatchFields.remove(e.key);
+                          } else {
+                            lineDispatchFields[e.key] = fields;
+                          }
+                        }),
                   note: lineNotes[e.key] ?? '',
                   onNoteChanged: (value) =>
                       _editCart(() => lineNotes[e.key] = value),
@@ -1865,10 +1886,9 @@ class _PosShellState extends State<PosShell> {
           'unit': stock['unit_name'] ?? stock['unit_of_measure'],
           'code': product.reference,
           'lot':
-              stock['lot_number'] ??
-              stock['lot_no'] ??
-              (product.apiStock == null ? product.lotNumber : ''),
-          'expiry': stock['expiration_date'] ?? '',
+              lineDispatchFields[entry.key]?.lot ??
+              (product.apiStock == null ? product.lotNumber : _stockLot(stock)),
+          'expiry': lineDispatchFields[entry.key]?.expiry ?? _lotExpiry(stock),
           'quantity': entry.value,
           'unitPrice': _salePrice(entry.key),
         };
@@ -2026,6 +2046,8 @@ class _PosShellState extends State<PosShell> {
                 : ['productId', 'variantId', 'warehouseId'])
           line[key]?.toString(),
         lot?.toString() ?? '',
+        _readDispatchNote(line['note']).fields.expiry,
+        _readDispatchNote(line['note']).fields.lot,
         _orderNumber(line['quantity']),
         _orderNumber(
           saved

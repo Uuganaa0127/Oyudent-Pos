@@ -121,6 +121,43 @@ void main() {
         await tester.tap(find.byIcon(Icons.add_circle_outline));
         await tester.pumpAndSettle();
 
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Мөрийн тэмдэглэл'),
+          'Шалгасан',
+        );
+        await tester.tap(find.text('Дуусах хугацаа: Оруулах'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Савлагаан дээрх лот дугаар'),
+          '007-A/4',
+        );
+        final expiry = find.widgetWithText(TextField, 'Савлагаан дээрх огноо');
+        await tester.enterText(expiry, '2027-02-29');
+        await tester.tap(find.text('Хэрэглэх'));
+        await tester.pump();
+        expect(find.textContaining('Зөв огноо оруулна уу'), findsOneWidget);
+        await tester.enterText(expiry, '2028-4');
+        await tester.tap(find.text('Хэрэглэх'));
+        await tester.pumpAndSettle();
+        expect(find.text('Дуусах хугацаа: 2028-04'), findsOneWidget);
+        final savedDraft = jsonDecode(
+          drafts
+              .listSync(recursive: true)
+              .whereType<File>()
+              .single
+              .readAsStringSync(),
+        );
+        expect(savedDraft['lines'].single['lotOverride'], '007-A/4');
+        await tester.tap(find.text('Лот дугаар: 007-A/4'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Савлагаан дээрх лот дугаар'),
+          'DISCARD',
+        );
+        await tester.tap(find.text('Болих'));
+        await tester.pumpAndSettle();
+        expect(find.text('Лот дугаар: 007-A/4'), findsOneWidget);
+        expect(savedDraft['lines'].single['expiry'], '2028-04');
         final search = find.widgetWithText(
           TextField,
           'Барааны нэр, код эсвэл баркод',
@@ -175,6 +212,12 @@ void main() {
         expect(posted, hasLength(1));
         final items = posted.single['items'] as List;
         expect(items, hasLength(3));
+        expect(
+          items.first['note'],
+          'Шалгасан\n[Падааны лот: 007-A/4]\n[Падааны дуусах огноо: 2028-04]',
+        );
+        expect(items[1]['note'], '');
+        expect(items.last['note'], '');
         expect(items[1], containsPair('variantId', 'variant-0'));
         expect(items[1], containsPair('warehouseId', 'w-annex'));
         expect(items[1], containsPair('inInvoiceId', 'receipt-B'));
@@ -211,6 +254,13 @@ void main() {
               home: Scaffold(body: ZarlagaInvoicePage(apiToken: 'fixture')),
             ),
           );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Захиалга харах'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.textContaining('Лот: 007-A/4'), findsOneWidget);
+          expect(find.textContaining('Дуусах: 2028-04'), findsOneWidget);
+          await tester.tap(find.text('Хаах'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Хэвлэх / PDF'));
           await tester.pump();
@@ -249,6 +299,9 @@ void main() {
               'items': [
                 {
                   'product_name': 'Disc',
+                  'lot_no': 'OLD',
+                  'expiration_date': '2025-01-01',
+                  'note': 'Staff note\n[Падааны лот: 007-A/4]\n[Падааны дуусах огноо: 2028-04]',
                   'unit_price': 110,
                   'quantity': 1,
                   'tax': 10,
@@ -257,7 +310,11 @@ void main() {
             },
             _ => throw StateError(path),
           };
-          return http.Response(jsonEncode({'data': data}), 200);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({'data': data})),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
         }),
       );
     },
@@ -332,6 +389,17 @@ void main() {
         await tester.tap(find.text('Warehouse w'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('Дуусах хугацаа: Оруулах'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Савлагаан дээрх огноо'),
+          '2028-02-29',
+        );
+        await tester.tap(find.text('Хэрэглэх'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Дуусах хугацаа: 2028-02-29'), findsOneWidget);
         final qty = find.widgetWithText(TextFormField, 'Тоо хэмжээ');
         await tester.enterText(qty, '0');
         await tester.tap(find.text('Өөрчлөлт хадгалах'));
@@ -344,6 +412,7 @@ void main() {
         expect(posted.single['id'], 'old');
         final item = posted.single['items'].single;
         expect(item['quantity'], 4);
+        expect(item['note'], '[Падааны дуусах огноо: 2028-02-29]');
         expect(item['inInvoiceId'], '');
         expect(item['warehouseId'], 'w');
         expect(posted.single['total'], 100);

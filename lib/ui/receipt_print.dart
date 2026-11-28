@@ -59,8 +59,9 @@ class _Receipt {
             'variant': _receiptVariant(r),
             'unit': r['unit_name'] ?? r['unit_of_measure'],
             'code': r['sku'] ?? r['variant_code'] ?? r['product_code'],
-            'lot': r['lot_no'] ?? r['lot_number'],
-            'expiry': r['expiration_date'],
+            'lot': _readDispatchNote(r['note']).fields.lot ?? _stockLot(r),
+            'expiry':
+                _readDispatchNote(r['note']).fields.expiry ?? _lotExpiry(r),
             'quantity': r['quantity'],
             'unitPrice':
                 r['net_unit_price'] ??

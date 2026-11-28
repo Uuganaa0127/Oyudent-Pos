@@ -30,6 +30,7 @@ part 'ui/reference_page.dart';
 part 'ui/login_page.dart';
 part 'ui/pos_shell.dart';
 part 'ui/receipt_print.dart';
+part 'ui/dispatch_fields.dart';
 part 'ui/receive_picker.dart';
 part 'ui/app_update.dart';
 part 'ui/local_sales.dart';

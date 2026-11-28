@@ -121,6 +121,8 @@ class _ReturnLine {
     );
   }
   final Map<String, dynamic> stock;
+  late final savedNote = _readDispatchNote(stock['note']);
+  late _DispatchFields fields = savedNote.fields;
   String quantity, price;
   final double taxShare;
   int revision = 0;
@@ -261,7 +263,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
           'netUnitPrice': gross - newTax / qty,
           'tax': newTax,
           'discount': line['discount'] ?? 0,
-          'note': line['note'] ?? '',
+          'note': _dispatchNote(draft.savedNote.note, draft.fields),
         });
       }
       await widget.api.post('/order/', {
@@ -371,10 +373,14 @@ class _OrderDetailsState extends State<_OrderDetails> {
                     lines[i].stock['variant_name'],
                     lines[i].stock['variant_code'],
                     lines[i].stock['warehouse_name'],
-                    if (lines[i].stock['lot_no'] != null)
-                      'Лот: ${lines[i].stock['lot_no']}',
-                    if (lines[i].stock['expiration_date'] != null)
-                      'Дуусах: ${_displayApiDate(lines[i].stock['expiration_date'])}',
+                    if (!editing &&
+                        (lines[i].fields.lot ?? _stockLot(lines[i].stock))
+                            .isNotEmpty)
+                      'Лот: ${lines[i].fields.lot ?? _stockLot(lines[i].stock)}',
+                    if (!editing &&
+                        (lines[i].fields.expiry ?? _lotExpiry(lines[i].stock))
+                            .isNotEmpty)
+                      'Дуусах: ${lines[i].fields.expiry ?? _lotExpiry(lines[i].stock)}',
                   ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
                 ),
                 if (editing)
@@ -384,6 +390,16 @@ class _OrderDetailsState extends State<_OrderDetails> {
                     children: [
                       numberField(i, price: false),
                       numberField(i, price: true),
+                      _DispatchFieldsButton(
+                        key: ObjectKey(lines[i]),
+                        stockLot: _stockLot(lines[i].stock),
+                        stockDate: _lotExpiry(lines[i].stock),
+                        fields: lines[i].fields,
+                        onChanged: saving || loadingStock
+                            ? null
+                            : (value) =>
+                                  setState(() => lines[i].fields = value),
+                      ),
                       TextButton.icon(
                         onPressed: saving || loadingStock
                             ? null

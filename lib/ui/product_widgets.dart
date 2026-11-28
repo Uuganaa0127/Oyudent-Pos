@@ -385,6 +385,8 @@ class _CartLine extends StatelessWidget {
   final double price;
   final VoidCallback? editPrice;
   final VoidCallback onMinus, onPlus;
+  final _DispatchFields? fields;
+  final ValueChanged<_DispatchFields>? editFields;
   final String note;
   final ValueChanged<String> onNoteChanged;
   const _CartLine({
@@ -398,6 +400,8 @@ class _CartLine extends StatelessWidget {
     required this.onMinus,
     required this.onPlus,
     required this.note,
+    required this.fields,
+    required this.editFields,
     required this.onNoteChanged,
   });
   @override
@@ -446,10 +450,6 @@ class _CartLine extends StatelessWidget {
                         product.detail
                       else
                         _receiptVariant(product.apiStock!),
-                      if ((product.apiStock?['lot_number'] ??
-                              product.apiStock?['lot_no']) !=
-                          null)
-                        'Лот: ${product.apiStock?['lot_number'] ?? product.apiStock?['lot_no']}',
                     ].where((v) => v.isNotEmpty).join(' · '),
 
                     style: const TextStyle(color: muted, fontSize: 10),
@@ -510,6 +510,17 @@ class _CartLine extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w700, color: ink),
             ),
           ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: _DispatchFieldsButton(
+            stockLot: product.apiStock == null
+                ? product.lotNumber
+                : _stockLot(product.apiStock),
+            stockDate: _lotExpiry(product.apiStock),
+            fields: fields,
+            onChanged: editFields,
+          ),
         ),
         if (product.apiStock != null) ...[
           const SizedBox(height: 6),
