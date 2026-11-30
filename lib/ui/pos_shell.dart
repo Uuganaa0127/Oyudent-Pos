@@ -1591,7 +1591,7 @@ class _PosShellState extends State<PosShell> {
             children: [
               Icon(Icons.shopping_bag_outlined, color: muted),
               SizedBox(width: 8),
-              Text('Захиалга хоосон байна'),
+              Flexible(child: Text('Захиалга хоосон байна')),
             ],
           ),
         ),
@@ -1761,29 +1761,6 @@ class _PosShellState extends State<PosShell> {
           ],
         ),
         const SizedBox(height: 10),
-        Wrap(
-          spacing: 5,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text(
-              'Баримтын төрөл',
-              style: TextStyle(color: muted, fontSize: 11),
-            ),
-
-            _VatChoice(
-              label: 'НӨАТ-тай',
-              selected: withVat,
-              onTap: () => _editCart(() => withVat = true),
-            ),
-
-            _VatChoice(
-              label: 'НӨАТ-гүй',
-              selected: !withVat,
-              onTap: () => _editCart(() => withVat = false),
-            ),
-          ],
-        ),
         SegmentedButton<bool>(
           segments: const [
             ButtonSegment(value: false, label: Text('Төлбөрийн баримт')),
@@ -1803,6 +1780,25 @@ class _PosShellState extends State<PosShell> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _VatChoice(
+              label: 'НӨАТ-тай',
+              selected: withVat,
+              onTap: () => _editCart(() => withVat = true),
+            ),
+
+            _VatChoice(
+              label: 'НӨАТ-гүй',
+              selected: !withVat,
+              onTap: () => _editCart(() => withVat = false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
         Row(
           children: [
             const Expanded(
