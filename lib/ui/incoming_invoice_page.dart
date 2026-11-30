@@ -380,6 +380,8 @@ class _IncomingLine {
   bool pricePerPiece = false;
   String? productId, variantId, warehouseId;
   List<Map<String, dynamic>> variants = [];
+  int variantRequest = 0;
+  bool loadingVariants = false, variantFailed = false;
   final lotNumber = TextEditingController(),
       quantity = TextEditingController(text: '1'),
       unitCost = TextEditingController(text: '0'),
@@ -469,16 +471,12 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
         invoiceDate =
             DateTime.tryParse(pi['invoice_date'].toString()) ?? invoiceDate;
         final refs = <String, List<Map<String, dynamic>>>{};
-        for (final v in _asMapList(pi['review_variants'])) {
+        for (final v in receivingVariants(pi['review_variants'])) {
           refs.putIfAbsent(v['product_id'].toString(), () => []).add(v);
         }
         for (final r in _asMapList(pi['items'])) {
           final id = r['product_id'] as String;
-          refs[id] ??= _asMapList(
-            await api.get(
-              '/product/variant/list?no_paginate=1&product_id=${Uri.encodeQueryComponent(id)}',
-            ),
-          );
+          refs[id] ??= await loadReceivingVariants(api, id);
           if (!mounted) return;
           final line = _IncomingLine()
             ..productId = id
@@ -502,12 +500,14 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                 ),
               )
               .toList();
-          final chosen = r['chosen_variant'];
+          final chosen = r['chosen_variant']?.toString();
           if (chosen != null) {
             if (line.variants.any((v) => _id(v) == chosen))
               line.variantId = chosen;
           } else if (matches.length == 1)
             line.variantId = _id(matches.single);
+          else if (line.variants.length == 1)
+            line.variantId = _id(line.variants.single);
           line.sourcePrice = (r['source_price'] ?? r['unit_cost'] ?? '')
               .toString();
           line.pieces = (r['pieces_per_unit'] ?? 1).toString();
@@ -548,15 +548,12 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
         final refs = <String, List<Map<String, dynamic>>>{};
         for (final row in details) {
           final id = row['product_id'].toString();
-          refs[id] ??= _asMapList(
-            await api.get(
-              '/product/variant/list?no_paginate=1&product_id=${Uri.encodeQueryComponent(id)}',
-            ),
-          );
+          refs[id] ??= await loadReceivingVariants(api, id);
           if (!mounted) return;
           final line = _IncomingLine()
             ..productId = id
-            ..variantId = row['variant_id']?.toString()
+            ..variantId = (row['product_variant_id'] ?? row['variant_id'])
+                ?.toString()
             ..variants = refs[id]!
             ..warehouseId = row['warehouse_id']?.toString();
           line.quantity.text = (row['quantity'] ?? 0).toString();
@@ -597,7 +594,7 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
     if (picking || saving) return;
     setState(() => picking = true);
     try {
-      variantIndex ??= _asMapList(
+      variantIndex ??= receivingVariants(
         await api.get('/product/variant/list?no_paginate=1'),
       );
       if (!mounted) return;
@@ -645,21 +642,60 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
     }
   }
 
-  Future<void> _loadVariants(int index, String productId) async {
+  Future<void> _loadVariants(_IncomingLine line, String productId) async {
+    final request = ++line.variantRequest;
+    bool current() =>
+        mounted &&
+        lines.contains(line) &&
+        line.productId == productId &&
+        line.variantRequest == request;
+    setState(() {
+      line.loadingVariants = true;
+      line.variantFailed = false;
+    });
     try {
-      final body = await api.get(
-        '/product/variant/list?no_paginate=1&product_id=$productId',
-      );
-      final values = _asMapList(body);
-      if (mounted &&
-          index < lines.length &&
-          lines[index].productId == productId)
+      final options = await loadReceivingVariants(api, productId);
+      if (!current()) return;
+      setState(() {
+        final previous = line.variantId;
+        line.variants = options;
+        if (!options.any((v) => _id(v) == previous)) {
+          line.variantId = previous == null && options.length == 1
+              ? _id(options.single)
+              : null;
+        }
+        line.loadingVariants = false;
+      });
+    } catch (_) {
+      if (current())
         setState(() {
-          lines[index].variants = values;
-          lines[index].variantId = null;
+          line.loadingVariants = false;
+          line.variantFailed = true;
         });
+    }
+  }
+
+  Future<void> _editProduct(String id) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) =>
+          _ProductCreateDialog(apiToken: widget.apiToken, editId: id),
+    );
+    if (saved != true || !mounted) return;
+    variantIndex = null;
+    try {
+      await Future.wait(
+        lines
+            .where((l) => l.productId == id)
+            .map((l) => _loadVariants(l, id))
+            .toList(),
+      );
+      final body = await api.get('/product/ref');
+      if (!mounted) return;
+      setState(() => products = _asMapList(body));
+      await widget.onProductSaved();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = e.toString());
     }
   }
 
@@ -713,7 +749,10 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
       final quantity = num.tryParse(line.quantity.text.trim());
       final missing = <String>[
         if ((line.productId ?? '').isEmpty) 'бараа',
-        if ((line.variantId ?? '').isEmpty) 'хувилбар',
+        if (line.loadingVariants ||
+            line.variantFailed ||
+            !line.variants.any((v) => _id(v) == line.variantId))
+          'хувилбар',
         if ((line.warehouseId ?? '').isEmpty) 'агуулах',
         if (quantity == null || !quantity.isFinite || quantity <= 0)
           'эерэг тоо хэмжээ',
@@ -937,6 +976,7 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                             final index = entry.key;
                             final line = entry.value;
                             return Card(
+                              key: ObjectKey(line),
                               color: inputSurface,
                               child: Padding(
                                 padding: const EdgeInsets.all(14),
@@ -958,57 +998,9 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                                           onPressed:
                                               line.productId == null || saving
                                               ? null
-                                              : () async {
-                                                  final id = line.productId!;
-                                                  final saved =
-                                                      await showDialog<bool>(
-                                                        context: context,
-                                                        builder: (_) =>
-                                                            _ProductCreateDialog(
-                                                              apiToken: widget
-                                                                  .apiToken,
-                                                              editId: id,
-                                                            ),
-                                                      );
-                                                  if (saved != true || !mounted)
-                                                    return;
-                                                  try {
-                                                    final values =
-                                                        await Future.wait([
-                                                          api.get(
-                                                            '/product/ref',
-                                                          ),
-                                                          api.get(
-                                                            '/product/variant/list?no_paginate=1&product_id=${Uri.encodeQueryComponent(id)}',
-                                                          ),
-                                                        ]);
-                                                    if (!mounted) return;
-                                                    setState(() {
-                                                      products = _asMapList(
-                                                        values.first,
-                                                      );
-                                                      for (final item
-                                                          in lines.where(
-                                                            (r) =>
-                                                                r.productId ==
-                                                                id,
-                                                          )) {
-                                                        item.variants =
-                                                            _asMapList(
-                                                              values.last,
-                                                            );
-                                                      }
-                                                    });
-                                                    await widget
-                                                        .onProductSaved();
-                                                  } catch (e) {
-                                                    if (mounted)
-                                                      setState(
-                                                        () => error = e
-                                                            .toString(),
-                                                      );
-                                                  }
-                                                },
+                                              : () => _editProduct(
+                                                  line.productId!,
+                                                ),
                                         ),
                                         IconButton(
                                           onPressed: lines.length <= 1
@@ -1055,49 +1047,75 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                                                 line.variants = [];
                                               });
                                               if (v != null)
-                                                _loadVariants(index, v);
+                                                _loadVariants(line, v);
                                             },
                                           ),
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(
                                           flex: 2,
-                                          child: _ReferenceDropdown(
-                                            key: ValueKey(
-                                              'variant:$index:${line.variantId}',
-                                            ),
-                                            initialValue: line.variantId,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Хувилбар / баркод',
-                                            ),
-                                            items: line.variants
-                                                .map(
-                                                  (x) => DropdownMenuItem(
-                                                    value: _id(x),
-                                                    child: Text(
-                                                      [
-                                                            x['barcode'] ??
-                                                                x['barCode'],
-                                                            x['sku'],
-                                                            x['size_name'],
-                                                            x['color_name'],
-                                                            x['unit_name'],
-                                                          ]
-                                                          .whereType<String>()
-                                                          .where(
-                                                            (v) => v.isNotEmpty,
-                                                          )
-                                                          .join(' · '),
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
+                                          child: line.loadingVariants
+                                              ? const Text(
+                                                  'Хувилбар ачаалж байна…',
+                                                )
+                                              : line.variantFailed
+                                              ? TextButton.icon(
+                                                  icon: const Icon(
+                                                    Icons.refresh,
+                                                  ),
+                                                  label: const Text(
+                                                    'Хувилбар дахин ачаалах',
+                                                  ),
+                                                  onPressed: () =>
+                                                      _loadVariants(
+                                                        line,
+                                                        line.productId!,
+                                                      ),
+                                                )
+                                              : line.productId != null &&
+                                                    line.variants.isEmpty
+                                              ? TextButton.icon(
+                                                  icon: const Icon(Icons.add),
+                                                  label: const Text(
+                                                    'Хувилбар байхгүй · Нэмэх',
+                                                  ),
+                                                  onPressed: () => _editProduct(
+                                                    line.productId!,
                                                   ),
                                                 )
-                                                .toList(),
-                                            onChanged: (v) => setState(
-                                              () => line.variantId = v,
-                                            ),
-                                          ),
+                                              : _ReferenceDropdown(
+                                                  initialValue: line.variantId,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText:
+                                                            'Хувилбар / баркод',
+                                                      ),
+                                                  hint: line.productId == null
+                                                      ? 'Эхлээд бараа сонгох'
+                                                      : 'Хувилбар сонгох',
+                                                  items: [
+                                                    for (final v
+                                                        in line.variants)
+                                                      DropdownMenuItem(
+                                                        value: _id(v),
+                                                        child: Text(
+                                                          receivingVariantLabel(
+                                                            v,
+                                                          ),
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                  onChanged:
+                                                      saving ||
+                                                          line.productId == null
+                                                      ? null
+                                                      : (v) => setState(
+                                                          () => line.variantId =
+                                                              v,
+                                                        ),
+                                                ),
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(
@@ -1233,6 +1251,7 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                                       ),
                                     );
                                     if (created == true) {
+                                      variantIndex = null;
                                       await widget.onProductSaved();
                                       final result = await api.get(
                                         '/product/ref',

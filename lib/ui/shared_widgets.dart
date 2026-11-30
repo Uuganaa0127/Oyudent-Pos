@@ -333,7 +333,7 @@ class _VatChoice extends StatelessWidget {
 
 // API lists may repeat IDs or change while a picker is on screen.
 class _ReferenceDropdown extends StatelessWidget {
-  final String? initialValue;
+  final String? initialValue, hint;
   final List<DropdownMenuItem<String>> items;
   final ValueChanged<String?>? onChanged;
   final InputDecoration decoration;
@@ -346,6 +346,7 @@ class _ReferenceDropdown extends StatelessWidget {
     required this.items,
     required this.onChanged,
     required this.decoration,
+    this.hint,
     this.dropdownColor,
     this.style,
   });
@@ -364,6 +365,9 @@ class _ReferenceDropdown extends StatelessWidget {
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
           value: selected,
+          hint: hint == null
+              ? null
+              : Text(hint!, overflow: TextOverflow.ellipsis),
           items: choices,
           onChanged: onChanged,
           isExpanded: true,

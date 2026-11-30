@@ -104,7 +104,7 @@ class _PiReviewState extends State<_PiReview> {
       );
       if (!mounted) return;
 
-      final variants = _asMapList(
+      final variants = receivingVariants(
         await importStep(
           'Барааны хувилбаруудыг ачаалж байна',
           (_) => OyudentApi(widget.token).get(
@@ -283,10 +283,9 @@ class _PiReviewState extends State<_PiReview> {
             selected.putIfAbsent(j, () => created!);
         }
       });
-      final added = _asMapList(
-        await OyudentApi(widget.token).get(
-          '/product/variant/list?no_paginate=1&product_id=${Uri.encodeQueryComponent(created!)}',
-        ),
+      final added = await loadReceivingVariants(
+        OyudentApi(widget.token),
+        created!,
       );
       final detail = await OyudentApi(widget.token)
           .get('/product/${Uri.encodeComponent(created!)}');
@@ -315,20 +314,11 @@ class _PiReviewState extends State<_PiReview> {
   String variantLabel(Map v) => [
     v['product_name'],
     v['product_mn_name'],
-    v['size_name'],
-    v['color_name'],
-    v['unit_name'],
-    v['barcode'],
-    v['sku'],
+    receivingVariantLabel(v),
   ].whereType<String>().where((s) => s.trim().isNotEmpty).join(' · ');
   Future<void> chooseVariant(int i) async {
-    var query =
-        (items[i]['specification'] ??
-                items[i]['reference'] ??
-                items[i]['name'] ??
-                '')
-            .toString();
-    var maker = brandKey(items[i]['review_brand']);
+    var query = '';
+    var maker = '';
     final brands =
         variantCatalog
             .map((v) => brandKey(v['supplier_name']))

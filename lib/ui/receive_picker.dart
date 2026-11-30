@@ -30,11 +30,7 @@ class _ReceivePickerState extends State<_ReceivePicker> {
   String label(Map row) => [
     byProduct[row['product_id'].toString()]?['mn_name'] ??
         byProduct[row['product_id'].toString()]?['name'],
-    row['sku'],
-    row['barcode'] ?? row['barCode'],
-    row['size_name'],
-    row['color_name'],
-    row['unit_name'],
+    receivingVariantLabel(row),
   ].where((e) => e != null && e.toString().isNotEmpty).join(' · ');
   String keyOf(Map row) => jsonEncode([row['product_id'], row['id']]);
   void add(Map<String, dynamic> row) {
