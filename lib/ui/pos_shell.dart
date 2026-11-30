@@ -1909,7 +1909,20 @@ class _PosShellState extends State<PosShell> {
         (item) => item?['id']?.toString() == selectedApiCompanyId,
         orElse: () => null,
       );
-      final companyName = company == null ? selectedCompany : _refName(company);
+      final companyName = company == null ? '—' : _refName(company);
+      final sellerBranch = apiBranches
+          .where((b) => b['id']?.toString() == selectedBranchId)
+          .firstOrNull;
+      final seller = _receiptSeller(
+        sellerBranch,
+        fallback: isApiConnected ? '' : selectedCompany,
+      );
+      final buyerPhone = await _buyerPhone(
+        _api,
+        company: company,
+        buyerId: selectedApiCompanyId,
+      );
+      if (!mounted) return;
       final number = isApiConnected
           ? await _nextOutgoingInvoiceNumber(invoiceDate)
           : 'DEMO';
@@ -1920,15 +1933,9 @@ class _PosShellState extends State<PosShell> {
       final receipt = _Receipt(
         title: documentTitle,
         number: number,
-        seller: currentBusinessName,
-        warehouse: currentWarehouse,
+        seller: seller,
         buyer: companyName,
-        phone:
-            (company?['contact_phone_number'] ??
-                    company?['phone_number'] ??
-                    company?['phone'] ??
-                    '')
-                .toString(),
+        phone: buyerPhone,
         register:
             (company?['register_number'] ??
                     company?['company_register_number'] ??

@@ -1,5 +1,92 @@
 part of '../main.dart';
 
+String _receiptText(Iterable<dynamic> values) => values
+    .where((v) => v is String || v is num)
+    .map((v) => v.toString().trim())
+    .firstWhere((s) => s.isNotEmpty, orElse: () => '');
+
+String _receiptSeller(Map? branch, {String fallback = ''}) {
+  final owner = branch?['company'];
+  return _receiptText([
+    branch?['name'],
+    branch?['mn_name'],
+    branch?['mnName'],
+    branch?['branch_name'],
+    branch?['branchName'],
+    branch?['company_name'],
+    branch?['companyName'],
+    if (owner is Map) owner['name'],
+    fallback,
+    '—',
+  ]);
+}
+
+String _contactPhone(Map? company) => _receiptText([
+  company?['company_contact_phone_number'],
+  company?['company_phone_number'],
+  company?['contact_phone_number'],
+  company?['contactPhoneNumber'],
+  company?['phone_number'],
+  company?['phoneNumber'],
+  company?['phone'],
+]);
+
+Future<String> _buyerPhone(
+  OyudentApi api, {
+  Map? company,
+  Map? order,
+  Map? summary,
+  String? buyerId,
+}) async {
+  final embedded = order?['company'];
+  final phone = _receiptText([
+    _contactPhone(order),
+    if (embedded is Map) _contactPhone(embedded),
+    _contactPhone(summary),
+    _contactPhone(company),
+  ]);
+  if (phone.isNotEmpty) return phone;
+  final id = _receiptText([
+    buyerId,
+    order?['company_id'],
+    order?['companyId'],
+    if (embedded is Map) embedded['id'],
+    summary?['company_id'],
+    company?['id'],
+  ]);
+  final register = _receiptText([
+    order?['company_register_number'],
+    summary?['company_register_number'],
+    company?['register_number'],
+  ]);
+  if (id.isEmpty && register.isEmpty) return '';
+  try {
+    final key = id.isEmpty ? 'register_number' : 'id';
+    final query = Uri(
+      queryParameters: {
+        'no_paginate': '1',
+        '$key[eq]': id.isEmpty ? register : id,
+      },
+    ).query;
+    final body = await api.get(
+      '/company/list?$query',
+      limit: const Duration(seconds: 6),
+    );
+    final matches = _asMapList(body)
+        .where(
+          (row) => id.isNotEmpty
+              ? _receiptText([row['id'], row['company_id']]) == id
+              : _receiptText([row['register_number'], row['registerNumber']]) ==
+                    register,
+        )
+        .toList();
+    if (matches.length == 1) return _contactPhone(matches.single);
+  } on Exception {
+    // The phone can also be entered in the receipt preview.
+  }
+  return '';
+}
+
 class _Receipt {
   const _Receipt({
     required this.title,
@@ -13,7 +100,6 @@ class _Receipt {
     this.account = '',
     this.register = '',
     this.phone = '',
-    this.warehouse = '',
     this.note = '',
     this.discount = 0,
   });
@@ -25,25 +111,32 @@ class _Receipt {
       account,
       register,
       phone,
-      warehouse,
       note;
   final List<Map<String, dynamic>> lines;
   final double tax, total, discount;
-  factory _Receipt.saved(Map<String, dynamic> order) {
+  String get sellerBlock => [seller, date].join('\n');
+  String buyerBlock(String? override) => [
+    'Худалдан авагч: $buyer',
+    if (register.isNotEmpty) 'Регистрийн №: $register',
+    'Утас: ${_receiptText([override, phone, '__________'])}',
+  ].join('\n');
+  factory _Receipt.saved(
+    Map<String, dynamic> order, {
+    required String seller,
+    required String buyerPhone,
+  }) {
     final tax = _orderNumber(order['tax']);
     return _Receipt(
       title: 'Зарлагын баримт',
       number: (order['invoice_number'] ?? order['id']).toString(),
-      seller: (order['branch_name'] ?? 'Oyudent').toString(),
-      buyer: (order['company_name'] ?? '—').toString(),
+      seller: seller,
+      buyer: _receiptText([
+        order['company_name'],
+        if (order['company'] is Map) order['company']['name'],
+        '—',
+      ]),
       date: _displayApiDate(order['invoice_date']),
-      phone:
-          (order['company_contact_phone_number'] ??
-                  order['company_phone_number'] ??
-                  order['contact_phone_number'] ??
-                  order['phone_number'] ??
-                  '')
-              .toString(),
+      phone: buyerPhone,
       register: (order['company_register_number'] ?? '').toString(),
       account:
           ((order['is_vat'] == true || tax > 0)
@@ -116,8 +209,9 @@ String _receiptVariant(Map<String, dynamic> row) =>
 
 Future<List<_ReceiptPage>> _renderReceipt(
   _Receipt doc,
-  _PaperLayout paper,
-) async {
+  _PaperLayout paper, {
+  String? phoneOverride,
+}) async {
   const margin = 19.0, scale = 2.0;
   const black = Color(0xff171717), gray = Color(0xff4b4b4b);
   final width = paper.width - 2 * margin;
@@ -275,25 +369,9 @@ Future<List<_ReceiptPage>> _renderReceipt(
       if (doc.title != 'Зарлагын баримт')
         y += write(doc.title, margin, y, width, 8, align: TextAlign.center) + 3;
       final half = (width - 14) / 2;
-      final a = write(
-        [
-          doc.seller,
-          if (doc.warehouse.isNotEmpty && doc.warehouse != doc.seller)
-            doc.warehouse,
-          doc.date,
-        ].join('\n'),
-        margin,
-        y,
-        half,
-        9,
-        bold: true,
-      );
+      final a = write(doc.sellerBlock, margin, y, half, 9, bold: true);
       final b = write(
-        [
-          'Худалдан авагч: ${doc.buyer}',
-          if (doc.register.isNotEmpty) 'Регистрийн №: ${doc.register}',
-          if (doc.phone.isNotEmpty) 'Утас: ${doc.phone}',
-        ].join('\n'),
+        doc.buyerBlock(phoneOverride),
         margin + half + 14,
         y,
         half,
@@ -556,6 +634,7 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
   var paper = _PaperLayout.halfSheet;
   bool busy = false;
   String? feedback;
+  String? phoneOverride;
   late Future<List<_ReceiptPage>> pages = _renderReceipt(widget.doc, paper);
   Future<void> output(bool print) async {
     if (busy) return;
@@ -584,7 +663,7 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
         final name = widget.doc.number.replaceAll(RegExp(r'[^\w.-]'), '_');
         final path = await FilePicker.platform.saveFile(
           dialogTitle: 'PDF хадгалах',
-          fileName: 'Oyudent-$name.pdf',
+          fileName: 'Zarlaga-$name.pdf',
           type: FileType.custom,
           allowedExtensions: ['pdf'],
           bytes: _receiptPdf(rendered),
@@ -615,6 +694,14 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
                   widget.checkout ? 'Баримтын ноорог' : 'Зарлагын баримт',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
+                if (widget.doc.phone.isEmpty)
+                  TextButton.icon(
+                    icon: const Icon(Icons.phone_outlined),
+                    label: Text(
+                      phoneOverride ?? 'Худалдан авагчийн утас оруулах',
+                    ),
+                    onPressed: busy ? null : _enterPhone,
+                  ),
                 for (final size in _PaperLayout.values)
                   ChoiceChip(
                     label: Text(size.label),
@@ -625,26 +712,30 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
             ),
           ),
           Expanded(
-            child: FutureBuilder<List<_ReceiptPage>>(
-              future: pages,
-              builder: (_, s) {
-                if (s.hasError) return Center(child: Text('${s.error}'));
-                if (!s.hasData)
-                  return const Center(child: CircularProgressIndicator());
-                return ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: s.data!.length,
-                  itemBuilder: (_, i) => Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      constraints: BoxConstraints(
-                        maxWidth: paper.rotated ? 930 : 710,
+            child: Semantics(
+              label:
+                  '${widget.doc.sellerBlock}\n${widget.doc.buyerBlock(phoneOverride)}',
+              child: FutureBuilder<List<_ReceiptPage>>(
+                future: pages,
+                builder: (_, s) {
+                  if (s.hasError) return Center(child: Text('${s.error}'));
+                  if (!s.hasData)
+                    return const Center(child: CircularProgressIndicator());
+                  return ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: s.data!.length,
+                    itemBuilder: (_, i) => Center(
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        constraints: BoxConstraints(
+                          maxWidth: paper.rotated ? 930 : 710,
+                        ),
+                        child: Image.memory(s.data![i].png),
                       ),
-                      child: Image.memory(s.data![i].png),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
           if (feedback != null) Text(feedback!),
@@ -670,11 +761,45 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
       ),
     ),
   );
+  Future<void> _enterPhone() async {
+    String value = phoneOverride ?? '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Хэвлэх баримт дээрх утас'),
+        content: TextFormField(
+          initialValue: value,
+          autofocus: true,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(
+            labelText: 'Худалдан авагчийн утас',
+          ),
+          onChanged: (v) => value = v,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Болих'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, value.trim()),
+            child: const Text('Хэрэглэх'),
+          ),
+        ],
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      phoneOverride = result.isEmpty ? null : result;
+      pages = _renderReceipt(widget.doc, paper, phoneOverride: phoneOverride);
+    });
+  }
+
   void selectPaper(_PaperLayout value) {
     if (value != paper)
       setState(() {
         paper = value;
-        pages = _renderReceipt(widget.doc, value);
+        pages = _renderReceipt(widget.doc, value, phoneOverride: phoneOverride);
       });
   }
 }

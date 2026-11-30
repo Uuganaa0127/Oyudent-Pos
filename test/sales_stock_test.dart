@@ -73,8 +73,16 @@ void main() {
           '/company/ref' => [
             {'id': 'c', 'name': 'Customer'},
           ],
+          '/company/list' => [
+            {'id': 'other', 'contact_phone_number': '11111111'},
+            {
+              'id': 'c',
+              'contact_phone_number': '',
+              'contactPhoneNumber': '99000001',
+            },
+          ],
           '/branch/ref' => [
-            {'id': 'b', 'name': 'Branch'},
+            {'id': 'b', 'name': 'Centech', 'company_name': 'Oyudent'},
           ],
           '/ref-data/PRODUCT_CATEGORY' ||
           '/product/list' ||
@@ -190,6 +198,14 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         expect(
+          find.bySemanticsLabel(
+            RegExp(
+              r'^Centech\n[^\n]+\nХудалдан авагч: Customer\nУтас: 99000001$',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
           tester
               .widget<ChoiceChip>(
                 find.widgetWithText(ChoiceChip, '½ A4 · Дээд тал'),
@@ -257,7 +273,9 @@ void main() {
         'id': 'out',
         'status_code': 'ORDER_STATUS_SHIPPING',
         'invoice_number': 'OUT-01',
-        'company_name': 'Centech',
+        'company_name': 'Customer',
+        'company_id': 'c',
+        'branch_id': 'b',
         'total': 110,
         'tax': 10,
       };
@@ -265,7 +283,14 @@ void main() {
         () async {
           await tester.pumpWidget(
             const MaterialApp(
-              home: Scaffold(body: ZarlagaInvoicePage(apiToken: 'fixture')),
+              home: Scaffold(
+                body: ZarlagaInvoicePage(
+                  apiToken: 'fixture',
+                  branches: [
+                    {'id': 'b', 'name': 'Centech', 'company_name': 'Oyudent'},
+                  ],
+                ),
+              ),
             ),
           );
           await tester.pumpAndSettle();
@@ -280,6 +305,36 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
           expect(find.text('PDF хадгалах'), findsOneWidget);
+          expect(
+            find.bySemanticsLabel(
+              RegExp(
+                r'^Centech\n[^\n]*\nХудалдан авагч: Customer\nУтас: 99000002$',
+              ),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.text('Хаах'));
+          await tester.pumpAndSettle();
+          order['company_id'] = 'buyer-without-phone';
+          await tester.tap(find.text('Хэвлэх / PDF'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.tap(find.text('Худалдан авагчийн утас оруулах'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.enterText(
+            find.widgetWithText(TextFormField, 'Худалдан авагчийн утас'),
+            '99000003',
+          );
+          await tester.tap(find.text('Хэрэглэх'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.tap(find.text('A5 · Хөндлөн'));
+          await tester.pump();
+          expect(
+            find.bySemanticsLabel(RegExp(r'Утас: 99000003$')),
+            findsOneWidget,
+          );
           await tester.tap(find.text('Хаах'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Хүргэлт цуцлах'));
@@ -307,6 +362,9 @@ void main() {
             return http.Response('{"status":"success"}', 200);
           }
           final data = switch (path) {
+            'company/list' => [
+              {'id': 'c', 'contact_phone_number': '99000002'},
+            ],
             'order/list' => [order],
             'order/detail/out' => {
               ...order,

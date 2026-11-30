@@ -146,12 +146,33 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     setState(() => busyOrderIds.add(id));
     try {
       final detail = await api.orderDetails(id);
-      if (mounted)
-        await showDialog<bool>(
-          context: context,
-          builder: (_) =>
-              _ReceiptPreview(_Receipt.saved({...order, ...detail})),
-        );
+      final saved = {...order, ...detail};
+      final branchId = _receiptText([
+        detail['branch_id'],
+        order['branch_id'],
+        detail['branchId'],
+        order['branchId'],
+      ]);
+      final branch = widget.branches
+          .where((b) => b['id']?.toString() == branchId)
+          .firstOrNull;
+      final seller = _receiptText([
+        detail['branch_name'],
+        order['branch_name'],
+        detail['branchName'],
+        order['branchName'],
+        _receiptSeller(
+          branch ?? (saved['branch'] is Map ? saved['branch'] as Map : null),
+        ),
+      ]);
+      final phone = await _buyerPhone(api, order: detail, summary: order);
+      if (!mounted) return;
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => _ReceiptPreview(
+          _Receipt.saved(saved, seller: seller, buyerPhone: phone),
+        ),
+      );
     } catch (e) {
       if (mounted)
         _notice(context, 'Баримтыг нээж чадсангүй: $e', failed: true);
