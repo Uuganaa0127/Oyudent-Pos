@@ -121,6 +121,16 @@ void main() {
         await tester.tap(find.byIcon(Icons.add_circle_outline));
         await tester.pumpAndSettle();
 
+        await tester.tap(find.text('НӨАТ-тай ₮110'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'НӨАТ-тай нэгж үнэ (₮)'),
+          '1000.01',
+        );
+        await tester.tap(find.text('Хэрэглэх'));
+        await tester.pumpAndSettle();
+        expect(find.text('НӨАТ-тай ₮1 000.01'), findsOneWidget);
+        expect(find.text('₮2 000.02'), findsWidgets);
         await tester.enterText(
           find.widgetWithText(TextFormField, 'Мөрийн тэмдэглэл'),
           'Шалгасан',
@@ -212,6 +222,10 @@ void main() {
         expect(posted, hasLength(1));
         final items = posted.single['items'] as List;
         expect(items, hasLength(3));
+        expect(items.first['grossUnitPrice'], 1000.01);
+        expect(items.first['netUnitPrice'], closeTo(1000.01 / 1.1, 0.000001));
+        expect(items.first['tax'], 181.82);
+        expect(posted.single['total'], 2220.02);
         expect(
           items.first['note'],
           'Шалгасан\n[Падааны лот: 007-A/4]\n[Падааны дуусах огноо: 2028-04]',

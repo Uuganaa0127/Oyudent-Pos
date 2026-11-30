@@ -280,7 +280,6 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
   Future<void> _loadReferences() async {
     try {
       final values = await Future.wait([
-        api.get('/product/ref'),
         api.get('/ref-data/PRODUCT_CATEGORY'),
         api.get('/partner/list?no_paginate=1'),
         api.get('/ref-data/PRODUCT_UNIT'),
@@ -315,12 +314,11 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
       }
       if (!mounted) return;
       setState(() {
-        products = _asMapList(values[0]['data']);
-        categories = _asMapList(values[1]['data']);
-        suppliers = _asMapList(values[2]);
-        units = _asMapList(values[3]['data']);
-        colors = _asMapList(values[4]['data']);
-        sizes = _asMapList(values[5]['data']);
+        categories = _asMapList(values[0]['data']);
+        suppliers = _asMapList(values[1]);
+        units = _asMapList(values[2]['data']);
+        colors = _asMapList(values[3]['data']);
+        sizes = _asMapList(values[4]['data']);
         loading = false;
       });
     } catch (e) {
@@ -335,38 +333,188 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
 
   String _codeOf(Map<String, dynamic> item) =>
       (item['code'] ?? item['id'] ?? '').toString();
-  String _nameOf(Map<String, dynamic> item) =>
-      (item['mn_name'] ??
-              item['mnName'] ??
-              item['name'] ??
-              item['title'] ??
-              _codeOf(item))
-          .toString();
-
-  List<Map<String, dynamic>> get _filteredProducts {
-    final query = productSearch.text.trim().toLowerCase();
-    if (query.isEmpty) return products;
-    return products
-        .where((product) => _searchableValues(product).contains(query))
-        .toList();
+  String _existingId(Map p) =>
+      (p['id'] ?? p['product_id'] ?? p['productId'] ?? '').toString();
+  String _nameOf(Map p) => [
+    p['mn_name'],
+    p['mnName'],
+    p['product_mn_name'],
+    p['name'],
+    p['product_name'],
+    p['product_display_name'],
+    p['title'],
+    _existingId(p),
+  ].whereType<String>().firstWhere((s) => s.trim().isNotEmpty);
+  String _reference(Map p) =>
+      [
+            p['code'],
+            p['product_code'],
+            p['refNumber'],
+            p['ref_number'],
+            p['reference'],
+            p['sku'],
+          ]
+          .whereType<Object>()
+          .map((v) => v.toString())
+          .where((s) => s.trim().isNotEmpty)
+          .firstOrNull ??
+      '';
+  bool loadingCatalog = false, catalogReady = false;
+  String? catalogError;
+  Map<String, String> searchIndex = {};
+  Future<void> _loadRegisteredProducts() async {
+    if (catalogReady || loadingCatalog) return;
+    setState(() {
+      loadingCatalog = true;
+      catalogError = null;
+    });
+    try {
+      final catalog = _asMapList(await api.get('/product/list?no_paginate=1'));
+      final entries = catalog.where((p) => _existingId(p).isNotEmpty).toList();
+      if (!mounted) return;
+      setState(() {
+        products = entries;
+        searchIndex = _indexProducts(entries);
+        catalogReady = true;
+      });
+      // Some list responses keep SKU and barcode only in the variant catalog.
+      try {
+        final variants = receivingVariants(
+          await api.get('/product/variant/list?no_paginate=1'),
+        );
+        if (!mounted) return;
+        final terms = <String, List<String>>{};
+        for (final variant in variants) {
+          final id = variant['product_id'].toString();
+          if (searchIndex.containsKey(id))
+            (terms[id] ??= []).add(
+              receivingVariantLabel(variant).toLowerCase(),
+            );
+        }
+        setState(() {
+          for (final entry in terms.entries) {
+            searchIndex[entry.key] = [
+              searchIndex[entry.key],
+              ...entry.value,
+            ].join(' ');
+          }
+        });
+      } on Exception {
+        // Product-level names, references and embedded variants are already searchable.
+      }
+    } catch (e) {
+      if (mounted)
+        setState(() => catalogError = 'Барааны каталогийг ачаалж чадсангүй.');
+    } finally {
+      if (mounted) setState(() => loadingCatalog = false);
+    }
   }
 
-  String _searchableValues(Map<String, dynamic> item) => [
-    item['name'],
-    item['mn_name'],
-    item['mnName'],
-    item['english_name'],
-    item['en_name'],
-    item['name_en'],
-    item['product_name'],
-    item['product_display_name'],
-    item['code'],
-    item['sku'],
-    item['barcode'],
-    item['reference'],
-    item['register_number'],
-    item['id'],
-  ].whereType<Object>().join(' ').toLowerCase();
+  Map<String, String> _indexProducts(List<Map<String, dynamic>> rows) => {
+    for (final p in rows)
+      _existingId(p): [
+        ...[
+          'name',
+          'mn_name',
+          'mnName',
+          'english_name',
+          'en_name',
+          'name_en',
+          'product_name',
+          'product_mn_name',
+          'product_display_name',
+          'supplier_name',
+          'sku',
+          'barcode',
+          'barCode',
+          'ref_number',
+          'refNumber',
+          'reference',
+          'code',
+          'product_code',
+        ].map((k) => p[k]),
+        _existingId(p),
+        _reference(p),
+        for (final v in _asMapList(p['variants'])) receivingVariantLabel(v),
+      ].whereType<Object>().join(' ').toLowerCase(),
+  };
+
+  Widget _existingProductPicker() {
+    final terms = _searchTerms(productSearch.text);
+    final matches = products
+        .where((p) => terms.every(searchIndex[_existingId(p)]!.contains))
+        .toList();
+    final chosen = products
+        .where((p) => _existingId(p) == selectedExistingProductId)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: productSearch,
+          enabled: !saving,
+          decoration: const InputDecoration(
+            labelText: 'Бүртгэлтэй бараа хайх',
+            hintText: 'Нэр, лавлах дугаар эсвэл баркод',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onChanged: (_) => setState(() {
+            selectedExistingProductId = null;
+            categoryCode = null;
+            supplierCode = null;
+            error = null;
+          }),
+          onSubmitted: (_) {
+            if (matches.length == 1)
+              _selectExistingProduct(_existingId(matches.single));
+          },
+        ),
+        if (loadingCatalog && !catalogReady)
+          const LinearProgressIndicator()
+        else if (catalogError != null)
+          TextButton.icon(
+            onPressed: _loadRegisteredProducts,
+            icon: const Icon(Icons.refresh),
+            label: Text('$catalogError Дахин оролдох'),
+          )
+        else if (chosen != null)
+          ListTile(
+            leading: const Icon(Icons.check_circle_outline, color: green),
+            title: Text(_nameOf(chosen)),
+            subtitle: Text(_reference(chosen)),
+          )
+        else if (matches.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('Тохирох бараа олдсонгүй.'),
+          )
+        else
+          SizedBox(
+            height: math.min(164.0, matches.length * 52.0),
+            child: ListView.builder(
+              primary: false,
+              itemExtent: 52,
+              itemCount: matches.length,
+              itemBuilder: (_, i) {
+                final p = matches[i];
+                return ListTile(
+                  dense: true,
+                  title: Text(
+                    _nameOf(p),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(_reference(p)),
+                  onTap: saving
+                      ? null
+                      : () => _selectExistingProduct(_existingId(p)),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _picker(
     String label,
@@ -437,9 +585,11 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
     });
     if (productId == null) return;
     try {
-      final response = await api.get('/product/$productId');
+      final response = await api.get(
+        '/product/${Uri.encodeComponent(productId)}',
+      );
       final data = response['data'];
-      if (data is Map && mounted) {
+      if (data is Map && mounted && selectedExistingProductId == productId) {
         setState(() {
           categoryCode = (data['categoryCode'] ?? data['category_code'])
               ?.toString();
@@ -448,7 +598,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
         });
       }
     } catch (e) {
-      if (mounted)
+      if (mounted && selectedExistingProductId == productId)
         setState(() => error = 'Барааны мэдээллийг уншиж чадсангүй: $e');
     }
   }
@@ -622,49 +772,17 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                       selected: {addVariantToExisting},
                       onSelectionChanged: saving
                           ? null
-                          : (value) => setState(() {
-                              addVariantToExisting = value.first;
-                              error = null;
-                            }),
+                          : (value) {
+                              setState(() {
+                                addVariantToExisting = value.first;
+                                error = null;
+                              });
+                              if (value.first) _loadRegisteredProducts();
+                            },
                     ),
                   const SizedBox(height: 14),
                   if (addVariantToExisting)
-                    Column(
-                      children: [
-                        TextField(
-                          controller: productSearch,
-                          decoration: const InputDecoration(
-                            labelText:
-                                'Барааны нэр эсвэл лавлах дугаараар хайх',
-                          ),
-                          onChanged: (_) => setState(() {
-                            selectedExistingProductId = null;
-                            categoryCode = null;
-                            supplierCode = null;
-                          }),
-                        ),
-                        _ReferenceDropdown(
-                          key: ValueKey(productSearch.text),
-                          initialValue: selectedExistingProductId,
-                          decoration: const InputDecoration(
-                            labelText: 'Бүртгэлтэй бараа *',
-                          ),
-                          items: _filteredProducts
-                              .map(
-                                (p) => DropdownMenuItem(
-                                  value: (p['id'] ?? p['product_id'])
-                                      ?.toString(),
-                                  child: Text(
-                                    '${_nameOf(p)} · ${p['code'] ?? p['id'] ?? ''}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: saving ? null : _selectExistingProduct,
-                        ),
-                      ],
-                    )
+                    _existingProductPicker()
                   else ...[
                     TextField(
                       controller: name,

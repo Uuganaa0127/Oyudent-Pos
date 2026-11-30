@@ -29,6 +29,12 @@ class Product {
       source['name_en'],
       source['sku'],
       source['code'],
+      source['refNumber'],
+      source['ref_number'],
+      source['reference'],
+      source['barCode'],
+      source['product_code'],
+      for (final v in _asMapList(source['variants'])) receivingVariantLabel(v),
       source['manufacturer_name'],
       source['supplier_name'],
       source['supplier_code'],
@@ -255,6 +261,13 @@ bool _hasOrderIds(Map<String, dynamic>? row) =>
       'warehouse_id',
     ].every((field) => row[field]?.toString().trim().isNotEmpty == true);
 
+List<String> _searchTerms(String text) => text
+    .toLowerCase()
+    .trim()
+    .split(RegExp(r'\s+'))
+    .where((s) => s.isNotEmpty)
+    .toList();
+
 class _ProductGroup {
   _ProductGroup(this.lines);
   final List<Product> lines;
@@ -265,11 +278,17 @@ class _ProductGroup {
     (sum, p) => sum + p.oyudentStock,
   );
   late final _search = {for (final p in lines) p: p.searchText};
-  bool matches(String query) =>
-      query.isEmpty || _search.values.any((s) => s.contains(query));
-  List<Product> choices(String query) => query.isEmpty
-      ? lines
-      : lines.where((p) => _search[p]!.contains(query)).toList();
+  bool matches(String query) {
+    final terms = _searchTerms(query);
+    return _search.values.any((s) => terms.every(s.contains));
+  }
+
+  List<Product> choices(String query) {
+    final terms = _searchTerms(query);
+    return terms.isEmpty
+        ? lines
+        : lines.where((p) => terms.every(_search[p]!.contains)).toList();
+  }
 
   static Object variantKey(Product p) {
     final id = p.apiStock?['variant_id']?.toString();

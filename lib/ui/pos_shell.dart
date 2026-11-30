@@ -78,8 +78,11 @@ class _PosShellState extends State<PosShell> {
     final product = products[index];
     final price = await showDialog<double>(
       context: context,
-      builder: (_) =>
-          _SalePriceDialog(product: product, price: _salePrice(index)),
+      builder: (_) => _SalePriceDialog(
+        product: product,
+        price: _salePrice(index),
+        withVat: withVat,
+      ),
     );
     if (price == null ||
         !mounted ||
@@ -269,10 +272,16 @@ class _PosShellState extends State<PosShell> {
     return [const MapEntry('Бүх бараа', 'Бүх бараа'), ...options];
   }
 
+  double _lineAmount(int index, int quantity, {bool withTax = false}) =>
+      double.parse(
+        (_salePrice(index) * quantity * (withTax ? 1.1 : 1)).toStringAsFixed(2),
+      );
   double get total =>
-      cart.entries.fold(0, (sum, e) => sum + _salePrice(e.key) * e.value);
-  double _lineVat(int index, int quantity) =>
-      double.parse((_salePrice(index) * quantity * .1).toStringAsFixed(2));
+      cart.entries.fold(0.0, (sum, e) => sum + _lineAmount(e.key, e.value));
+  double _lineVat(int index, int quantity) => double.parse(
+    (_lineAmount(index, quantity, withTax: true) - _lineAmount(index, quantity))
+        .toStringAsFixed(2),
+  );
   double _taxFor(bool includeVat) => includeVat
       ? cart.entries.fold<double>(0, (sum, e) => sum + _lineVat(e.key, e.value))
       : 0;
@@ -703,7 +712,9 @@ class _PosShellState extends State<PosShell> {
         'warehouseId': stock['warehouse_id'],
         'inInvoiceId': _orderInvoiceId(stock),
         'netUnitPrice': netPrice,
-        'grossUnitPrice': netPrice + (includeVat ? netPrice * .1 : 0),
+        'grossUnitPrice': double.parse(
+          (includeVat ? netPrice * 1.1 : netPrice).toStringAsFixed(8),
+        ),
         'quantity': entry.value,
         'discount': 0,
         'tax': lineVat,
@@ -724,7 +735,7 @@ class _PosShellState extends State<PosShell> {
       'discount': 0,
       'invoiceDate': _formatInvoiceDate(invoiceDate),
       'dueDate': _formatInvoiceDate(invoiceDate).substring(0, 10),
-      'total': total + invoiceTax,
+      'total': double.parse((total + invoiceTax).toStringAsFixed(2)),
       'note': noteController.text.trim(),
       'items': items,
       'vatBankAccountNumber': vatAccountController.text.trim(),
@@ -1316,7 +1327,7 @@ class _PosShellState extends State<PosShell> {
     return Column(
       children: [
         _TopBar(
-          title: 'Борлуулалт',
+          title: 'Зарлага',
           subtitle: currentBusinessName == currentWarehouse
               ? currentWarehouse
               : '$currentBusinessName · $currentWarehouse',
@@ -1487,7 +1498,7 @@ class _PosShellState extends State<PosShell> {
                         children: [
                           const Expanded(
                             child: Text(
-                              'Одоогийн захиалга',
+                              'Зарлагын сагс',
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
@@ -1527,15 +1538,17 @@ class _PosShellState extends State<PosShell> {
                       ),
                     ),
                     const Divider(height: 1),
-                    Expanded(flex: 3, child: _cartContents()),
-                    const Divider(height: 1),
-                    Flexible(
-                      flex: 2,
-                      child: SingleChildScrollView(
-                        child: Material(
-                          color: panelColor,
-                          child: _orderTotals(),
-                        ),
+                    Expanded(
+                      child: CustomScrollView(
+                        slivers: [
+                          _cartContents(),
+                          SliverToBoxAdapter(
+                            child: Material(
+                              color: panelColor,
+                              child: _orderTotals(),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const Divider(height: 1),
@@ -1568,67 +1581,65 @@ class _PosShellState extends State<PosShell> {
     ),
   );
 
-  Widget _cartContents() => cart.isEmpty
-      ? const Center(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.shopping_bag_outlined, size: 34, color: lineColor),
-                SizedBox(height: 12),
-                Text(
-                  'Захиалга хоосон байна',
-                  style: TextStyle(color: muted, fontSize: 13),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'Бараа сонгож захиалгаа эхлүүлнэ үү',
-                  style: TextStyle(color: muted, fontSize: 11),
-                ),
-              ],
-            ),
+  Widget _cartContents() {
+    if (cart.isEmpty)
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.all(20),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.shopping_bag_outlined, color: muted),
+              SizedBox(width: 8),
+              Text('Захиалга хоосон байна'),
+            ],
           ),
-        )
-      : ListView(
-          padding: const EdgeInsets.all(16),
-          children: cart.entries
-              .map(
-                (e) => _CartLine(
-                  key: ObjectKey(products[e.key]),
-                  highlighted: identical(recentScan, products[e.key]),
-                  product: products[e.key],
-                  quantity: e.value,
-                  stock: _stockFor(products[e.key]),
-                  price: _salePrice(e.key),
-                  editPrice: apiBusy ? null : () => _editSalePrice(e.key),
-                  onMinus: () => _editCart(() {
-                    if (e.value <= 1) {
-                      cart.remove(e.key);
-                      salePrices.remove(e.key);
-                      lineNotes.remove(e.key);
+        ),
+      );
+    final entries = cart.entries.toList();
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      sliver: SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final e = entries[index];
+          return _CartLine(
+            key: ObjectKey(products[e.key]),
+            highlighted: identical(recentScan, products[e.key]),
+            product: products[e.key],
+            quantity: e.value,
+            stock: _stockFor(products[e.key]),
+            withVat: withVat,
+            price: withVat ? _salePrice(e.key) * 1.1 : _salePrice(e.key),
+            editPrice: apiBusy ? null : () => _editSalePrice(e.key),
+            onMinus: () => _editCart(() {
+              if (e.value <= 1) {
+                cart.remove(e.key);
+                salePrices.remove(e.key);
+                lineNotes.remove(e.key);
+                lineDispatchFields.remove(e.key);
+              } else {
+                cart[e.key] = e.value - 1;
+              }
+            }),
+            onPlus: () => _addToCart(products[e.key]),
+            fields: lineDispatchFields[e.key],
+            editFields: apiBusy || checkoutBusy
+                ? null
+                : (fields) => _editCart(() {
+                    if (fields == _noDispatchFields) {
                       lineDispatchFields.remove(e.key);
                     } else {
-                      cart[e.key] = e.value - 1;
+                      lineDispatchFields[e.key] = fields;
                     }
                   }),
-                  onPlus: () => _addToCart(products[e.key]),
-                  fields: lineDispatchFields[e.key],
-                  editFields: apiBusy || checkoutBusy
-                      ? null
-                      : (fields) => _editCart(() {
-                          if (fields == _noDispatchFields) {
-                            lineDispatchFields.remove(e.key);
-                          } else {
-                            lineDispatchFields[e.key] = fields;
-                          }
-                        }),
-                  note: lineNotes[e.key] ?? '',
-                  onNoteChanged: (value) =>
-                      _editCart(() => lineNotes[e.key] = value),
-                ),
-              )
-              .toList(),
-        );
+            note: lineNotes[e.key] ?? '',
+            onNoteChanged: (value) => _editCart(() => lineNotes[e.key] = value),
+          );
+        },
+      ),
+    );
+  }
 
   Widget _orderTotals() => Padding(
     padding: const EdgeInsets.all(18),
@@ -1672,26 +1683,26 @@ class _PosShellState extends State<PosShell> {
             const Text('Байгууллага олдсонгүй. + товчоор нэмнэ үү.'),
           const SizedBox(height: 9),
         ],
-        TextField(
-          controller: noteController,
-          minLines: 1,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: 'Захиалгын тэмдэглэл',
-            prefixIcon: Icon(Icons.notes_outlined, size: 17),
-            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          ),
-        ),
-        const SizedBox(height: 9),
-        if (isApiConnected)
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 8),
-            title: const Text(
-              'Баримтын дэлгэрэнгүй',
-              style: TextStyle(fontSize: 11, color: muted),
+        ExpansionTile(
+          dense: true,
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Баримтын дэлгэрэнгүй'),
+          children: [
+            TextField(
+              controller: noteController,
+              minLines: 1,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Захиалгын тэмдэглэл',
+                prefixIcon: Icon(Icons.notes_outlined, size: 17),
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+              ),
             ),
-            children: [
+            const SizedBox(height: 9),
+            if (isApiConnected) ...[
               TextField(
                 readOnly: true,
                 onTap: _pickInvoiceDate,
@@ -1719,7 +1730,9 @@ class _PosShellState extends State<PosShell> {
                 ),
               ),
             ],
-          ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             const Text(
@@ -1728,7 +1741,7 @@ class _PosShellState extends State<PosShell> {
             ),
             const Spacer(),
             Text(
-              '₮${_money(total)}',
+              '₮${_receiptMoney(total)}',
               style: const TextStyle(color: muted, fontSize: 12),
             ),
           ],
@@ -1742,7 +1755,7 @@ class _PosShellState extends State<PosShell> {
             ),
             const Spacer(),
             Text(
-              '₮${_money(vat)}',
+              '₮${_receiptMoney(vat)}',
               style: const TextStyle(color: muted, fontSize: 12),
             ),
           ],

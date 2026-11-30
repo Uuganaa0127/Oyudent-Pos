@@ -317,19 +317,42 @@ class _ProductImage extends StatelessWidget {
 }
 
 class _SalePriceDialog extends StatefulWidget {
-  const _SalePriceDialog({required this.product, required this.price});
+  const _SalePriceDialog({
+    required this.product,
+    required this.price,
+    required this.withVat,
+  });
   final Product product;
   final double price;
+  final bool withVat;
   @override
   State<_SalePriceDialog> createState() => _SalePriceDialogState();
 }
 
 class _SalePriceDialogState extends State<_SalePriceDialog> {
   final form = GlobalKey<FormState>();
-  late String amount = widget.price.toStringAsFixed(2);
+  late bool gross = widget.withVat;
+  late double net = widget.price;
+  late final input = TextEditingController(text: displayed());
+  String displayed() => (gross ? net * 1.1 : net).toStringAsFixed(2);
+  String? validate(String? value) {
+    final text = value?.trim() ?? '';
+    final number = double.tryParse(text);
+    return RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(text) &&
+            number != null &&
+            number.isFinite
+        ? null
+        : 'Үнийг хоёр хүртэл орны нарийвчлалтай оруулна уу.';
+  }
+
   void submit() {
-    if (form.currentState!.validate())
-      Navigator.pop(context, double.parse(amount));
+    if (form.currentState!.validate()) Navigator.pop(context, net);
+  }
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
   }
 
   @override
@@ -343,22 +366,49 @@ class _SalePriceDialogState extends State<_SalePriceDialog> {
         children: [
           Text(widget.product.name),
           const SizedBox(height: 12),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('НӨАТ-тай')),
+              ButtonSegment(value: false, label: Text('НӨАТ-гүй')),
+            ],
+            selected: {gross},
+            onSelectionChanged: (mode) {
+              if (!form.currentState!.validate()) return;
+              setState(() {
+                gross = mode.single;
+                input.text = displayed();
+                input.selection = TextSelection(
+                  baseOffset: 0,
+                  extentOffset: input.text.length,
+                );
+              });
+            },
+          ),
+          const SizedBox(height: 14),
           TextFormField(
-            initialValue: amount,
+            controller: input,
             autofocus: true,
             selectAllOnFocus: true,
-            decoration: const InputDecoration(
-              labelText: 'НӨАТ-гүй нэгж үнэ (₮)',
+            decoration: InputDecoration(
+              labelText: gross
+                  ? 'НӨАТ-тай нэгж үнэ (₮)'
+                  : 'НӨАТ-гүй нэгж үнэ (₮)',
             ),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (v) => amount = v.trim(),
+            onChanged: (s) => setState(() {
+              if (validate(s) == null)
+                net = double.parse(s.trim()) / (gross ? 1.1 : 1);
+            }),
             onFieldSubmitted: (_) => submit(),
-            validator: (_) =>
-                RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(amount) &&
-                    (double.tryParse(amount)?.isFinite ?? false)
-                ? null
-                : 'Үнийг хоёр хүртэл орны нарийвчлалтай оруулна уу.',
+            validator: validate,
           ),
+          const SizedBox(height: 8),
+          if (validate(input.text) == null)
+            Text(
+              gross
+                  ? 'НӨАТ-гүй: ₮${_receiptMoney(net)}'
+                  : 'НӨАТ-тай: ₮${_receiptMoney(net * 1.1)}',
+            ),
         ],
       ),
     ),
@@ -379,7 +429,7 @@ class _SalePriceDialogState extends State<_SalePriceDialog> {
 
 class _CartLine extends StatelessWidget {
   final Product product;
-  final bool highlighted;
+  final bool highlighted, withVat;
   final int quantity;
   final num stock;
   final double price;
@@ -392,6 +442,7 @@ class _CartLine extends StatelessWidget {
   const _CartLine({
     super.key,
     required this.highlighted,
+    required this.withVat,
     required this.product,
     required this.quantity,
     required this.stock,
@@ -501,7 +552,9 @@ class _CartLine extends StatelessWidget {
                     minimumSize: const Size(0, 32),
                   ),
                   icon: const Icon(Icons.edit_outlined, size: 14),
-                  label: Text('₮${_money(price)}'),
+                  label: Text(
+                    '${withVat ? 'НӨАТ-тай' : 'НӨАТ-гүй'} ₮${_receiptMoney(price)}',
+                  ),
                 ),
               ),
             ),
