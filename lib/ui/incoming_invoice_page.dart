@@ -382,6 +382,7 @@ class _IncomingLine {
   List<Map<String, dynamic>> variants = [];
   int variantRequest = 0;
   bool loadingVariants = false, variantFailed = false;
+  final productQuery = TextEditingController();
   final lotNumber = TextEditingController(),
       quantity = TextEditingController(text: '1'),
       unitCost = TextEditingController(text: '0'),
@@ -389,6 +390,7 @@ class _IncomingLine {
       grossPrice = TextEditingController(text: '0');
   DateTime? expirationDate;
   void dispose() {
+    productQuery.dispose();
     lotNumber.dispose();
     quantity.dispose();
     unitCost.dispose();
@@ -438,6 +440,24 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
     super.dispose();
   }
 
+  Map<String, String> productSearchIndex = {};
+  void _setProducts(List<Map<String, dynamic>> rows) {
+    products = rows.where((p) => _id(p).isNotEmpty).toList();
+    productSearchIndex = {
+      for (final p in products) _id(p): _receivingSearchText(p),
+    };
+  }
+
+  Future<Map<String, dynamic>> _productCatalog() async {
+    try {
+      final body = await api.get('/product/list?no_paginate=1');
+      if (_asMapList(body).isNotEmpty) return body;
+    } on Exception {
+      // The lightweight catalog is also available to receiving staff.
+    }
+    return api.get('/product/ref');
+  }
+
   Future<void> _loadRefs() async {
     try {
       final values = await Future.wait([
@@ -445,12 +465,12 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
             ? Future.value(<String, dynamic>{
                 'data': widget.pi!['review_products'],
               })
-            : api.get('/product/ref'),
+            : _productCatalog(),
         api.get('/branch/list?no_paginate=1'),
         api.get('/warehouse/ref/list'),
       ]);
       if (!mounted) return;
-      products = _asMapList(values[0]['data']);
+      _setProducts(_asMapList(values[0]));
       branches = _asMapList(values[1]);
       warehouses = _asMapList(values[2]['data']);
       branchId ??= branches.isNotEmpty
@@ -690,9 +710,9 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
             .map((l) => _loadVariants(l, id))
             .toList(),
       );
-      final body = await api.get('/product/ref');
+      final body = await _productCatalog();
       if (!mounted) return;
-      setState(() => products = _asMapList(body));
+      setState(() => _setProducts(_asMapList(body)));
       await widget.onProductSaved();
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -857,10 +877,196 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
     }
   }
 
+  Widget _dateField(
+    String label,
+    DateTime? date,
+    ValueChanged<DateTime> select,
+  ) {
+    return InkWell(
+      onTap: () async {
+        final initial = date ?? DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: initial,
+          firstDate: initial.year < 2020 ? initial : DateTime(2020),
+          lastDate: initial.year >= 2100 ? initial : DateTime(2100),
+        );
+        if (picked != null && mounted) select(picked);
+      },
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                date == null
+                    ? 'Сонгох'
+                    : date.toIso8601String().split('T').first,
+              ),
+            ),
+            const Icon(Icons.calendar_today_outlined, size: 17),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _variantField(_IncomingLine line) {
+    if (line.loadingVariants) return const Text('Хувилбар ачаалж байна…');
+    if (line.variantFailed)
+      return TextButton.icon(
+        icon: const Icon(Icons.refresh),
+        label: const Text('Хувилбар дахин ачаалах'),
+        onPressed: () => _loadVariants(line, line.productId!),
+      );
+    if (line.productId != null && line.variants.isEmpty)
+      return TextButton.icon(
+        icon: const Icon(Icons.add),
+        label: const Text('Хувилбар байхгүй · Нэмэх'),
+        onPressed: () => _editProduct(line.productId!),
+      );
+    return _ReferenceDropdown(
+      initialValue: line.variantId,
+      decoration: const InputDecoration(
+        labelText: 'Хувилбар / баркод',
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+      ),
+      hint: line.productId == null ? 'Эхлээд бараа сонгох' : 'Хувилбар сонгох',
+      items: [
+        for (final v in line.variants)
+          DropdownMenuItem(
+            value: _id(v),
+            child: Text(
+              receivingVariantLabel(v),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: line.productId == null
+          ? null
+          : (v) => setState(() => line.variantId = v),
+    );
+  }
+
+  Widget _numberField(
+    String label,
+    TextEditingController controller, {
+    bool affectsTotal = false,
+  }) => TextField(
+    controller: controller,
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    decoration: InputDecoration(
+      labelText: label,
+      floatingLabelBehavior: FloatingLabelBehavior.always,
+    ),
+    onChanged: affectsTotal ? (_) => setState(() {}) : null,
+  );
+
+  Widget _lineCard(int index, _IncomingLine line) => Card(
+    key: ObjectKey(line),
+    color: panelColor,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Барааны мөр ${index + 1}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Бараа, хувилбар засах',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: line.productId == null
+                    ? null
+                    : () => _editProduct(line.productId!),
+              ),
+              IconButton(
+                tooltip: 'Мөр устгах',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: lines.length == 1
+                    ? null
+                    : () => setState(() => lines.removeAt(index).dispose()),
+              ),
+            ],
+          ),
+          _ReceivingProductField(
+            products: products,
+            searchIndex: productSearchIndex,
+            line: line,
+            onSelect: (id) {
+              setState(() {
+                line.productId = id;
+                line.variantId = null;
+                line.variants = [];
+                line.variantFailed = false;
+                line.loadingVariants = false;
+              });
+              if (id != null) _loadVariants(line, id);
+            },
+          ),
+          _ProductFields(
+            children: [
+              _variantField(line),
+              _ReferenceDropdown(
+                initialValue: line.warehouseId,
+                decoration: const InputDecoration(
+                  labelText: 'Агуулах',
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                ),
+                items: [
+                  for (final w in warehouses)
+                    DropdownMenuItem(
+                      value: _id(w),
+                      child: Text(_label(w), overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => line.warehouseId = v),
+              ),
+            ],
+          ),
+          _ProductFields(
+            children: [
+              TextField(
+                controller: line.lotNumber,
+                decoration: const InputDecoration(
+                  labelText: 'Лот / тэмдэглэл',
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                ),
+              ),
+              _dateField(
+                'Дуусах огноо',
+                line.expirationDate,
+                (date) => setState(() => line.expirationDate = date),
+              ),
+            ],
+          ),
+          _ProductFields(
+            children: [
+              _numberField('Тоо хэмжээ', line.quantity, affectsTotal: true),
+              _numberField('Нэгж өртөг', line.unitCost),
+              _numberField('НӨАТ-гүй үнэ', line.netPrice),
+              _numberField('НӨАТ-тай үнэ', line.grossPrice, affectsTotal: true),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !saving,
     child: Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: SizedBox(
         width: 950,
         height: 750,
@@ -899,65 +1105,44 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                       child: ListView(
                         padding: const EdgeInsets.all(22),
                         children: [
-                          _ShipmentPricing(
-                            lines: lines,
-                            terms: shipmentTerms,
-                            products: products,
-                            onApply: () => setState(() {}),
-                          ),
-                          const SizedBox(height: 14),
-                          Row(
+                          _ProductFields(
                             children: [
-                              Expanded(
-                                child: TextButton.icon(
-                                  onPressed: () async {
-                                    final date = await showDatePicker(
-                                      context: context,
-                                      initialDate: invoiceDate,
-                                      firstDate: DateTime(2020),
-                                      lastDate: DateTime(2100),
-                                    );
-                                    if (date != null) {
-                                      setState(() => invoiceDate = date);
-                                    }
-                                  },
-                                  icon: const Icon(Icons.calendar_today),
-                                  label: Text(
-                                    'Баримтын огноо · ${invoiceDate.year}-${invoiceDate.month.toString().padLeft(2, '0')}-${invoiceDate.day.toString().padLeft(2, '0')}',
-                                  ),
+                              _ReferenceDropdown(
+                                initialValue: branchId,
+                                decoration: const InputDecoration(
+                                  labelText: 'Салбар',
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
                                 ),
+                                items: [
+                                  for (final b in branches)
+                                    DropdownMenuItem(
+                                      value: _id(b),
+                                      child: Text(
+                                        _label(b),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) => setState(() => branchId = v),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _ReferenceDropdown(
-                                  initialValue: branchId,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Салбар',
-                                  ),
-                                  items: branches
-                                      .map(
-                                        (x) => DropdownMenuItem(
-                                          value: _id(x),
-                                          child: Text(_label(x)),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (v) =>
-                                      setState(() => branchId = v),
-                                ),
+                              _dateField(
+                                'Баримтын огноо',
+                                invoiceDate,
+                                (date) => setState(() => invoiceDate = date),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: TextField(
-                                  controller: invoiceNumber,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Нийлүүлэгчийн нэхэмжлэхийн дугаар (заавал биш)',
-                                  ),
+                              TextField(
+                                controller: invoiceNumber,
+                                decoration: const InputDecoration(
+                                  labelText: 'Нэхэмжлэхийн дугаар',
+                                  hintText: 'Заавал биш',
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 16),
                           Align(
                             alignment: Alignment.centerLeft,
                             child: FilledButton.tonalIcon(
@@ -972,258 +1157,12 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                               ),
                             ),
                           ),
-                          ...lines.asMap().entries.map((entry) {
-                            final index = entry.key;
-                            final line = entry.value;
-                            return Card(
-                              key: ObjectKey(line),
-                              color: inputSurface,
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            'Барааны мөр ${index + 1}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Бараа, хувилбар засах',
-                                          icon: const Icon(Icons.edit_outlined),
-                                          onPressed:
-                                              line.productId == null || saving
-                                              ? null
-                                              : () => _editProduct(
-                                                  line.productId!,
-                                                ),
-                                        ),
-                                        IconButton(
-                                          onPressed: lines.length <= 1
-                                              ? null
-                                              : () => setState(
-                                                  () => lines
-                                                      .removeAt(index)
-                                                      .dispose(),
-                                                ),
-                                          icon: const Icon(
-                                            Icons.delete_outline,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          flex: 3,
-                                          child: _ReferenceDropdown(
-                                            key: ValueKey(
-                                              'product:$index:${line.productId}',
-                                            ),
-                                            initialValue: line.productId,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Бараа',
-                                            ),
-                                            items: products
-                                                .map(
-                                                  (x) => DropdownMenuItem(
-                                                    value: _id(x),
-                                                    child: Text(
-                                                      _label(x),
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                  ),
-                                                )
-                                                .toList(),
-                                            onChanged: (v) {
-                                              setState(() {
-                                                line.productId = v;
-                                                line.variantId = null;
-                                                line.variants = [];
-                                              });
-                                              if (v != null)
-                                                _loadVariants(line, v);
-                                            },
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          flex: 2,
-                                          child: line.loadingVariants
-                                              ? const Text(
-                                                  'Хувилбар ачаалж байна…',
-                                                )
-                                              : line.variantFailed
-                                              ? TextButton.icon(
-                                                  icon: const Icon(
-                                                    Icons.refresh,
-                                                  ),
-                                                  label: const Text(
-                                                    'Хувилбар дахин ачаалах',
-                                                  ),
-                                                  onPressed: () =>
-                                                      _loadVariants(
-                                                        line,
-                                                        line.productId!,
-                                                      ),
-                                                )
-                                              : line.productId != null &&
-                                                    line.variants.isEmpty
-                                              ? TextButton.icon(
-                                                  icon: const Icon(Icons.add),
-                                                  label: const Text(
-                                                    'Хувилбар байхгүй · Нэмэх',
-                                                  ),
-                                                  onPressed: () => _editProduct(
-                                                    line.productId!,
-                                                  ),
-                                                )
-                                              : _ReferenceDropdown(
-                                                  initialValue: line.variantId,
-                                                  decoration:
-                                                      const InputDecoration(
-                                                        labelText:
-                                                            'Хувилбар / баркод',
-                                                      ),
-                                                  hint: line.productId == null
-                                                      ? 'Эхлээд бараа сонгох'
-                                                      : 'Хувилбар сонгох',
-                                                  items: [
-                                                    for (final v
-                                                        in line.variants)
-                                                      DropdownMenuItem(
-                                                        value: _id(v),
-                                                        child: Text(
-                                                          receivingVariantLabel(
-                                                            v,
-                                                          ),
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                      ),
-                                                  ],
-                                                  onChanged:
-                                                      saving ||
-                                                          line.productId == null
-                                                      ? null
-                                                      : (v) => setState(
-                                                          () => line.variantId =
-                                                              v,
-                                                        ),
-                                                ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          flex: 2,
-                                          child: _ReferenceDropdown(
-                                            initialValue: line.warehouseId,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Агуулах',
-                                            ),
-                                            items: warehouses
-                                                .map(
-                                                  (x) => DropdownMenuItem(
-                                                    value: _id(x),
-                                                    child: Text(
-                                                      _label(x),
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                  ),
-                                                )
-                                                .toList(),
-                                            onChanged: (v) => setState(
-                                              () => line.warehouseId = v,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    TextField(
-                                      controller: line.lotNumber,
-                                      decoration: const InputDecoration(
-                                        labelText:
-                                            'Агуулахын тэмдэглэл / лот дугаар',
-                                      ),
-                                    ),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: TextField(
-                                            controller: line.quantity,
-                                            keyboardType: TextInputType.number,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Тоо хэмжээ',
-                                            ),
-                                            onChanged: (_) => setState(() {}),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: TextField(
-                                            controller: line.unitCost,
-                                            keyboardType: TextInputType.number,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Нэгж өртөг',
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: TextField(
-                                            controller: line.netPrice,
-                                            keyboardType: TextInputType.number,
-                                            decoration: const InputDecoration(
-                                              labelText: 'НӨАТ-гүй үнэ',
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: TextField(
-                                            controller: line.grossPrice,
-                                            keyboardType: TextInputType.number,
-                                            decoration: const InputDecoration(
-                                              labelText: 'НӨАТ-тай үнэ',
-                                            ),
-                                            onChanged: (_) => setState(() {}),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        TextButton(
-                                          onPressed: () async {
-                                            final d = await showDatePicker(
-                                              context: context,
-                                              initialDate:
-                                                  line.expirationDate ??
-                                                  DateTime.now(),
-                                              firstDate: DateTime(2020),
-                                              lastDate: DateTime(2100),
-                                            );
-                                            if (d != null)
-                                              setState(
-                                                () => line.expirationDate = d,
-                                              );
-                                          },
-                                          child: Text(
-                                            line.expirationDate == null
-                                                ? 'Дуусах огноо'
-                                                : '${line.expirationDate!.year}-${line.expirationDate!.month}-${line.expirationDate!.day}',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          }),
-                          Row(
+                          for (final (index, line) in lines.indexed)
+                            _lineCard(index, line),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 12,
                             children: [
                               TextButton.icon(
                                 onPressed: () =>
@@ -1231,7 +1170,6 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                                 icon: const Icon(Icons.add),
                                 label: const Text('Мөр нэмэх'),
                               ),
-                              const Spacer(),
                               Text(
                                 'Нийт дүн: ₮${_money(_grossTotal)}',
                                 style: const TextStyle(
@@ -1240,6 +1178,14 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 12),
+                          _ShipmentPricing(
+                            lines: lines,
+                            terms: shipmentTerms,
+                            products: products,
+                            onApply: () => setState(() {}),
+                          ),
+                          const SizedBox(height: 12),
                           OutlinedButton.icon(
                             onPressed: saving
                                 ? null
@@ -1253,14 +1199,11 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                                     if (created == true) {
                                       variantIndex = null;
                                       await widget.onProductSaved();
-                                      final result = await api.get(
-                                        '/product/ref',
-                                      );
+                                      final result = await _productCatalog();
                                       if (mounted)
                                         setState(
-                                          () => products = _asMapList(
-                                            result['data'],
-                                          ),
+                                          () =>
+                                              _setProducts(_asMapList(result)),
                                         );
                                     }
                                   },
@@ -1281,8 +1224,8 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                     const Divider(height: 1),
                     Padding(
                       padding: const EdgeInsets.all(14),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                      child: OverflowBar(
+                        alignment: MainAxisAlignment.end,
                         children: [
                           TextButton(
                             onPressed: saving

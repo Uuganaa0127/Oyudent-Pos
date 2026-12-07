@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -29,7 +30,7 @@ void main() {
     'receiving chooses the second product-detail variant and saves its ID',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1500, 1150);
+      tester.view.physicalSize = const Size(1024, 768);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       Map? saved;
@@ -61,8 +62,33 @@ void main() {
             ),
             matching: find.byType(DropdownButton<String>),
           );
-          await tap(dropdown('Бараа'));
-          await tap(find.text('Composite').last);
+          final search = find.widgetWithText(TextField, 'Бараа хайх');
+          await tap(search);
+          await tester.enterText(search, 'unmatched');
+          await tester.pumpAndSettle();
+          expect(find.text('Тохирох бараа олдсонгүй.'), findsOneWidget);
+          await tester.enterText(search, 'ref-07 composite');
+          await tester.pumpAndSettle();
+          final result = find.widgetWithText(ListTile, 'Шүдний материал');
+          await tester.ensureVisible(result);
+          await tester.tap(result, kind: PointerDeviceKind.mouse);
+          await tester.pumpAndSettle();
+          expect(find.text('Шүдний материал'), findsOneWidget);
+          tester.view.physicalSize = const Size(660, 720);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final quantity = find.widgetWithText(TextField, 'Тоо хэмжээ');
+          final gross = find.widgetWithText(TextField, 'НӨАТ-тай үнэ');
+          await tester.ensureVisible(gross);
+          expect(
+            tester.getRect(quantity).bottom,
+            lessThanOrEqualTo(tester.getRect(gross).top),
+          );
+          await tap(find.byTooltip('Бараа солих'));
+          await tester.enterText(search, 'шүдний');
+          await tester.pumpAndSettle();
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await tester.pumpAndSettle();
           expect(find.text('Хувилбар сонгох'), findsOneWidget);
           await tap(dropdown('Хувилбар / баркод'));
           await tap(find.text('A2 · 102').last);
@@ -75,9 +101,15 @@ void main() {
         () => MockClient((request) async {
           final path = request.url.path;
           dynamic data = [];
-          if (path.endsWith('/product/ref'))
+          if (path.endsWith('/product/list'))
             data = [
-              {'id': 'p', 'name': 'Composite'},
+              {
+                'id': 'p',
+                'name': 'Composite',
+                'mn_name': 'Шүдний материал',
+                'refNumber': 'REF-07',
+              },
+              {'id': 'q', 'name': 'Composite B', 'code': 'REF-08'},
             ];
           if (path.endsWith('/branch/list'))
             data = [

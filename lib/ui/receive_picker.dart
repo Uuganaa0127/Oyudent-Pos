@@ -27,11 +27,20 @@ class _ReceivePickerState extends State<_ReceivePicker> {
       )
       .toList();
   String query = '', message = '';
-  String label(Map row) => [
-    byProduct[row['product_id'].toString()]?['mn_name'] ??
-        byProduct[row['product_id'].toString()]?['name'],
-    receivingVariantLabel(row),
-  ].where((e) => e != null && e.toString().isNotEmpty).join(' · ');
+  String label(Map row) {
+    final product = byProduct[row['product_id'].toString()]!;
+    return [
+      _receivingName(product),
+      _receivingReference(product),
+      receivingVariantLabel(row),
+    ].where((s) => s.isNotEmpty).join(' · ');
+  }
+
+  late final index = {
+    for (final row in entries)
+      row:
+          '${_receivingSearchText(byProduct[row['product_id'].toString()]!)} ${receivingVariantLabel(row).toLowerCase()}',
+  };
   String keyOf(Map row) => jsonEncode([row['product_id'], row['id']]);
   void add(Map<String, dynamic> row) {
     final key = keyOf(row), product = byProduct[row['product_id'].toString()]!;
@@ -82,9 +91,8 @@ class _ReceivePickerState extends State<_ReceivePicker> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = entries
-        .where((v) => label(v).toLowerCase().contains(query))
-        .toList();
+    final terms = _searchTerms(query);
+    final rows = entries.where((v) => terms.every(index[v]!.contains)).toList();
     return AlertDialog(
       title: const Text('Орлогын бараа сонгох'),
       content: SizedBox(
@@ -165,6 +173,179 @@ class _ReceivePickerState extends State<_ReceivePicker> {
           ),
         ),
       ],
+    );
+  }
+}
+
+String _receivingName(Map product) => _receiptText([
+  product['mn_name'],
+  product['mnName'],
+  product['product_mn_name'],
+  product['name'],
+  product['product_name'],
+  product['product_display_name'],
+  product['title'],
+  product['code'],
+  product['id'],
+]);
+
+String _receivingReference(Map product) => _receiptText([
+  product['code'],
+  product['product_code'],
+  product['ref_number'],
+  product['refNumber'],
+  product['reference'],
+  product['sku'],
+]);
+
+String _receivingSearchText(Map product) => [
+  _receivingName(product),
+  for (final key in [
+    'name',
+    'mn_name',
+    'mnName',
+    'english_name',
+    'product_name',
+    'product_display_name',
+    'code',
+    'product_code',
+    'ref_number',
+    'refNumber',
+    'reference',
+    'sku',
+    'barcode',
+    'barCode',
+  ])
+    product[key],
+  for (final variant in _asMapList(product['variants']))
+    receivingVariantLabel(variant),
+].whereType<Object>().join(' ').toLowerCase();
+
+class _ReceivingProductField extends StatefulWidget {
+  const _ReceivingProductField({
+    required this.products,
+    required this.searchIndex,
+    required this.line,
+    required this.onSelect,
+  });
+  final List<Map<String, dynamic>> products;
+  final Map<String, String> searchIndex;
+  final _IncomingLine line;
+  final ValueChanged<String?> onSelect;
+  @override
+  State<_ReceivingProductField> createState() => _ReceivingProductFieldState();
+}
+
+class _ReceivingProductFieldState extends State<_ReceivingProductField> {
+  final focus = FocusNode();
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
+
+  void select(Map row) {
+    focus.unfocus();
+    widget.line.productQuery.clear();
+    widget.onSelect((row['id'] ?? row['code']).toString());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final line = widget.line;
+    if (line.productId != null) {
+      final product = widget.products
+          .where((p) => (p['id'] ?? p['code']).toString() == line.productId)
+          .firstOrNull;
+      return InputDecorator(
+        decoration: const InputDecoration(
+          labelText: 'Бараа',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                product == null ? line.productId! : _receivingName(product),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Бараа солих',
+              icon: const Icon(Icons.search),
+              onPressed: () {
+                line.productQuery.clear();
+                widget.onSelect(null);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) focus.requestFocus();
+                });
+              },
+            ),
+          ],
+        ),
+      );
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge([focus, line.productQuery]),
+      builder: (context, _) {
+        final terms = _searchTerms(line.productQuery.text);
+        final matches = focus.hasFocus
+            ? widget.products.where((p) {
+                final text =
+                    widget.searchIndex[(p['id'] ?? p['code']).toString()];
+                return text != null && terms.every(text.contains);
+              }).toList()
+            : const <Map<String, dynamic>>[];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: line.productQuery,
+              focusNode: focus,
+              decoration: const InputDecoration(
+                labelText: 'Бараа хайх',
+                hintText: 'Нэр эсвэл лавлах дугаар',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+                prefixIcon: Icon(Icons.search),
+              ),
+              onSubmitted: (_) {
+                if (matches.length == 1)
+                  select(matches.single);
+                else
+                  focus.requestFocus();
+              },
+            ),
+            if (focus.hasFocus)
+              if (matches.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text('Тохирох бараа олдсонгүй.'),
+                )
+              else
+                TextFieldTapRegion(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    child: Material(
+                      color: panelColor,
+                      child: ListView.builder(
+                        primary: false,
+                        shrinkWrap: true,
+                        itemCount: matches.length,
+                        itemBuilder: (_, i) {
+                          final p = matches[i], ref = _receivingReference(p);
+                          return ListTile(
+                            dense: true,
+                            title: Text(_receivingName(p)),
+                            subtitle: ref.isEmpty ? null : Text(ref),
+                            onTap: () => select(p),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        );
+      },
     );
   }
 }

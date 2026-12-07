@@ -1,7 +1,7 @@
 name: oyudent_pos
 description: Desktop point of sale starter with sales and expenses screens.
 publish_to: none
-version: 1.0.11+12
+version: 1.0.12+13
 environment:
   sdk: ^3.13.2
 dependencies:

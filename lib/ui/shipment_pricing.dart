@@ -39,11 +39,22 @@ class _ShipmentPricingState extends State<_ShipmentPricing> {
   }
 
   Widget field(String label, String value, ValueChanged<String> change) =>
-      TextFormField(
-        initialValue: value,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(labelText: label),
-        onChanged: (s) => setState(() => change(s)),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+          const SizedBox(height: 6),
+          Semantics(
+            label: label,
+            child: TextFormField(
+              initialValue: value,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              onChanged: (s) => setState(() => change(s)),
+            ),
+          ),
+        ],
       );
   @override
   Widget build(BuildContext context) {
@@ -134,19 +145,17 @@ class _ShipmentPricingState extends State<_ShipmentPricing> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       const Text('Тээврийн зардлыг тооцох арга'),
-                      SegmentedButton<String>(
-                        segments: [
-                          ButtonSegment(value: 'JPY', label: Text(t.currency)),
-                          ButtonSegment(value: 'MNT', label: Text('₮')),
-                          ButtonSegment(
-                            value: '%',
-                            label: Text('Барааны үнийн хувиар'),
-                          ),
-                        ],
-                        selected: {t.freightBasis},
-                        onSelectionChanged: (s) =>
-                            setState(() => t.freightBasis = s.first),
-                      ),
+                      for (final (basis, label) in [
+                        ('JPY', t.currency),
+                        ('MNT', '₮'),
+                        ('%', 'Барааны үнийн хувиар'),
+                      ])
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: t.freightBasis == basis,
+                          onSelected: (_) =>
+                              setState(() => t.freightBasis = basis),
+                        ),
                       FilterChip(
                         label: const Text('НӨАТ тооцох'),
                         selected: t.vat,
