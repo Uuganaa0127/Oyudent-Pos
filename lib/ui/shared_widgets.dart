@@ -3,11 +3,13 @@ part of '../main.dart';
 class _GlobalStockWarning extends StatelessWidget {
   final String company, warehouse;
   final int count;
+  final bool mongolian;
   final VoidCallback onTap;
   const _GlobalStockWarning({
     required this.company,
     required this.warehouse,
     required this.count,
+    required this.mongolian,
     required this.onTap,
   });
   @override
@@ -27,7 +29,9 @@ class _GlobalStockWarning extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '$company · $warehouse: $count product${count == 1 ? '' : 's'} at or below 5 in stock',
+                mongolian
+                    ? '$company · $warehouse — $count барааны үлдэгдэл 5 буюу түүнээс бага'
+                    : '$company · $warehouse: $count product${count == 1 ? '' : 's'} at or below 5 in stock',
                 style: const TextStyle(
                   color: Color(0xFF87430B),
                   fontSize: 11,
@@ -35,8 +39,8 @@ class _GlobalStockWarning extends StatelessWidget {
                 ),
               ),
             ),
-            const Text(
-              'View',
+            Text(
+              mongolian ? 'Харах' : 'View',
               style: TextStyle(
                 color: Color(0xFF87430B),
                 fontSize: 11,
@@ -68,13 +72,17 @@ class _Brand extends StatelessWidget {
         child: const Icon(Icons.storefront_rounded, size: 19, color: deepSpace),
       ),
       const SizedBox(width: 10),
-      Text(
-        'oyudent',
-        style: TextStyle(
-          color: inverse ? Colors.white : ink,
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -.6,
+      Flexible(
+        child: Text(
+          'oyudent',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: inverse ? Colors.white : ink,
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.6,
+          ),
         ),
       ),
       const SizedBox(width: 6),
@@ -137,12 +145,16 @@ class _NavItem extends StatelessWidget {
               color: selected ? aquaGlow : const Color(0xFFB2BCD7),
             ),
             const SizedBox(width: 11),
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? Colors.white : const Color(0xFFD6DDEF),
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? Colors.white : const Color(0xFFD6DDEF),
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
               ),
             ),
           ],
@@ -166,23 +178,31 @@ class _TopBar extends StatelessWidget {
     ),
     child: Row(
       children: [
-        Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                color: ink,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(subtitle, style: const TextStyle(color: muted, fontSize: 11)),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: muted, fontSize: 11),
+              ),
+            ],
+          ),
         ),
-        const Spacer(),
         if (trailing != null) trailing!,
       ],
     ),
@@ -192,10 +212,12 @@ class _TopBar extends StatelessWidget {
 class _ConnectionPill extends StatelessWidget {
   final bool connected;
   final bool loading;
+  final bool mongolian;
   final VoidCallback onTap;
   const _ConnectionPill({
     required this.connected,
     required this.loading,
+    this.mongolian = false,
     required this.onTap,
   });
   @override
@@ -225,10 +247,10 @@ class _ConnectionPill extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             loading
-                ? 'Connecting…'
+                ? (mongolian ? 'Холбогдож байна…' : 'Connecting…')
                 : connected
                 ? 'Oyudent API'
-                : 'Demo mode · Connect',
+                : (mongolian ? 'Демо · Холбох' : 'Demo mode · Connect'),
             style: TextStyle(
               color: connected ? green : const Color(0xFF956415),
               fontSize: 10,

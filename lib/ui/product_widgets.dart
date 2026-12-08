@@ -3,10 +3,12 @@ part of '../main.dart';
 class _ProductCard extends StatelessWidget {
   final Product product;
   final int stock;
+  final bool mongolian;
   final VoidCallback onTap;
   const _ProductCard({
     required this.product,
     required this.stock,
+    required this.mongolian,
     required this.onTap,
   });
   @override
@@ -16,7 +18,7 @@ class _ProductCard extends StatelessWidget {
     elevation: 2,
     shadowColor: const Color(0x180A1424),
     child: InkWell(
-      onTap: onTap,
+      onTap: stock > 0 ? onTap : null,
       borderRadius: BorderRadius.circular(18),
       child: Padding(
         padding: const EdgeInsets.all(13),
@@ -65,7 +67,7 @@ class _ProductCard extends StatelessWidget {
             ),
             const SizedBox(height: 3),
             Text(
-              'Stock: $stock left',
+              mongolian ? 'Үлдэгдэл: $stock' : 'Stock: $stock left',
               style: TextStyle(
                 color: stock <= 5 ? const Color(0xFFB45309) : muted,
                 fontSize: 8,
@@ -76,22 +78,39 @@ class _ProductCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    product.detail,
-                    style: const TextStyle(color: muted, fontSize: 9),
-                    overflow: TextOverflow.ellipsis,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '₮${_money(product.price.toDouble())}',
+                      style: const TextStyle(
+                        color: ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
-                Text(
-                  stock <= 0 && product.apiStock == null
-                      ? 'No branch stock'
-                      : '₮${_money(product.price.toDouble())}',
-                  style: TextStyle(
-                    color: stock <= 0 && product.apiStock == null
-                        ? const Color(0xFFB45309)
-                        : green,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: stock > 0
+                      ? (mongolian ? 'Сагсанд нэмэх' : 'Add to order')
+                      : (mongolian ? 'Нөөцгүй' : 'Out of stock'),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: stock > 0
+                          ? const Color(0xFFEDF0FF)
+                          : const Color(0xFFF0F1F3),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        stock > 0 ? Icons.add : Icons.remove,
+                        size: 16,
+                        color: stock > 0 ? green : muted,
+                      ),
+                    ),
                   ),
                 ),
               ],
