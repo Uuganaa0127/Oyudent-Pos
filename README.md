@@ -41,7 +41,7 @@ The POS connection uses the API host and routes observed in the admin order-crea
 - `POST /admin/api/v1/company` — creates a company from the POS billing selector.
 - `POST /admin/api/v1/order/` — saves an order with company, branch, VAT mode, invoice date, note, bank account numbers, totals, and line product/variant/warehouse/price/quantity/note fields.
 
-Checkout offers a payment receipt plus separate VAT and no-VAT invoice actions. A receipt summary is shown after a successful save; the API request carries the selected VAT mode and matching totals.
+Checkout uses one save action with a VAT selection. After saving, POS reads the order details from the server and shows the invoice number and payment status. The confirmation offers native printing and A4 PDF export. Deploy the updated admin API before distributing this desktop version.
 - `GET /admin/api/v1/order/list?no_paginate=1&sort=-created_at,-id` — Zarlaga invoice list with customer, amount, and status fields.
 - `POST /admin/api/v1/order/change-status` — applies the same allowed delivery-status transitions as the admin order list.
 - `POST /admin/api/v1/order/:id/ship` — creates the delivery invoice for an order in preparing status.

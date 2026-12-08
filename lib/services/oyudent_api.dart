@@ -5,6 +5,16 @@ import 'timed_http.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 
+class OyudentApiException implements Exception {
+  const OyudentApiException(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  @override
+  String toString() => 'Exception: $message';
+}
+
 /// Small authenticated client for the Oyudent admin API.
 /// Screens keep form state; all network details and response checks live here.
 class OyudentApi {
@@ -107,7 +117,7 @@ class OyudentApi {
           ? errors.first.toString()
           : (body['message'] ?? body['error'] ?? 'API request failed ($status)')
                 .toString();
-      throw Exception(message);
+      throw OyudentApiException(status, message);
     }
     return body;
   }

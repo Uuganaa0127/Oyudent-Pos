@@ -27,6 +27,8 @@ class _PosShellState extends State<PosShell> {
   int branchPickerRevision = 0;
   String? selectedApiCompanyId;
   String? apiError;
+  String? _pendingOrderId;
+  String? _pendingOrderPayload;
   List<Map<String, dynamic>> apiBranches = [];
   List<Map<String, dynamic>> apiCompanies = [];
   List<Map<String, dynamic>> apiCategories = [];
@@ -423,40 +425,59 @@ class _PosShellState extends State<PosShell> {
     apiProducts = productsWithStock;
   }
 
+  String? _stockIdentity(Product product) {
+    final stock = product.apiStock;
+    if (stock == null) return null;
+    return jsonEncode([
+      stock['id'],
+      stock['product_id'],
+      stock['variant_id'],
+      stock['warehouse_id'],
+      stock['in_invoice_id'],
+    ]);
+  }
+
   Future<void> _refreshProductsWithoutClearingCart() async {
     if (apiToken.isEmpty) return;
-    final previous = <String, int>{};
-    final previousNotes = <String, String>{};
-    for (final entry in cart.entries) {
-      final product = products[entry.key];
-      final key = '${product.reference}|${product.barcode}';
-      previous[key] = entry.value;
-      final note = lineNotes[entry.key];
-      if (note != null) previousNotes[key] = note;
-    }
+    final branch = selectedBranchId;
+    final token = apiToken;
     final results = await Future.wait([
       _apiGet('/product/list?no_paginate=1&sort=-created_at,-id'),
-      if (selectedBranchId != null)
-        _apiGet('/order/get-available-stocks?branch_id=$selectedBranchId'),
+      if (branch != null)
+        _apiGet('/order/get-available-stocks?branch_id=$branch'),
     ]);
-    apiCatalog = _asMapList(results.first);
-    if (selectedBranchId != null && results.length > 1) {
-      apiStockRows = _asMapList(results[1]['data']);
-    }
-    _rebuildApiProducts();
-    cart.clear();
-    lineNotes.clear();
-    for (var index = 0; index < products.length; index++) {
-      final product = products[index];
-      final key = '${product.reference}|${product.barcode}';
-      final quantity = previous[key];
-      if (quantity != null) {
-        cart[index] = quantity;
-        final note = previousNotes[key];
+    if (!mounted || selectedBranchId != branch || apiToken != token) return;
+
+    final previous = <String, (int, String?)>{
+      for (final entry in cart.entries)
+        if (_stockIdentity(products[entry.key]) case final String key)
+          key: (entry.value, lineNotes[entry.key]),
+    };
+    var changed = false;
+    setState(() {
+      apiCatalog = _asMapList(results.first);
+      if (branch != null) apiStockRows = _asMapList(results[1]['data']);
+      _rebuildApiProducts();
+      cart.clear();
+      lineNotes.clear();
+      for (var index = 0; index < products.length; index++) {
+        final product = products[index];
+        final entry = previous.remove(_stockIdentity(product));
+        if (entry == null) continue;
+        final (quantity, note) = entry;
+        final available = min(quantity, max(0, _stockFor(product)));
+        if (quantity != available) changed = true;
+        if (available == 0) continue;
+        cart[index] = available;
         if (note != null) lineNotes[index] = note;
       }
+    });
+    if (changed || previous.isNotEmpty) {
+      _notice(
+        context,
+        'Үлдэгдэл өөрчлөгдсөн тул сагсны тоо хэмжээг шинэчиллээ.',
+      );
     }
-    if (mounted) setState(() {});
   }
 
   Future<void> _selectApiBranch(String? id) async {
@@ -560,13 +581,9 @@ class _PosShellState extends State<PosShell> {
       };
     }).toList();
     final invoiceTax = includeVat ? total * .1 : 0.0;
-    final generatedInvoiceNumber = await _nextOutgoingInvoiceNumber(
-      invoiceDate,
-    );
     final orderBody = {
       'branchId': selectedBranchId,
       'id': '',
-      'invoiceNumber': generatedInvoiceNumber,
       'companyId': selectedApiCompanyId,
       'isVat': includeVat,
       'tax': invoiceTax,
@@ -582,8 +599,39 @@ class _PosShellState extends State<PosShell> {
       'loanMonths': 0,
       'loanStart': '',
     };
-    final decoded = await _api.post('/order/', orderBody);
-    decoded['_generatedInvoiceNumber'] = generatedInvoiceNumber;
+    final payload = jsonEncode(orderBody);
+    if (_pendingOrderPayload != null && _pendingOrderPayload != payload) {
+      throw Exception(
+        'Өмнөх хадгалалтын төлөв тодорхойгүй байна. Ижил сагс, нөхцөлөөр дахин оролдоно уу.',
+      );
+    }
+    _pendingOrderPayload = payload;
+    final requestId = _pendingOrderId ??= _newOrderRequestId();
+    late final Map<String, dynamic> decoded;
+    try {
+      decoded = await _api.post('/order/', {
+        ...orderBody,
+        'requestId': requestId,
+      });
+    } on OyudentApiException catch (error) {
+      // Only a validation failure from the POS create handler proves rollback.
+      if (error.status == 422) {
+        _pendingOrderId = null;
+        _pendingOrderPayload = null;
+      }
+      rethrow;
+    }
+    final data = decoded['data'];
+    if (data is! Map ||
+        data['id'] != requestId ||
+        data['invoiceNumber'] is! String) {
+      throw const FormatException(
+        'Сервер захиалгын дугаарыг баталгаажуулсангүй. Захиалгын жагсаалтыг шалгана уу.',
+      );
+    }
+    _pendingOrderId = null;
+    _pendingOrderPayload = null;
+    if (!mounted) return decoded;
     setState(() {
       cart.clear();
       lineNotes.clear();
@@ -604,23 +652,14 @@ class _PosShellState extends State<PosShell> {
     return decoded;
   }
 
-  Future<String> _nextOutgoingInvoiceNumber(DateTime date) async {
-    String two(int value) => value.toString().padLeft(2, '0');
-    final datePrefix = '${date.year}${two(date.month)}${two(date.day)}';
-    final pattern = RegExp('^${RegExp.escape(datePrefix)}-001/(\\d+)/01\$');
-    final response = await _apiGet(
-      '/order/list?no_paginate=1&sort=-created_at,-id',
-    );
-    var highest = 0;
-    for (final order in _asMapList(response)) {
-      final number = (order['invoice_number'] ?? order['invoiceNumber'] ?? '')
-          .toString();
-      final match = pattern.firstMatch(number);
-      final sequence = match == null ? null : int.tryParse(match.group(1)!);
-      if (sequence != null && sequence > highest) highest = sequence;
-    }
-    final serial = (highest + 1).toString().padLeft(3, '0');
-    return '$datePrefix-001/$serial/01';
+  String _newOrderRequestId() {
+    final random = Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   Future<void> _showAddCompanyDialog() async {
@@ -1410,7 +1449,7 @@ class _PosShellState extends State<PosShell> {
             children: [
               const Expanded(
                 child: Text(
-                  'Bill to company',
+                  'Харилцагч',
                   style: TextStyle(color: muted, fontSize: 11),
                 ),
               ),
@@ -1433,7 +1472,7 @@ class _PosShellState extends State<PosShell> {
                   ? selectedApiCompanyId
                   : null,
               decoration: const InputDecoration(
-                hintText: 'Select company',
+                hintText: 'Харилцагч сонгох',
                 contentPadding: EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 8,
@@ -1462,7 +1501,7 @@ class _PosShellState extends State<PosShell> {
           minLines: 1,
           maxLines: 2,
           decoration: const InputDecoration(
-            labelText: 'Order note',
+            labelText: 'Захиалгын тэмдэглэл',
             prefixIcon: Icon(Icons.notes_outlined, size: 17),
             contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           ),
@@ -1507,10 +1546,7 @@ class _PosShellState extends State<PosShell> {
           ),
         Row(
           children: [
-            const Text(
-              'Subtotal',
-              style: TextStyle(color: muted, fontSize: 12),
-            ),
+            const Text('Дүн', style: TextStyle(color: muted, fontSize: 12)),
             const Spacer(),
             Text(
               '₮${_money(total)}',
@@ -1522,7 +1558,7 @@ class _PosShellState extends State<PosShell> {
         Row(
           children: [
             const Text(
-              'VAT (10%)',
+              'НӨАТ (10%)',
               style: TextStyle(color: muted, fontSize: 12),
             ),
             const Spacer(),
@@ -1536,20 +1572,24 @@ class _PosShellState extends State<PosShell> {
         Row(
           children: [
             const Text(
-              'Payment receipt VAT',
+              'НӨАТ-ын төрөл',
               style: TextStyle(color: muted, fontSize: 11),
             ),
             const Spacer(),
             _VatChoice(
-              label: 'With VAT',
+              label: 'НӨАТ-тай',
               selected: withVat,
-              onTap: () => setState(() => withVat = true),
+              onTap: () {
+                if (!apiBusy) setState(() => withVat = true);
+              },
             ),
             const SizedBox(width: 5),
             _VatChoice(
-              label: 'Without VAT',
+              label: 'НӨАТ-гүй',
               selected: !withVat,
-              onTap: () => setState(() => withVat = false),
+              onTap: () {
+                if (!apiBusy) setState(() => withVat = false);
+              },
             ),
           ],
         ),
@@ -1557,7 +1597,7 @@ class _PosShellState extends State<PosShell> {
         Row(
           children: [
             const Text(
-              'Total',
+              'Нийт төлөх',
               style: TextStyle(
                 color: ink,
                 fontSize: 15,
@@ -1580,13 +1620,13 @@ class _PosShellState extends State<PosShell> {
           width: double.infinity,
           height: 43,
           child: FilledButton(
-            onPressed: count == 0 || apiBusy
+            onPressed:
+                count == 0 ||
+                    apiBusy ||
+                    (apiToken.isNotEmpty &&
+                        (!isApiConnected || selectedApiCompanyId == null))
                 ? null
-                : () => _checkout(
-                    context,
-                    includeVat: withVat,
-                    documentTitle: 'Payment receipt',
-                  ),
+                : () => _checkout(context, includeVat: withVat),
             style: FilledButton.styleFrom(
               backgroundColor: green,
               disabledBackgroundColor: const Color(0xFFDDE3DE),
@@ -1599,9 +1639,9 @@ class _PosShellState extends State<PosShell> {
               children: [
                 const Icon(Icons.receipt_long_outlined, size: 17),
                 const SizedBox(width: 8),
-                const Text(
-                  'Төлбөрийн баримт',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Text(
+                  apiToken.isEmpty ? 'Демо захиалга' : 'Захиалга хадгалах',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(width: 6),
                 if (apiBusy)
@@ -1619,38 +1659,11 @@ class _PosShellState extends State<PosShell> {
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: count == 0 || apiBusy
-                    ? null
-                    : () => _checkout(
-                        context,
-                        includeVat: true,
-                        documentTitle: 'VAT invoice',
-                      ),
-                icon: const Icon(Icons.receipt_outlined, size: 15),
-                label: const Text('Invoice with VAT', maxLines: 1),
-              ),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: count == 0 || apiBusy
-                    ? null
-                    : () => _checkout(
-                        context,
-                        includeVat: false,
-                        documentTitle: 'Invoice without VAT',
-                      ),
-                icon: const Icon(Icons.receipt_outlined, size: 15),
-                label: const Text('Without VAT', maxLines: 1),
-              ),
-            ),
-          ],
-        ),
+        if (apiToken.isNotEmpty && !isApiConnected)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Нөөц ачаалагдсаны дараа захиалга хадгална.'),
+          ),
       ],
     ),
   );
@@ -1658,486 +1671,179 @@ class _PosShellState extends State<PosShell> {
   Future<void> _checkout(
     BuildContext context, {
     required bool includeVat,
-    required String documentTitle,
   }) async {
-    final receiptItems = cart.entries.map((entry) {
-      final product = products[entry.key];
-      final stock = product.apiStock ?? const <String, dynamic>{};
-      return {
-        'name': product.name,
-        'variant': product.detail,
-        'code': product.reference,
-        'lot': stock['lot_number'] ?? product.lotNumber,
-        'expiry': stock['expiration_date'] ?? '',
-        'quantity': entry.value,
-        'unitPrice': product.price,
-      };
-    }).toList();
-    final receiptSubtotal = total;
-    final receiptTax = includeVat ? total * .1 : 0.0;
-    final receiptTotal = receiptSubtotal + receiptTax;
-    final company = apiCompanies.cast<Map<String, dynamic>?>().firstWhere(
-      (item) => item?['id']?.toString() == selectedApiCompanyId,
-      orElse: () => null,
-    );
-    final companyName = company == null ? selectedCompany : _refName(company);
-    if (isApiConnected) {
-      setState(() {
-        apiBusy = true;
-        apiError = null;
-      });
-      try {
-        final response = await _submitApiOrder(includeVat: includeVat);
-        final data = response['data'];
-        final serverInvoiceNumber = data is Map
-            ? (data['invoice_number'] ?? data['invoiceNumber'])?.toString()
-            : null;
-        final invoiceNumber =
-            (serverInvoiceNumber == null || serverInvoiceNumber.isEmpty)
-            ? (response['_generatedInvoiceNumber'] ?? '').toString()
-            : serverInvoiceNumber;
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$documentTitle saved to Oyudent.')),
-          );
-          await _showPaymentReceipt(
-            documentTitle: documentTitle,
-            invoiceNumber: invoiceNumber,
-            companyName: companyName,
-            items: receiptItems,
-            subtotal: receiptSubtotal,
-            tax: receiptTax,
-            total: receiptTotal,
-            includeVat: includeVat,
-          );
-        }
-      } catch (error) {
-        if (mounted) {
-          setState(() => apiError = '$error');
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Order was not saved: $error')),
-          );
-        }
-      } finally {
-        if (mounted) setState(() => apiBusy = false);
-      }
-      return;
-    }
-    showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('$documentTitle (demo)'),
-        content: Text(
-          'Subtotal: ₮${_money(receiptSubtotal)}\nVAT: ₮${_money(receiptTax)}\nTotal: ₮${_money(receiptTotal)}\nConnect your sales API to save live transactions.',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                final adjustments = stockAdjustments[selectedCompany]!;
-                for (final entry in cart.entries) {
-                  adjustments[entry.key] =
-                      (adjustments[entry.key] ?? 0) - entry.value;
-                }
-                cart.clear();
-              });
-            },
-            child: const Text('Done'),
+    if (apiBusy || cart.isEmpty) return;
+    if (apiToken.isEmpty) {
+      final demoTotal = total + (includeVat ? total * .1 : 0);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Демо захиалга'),
+          content: Text(
+            'Нийт дүн ₮${_money(demoTotal)}. Зөвхөн демо нөөцөд бүртгэнэ.',
           ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showPaymentReceipt({
-    required String documentTitle,
-    required String invoiceNumber,
-    required String companyName,
-    required List<Map<String, dynamic>> items,
-    required double subtotal,
-    required double tax,
-    required double total,
-    required bool includeVat,
-  }) async {
-    final dateLabel =
-        '${invoiceDate.year} оны ${invoiceDate.month} сарын ${invoiceDate.day} өдөр';
-    var landscape = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return Dialog.fullscreen(
-            backgroundColor: const Color(0xff20232c),
-            child: Column(
-              children: [
-                Container(
-                  height: 68,
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  alignment: Alignment.centerLeft,
-                  child: const Text(
-                    'Зарлагын баримт',
-                    style: TextStyle(
-                      color: Color(0xffe6e6f4),
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const Divider(height: 1, color: Color(0xff3a3d46)),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Center(
-                      child: Container(
-                        constraints: BoxConstraints(
-                          maxWidth: landscape ? 1320 : 1120,
-                        ),
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(40, 34, 40, 38),
-                        color: Colors.white,
-                        child: DefaultTextStyle(
-                          style: const TextStyle(
-                            color: Color(0xff171717),
-                            fontSize: 14,
-                            height: 1.3,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  'Сангийн сайдын 2017 оны 12 дугаар сарын\n05 өдрийн 347 тоот тушаалын хавсралт',
-                                  textAlign: TextAlign.right,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                'ЗАРЛАГЫН БАРИМТ № ${invoiceNumber.isEmpty ? '—' : invoiceNumber}',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 22),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          currentBusinessName,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                        const Text(
-                                          '/байгууллагын нэр/',
-                                          style: TextStyle(
-                                            color: Color(0xff666666),
-                                          ),
-                                        ),
-                                        const Text('Регистрийн №: —'),
-                                        Text(dateLabel),
-                                        Text(
-                                          '${includeVat ? 'НӨАТ-ын данс' : 'НӨАТ-гүй данс'}: ${includeVat ? vatAccountController.text : noVatAccountController.text}'
-                                              .trim(),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Худалдан авагчийн нэр:',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                        Text(companyName),
-                                        const Text(
-                                          'Регистрийн №:',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        const Text('—'),
-                                        const Text(
-                                          'Төлөөлөгчийн хаяг: —',
-                                          style: TextStyle(
-                                            color: Color(0xff666666),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              _invoiceTable(items, total),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: SizedBox(
-                                  width: 360,
-                                  child: Column(
-                                    children: [
-                                      if (includeVat)
-                                        _invoiceSummaryRow('НӨАТ', tax),
-                                      _invoiceSummaryRow(
-                                        'Нийт',
-                                        total,
-                                        bold: true,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              const Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  'Хүлээлгэн өгсөн ........................................\nХүлээн авсан .............................................\nШалгасан нягтлан бодогч ............................',
-                                  textAlign: TextAlign.left,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Container(
-                  height: 72,
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialogContext),
-                        child: const Text('Хаах'),
-                      ),
-                      const SizedBox(width: 12),
-                      OutlinedButton(
-                        onPressed: () =>
-                            setDialogState(() => landscape = false),
-                        child: const Text('Portrait'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () => setDialogState(() => landscape = true),
-                        child: const Text('Landscape'),
-                      ),
-                      const SizedBox(width: 12),
-                      FilledButton.icon(
-                        onPressed: () => ScaffoldMessenger.of(context)
-                            .showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'PDF хэвлэх үйлдэл дараагийн шинэчлэлтээр нэмэгдэнэ.',
-                                ),
-                              ),
-                            ),
-                        icon: const Icon(Icons.print),
-                        label: const Text('Хэвлэх / PDF'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Цуцлах'),
             ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _invoiceTable(List<Map<String, dynamic>> items, double total) {
-    const border = BorderSide(color: Color(0xff222222), width: 1);
-    Widget cell(
-      Widget child, {
-      bool header = false,
-      Alignment alignment = Alignment.centerLeft,
-    }) => Container(
-      alignment: alignment,
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-      decoration: BoxDecoration(
-        color: header ? const Color(0xfff2f2f2) : Colors.white,
-        border: const Border(right: border, bottom: border),
-      ),
-      child: DefaultTextStyle.merge(
-        style: TextStyle(
-          fontWeight: header ? FontWeight.bold : FontWeight.normal,
-        ),
-        child: child,
-      ),
-    );
-    return Container(
-      decoration: const BoxDecoration(
-        border: Border(left: border, top: border),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              SizedBox(
-                width: 42,
-                child: cell(
-                  const Text('№', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              Expanded(
-                child: cell(
-                  const Text('Бараа мэдээлэл', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              SizedBox(
-                width: 68,
-                child: cell(
-                  const Text('Тоо', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              SizedBox(
-                width: 125,
-                child: cell(
-                  const Text('Нэгж үнэ', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-              SizedBox(
-                width: 140,
-                child: cell(
-                  const Text('Нийт дүн', textAlign: TextAlign.center),
-                  header: true,
-                  alignment: Alignment.center,
-                ),
-              ),
-            ],
-          ),
-          ...items.asMap().entries.map((entry) {
-            final item = entry.value;
-            final quantity = _asInt(item['quantity']);
-            final unitPrice = _asInt(item['unitPrice']).toDouble();
-            return IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: 42,
-                    child: cell(
-                      Text('${entry.key + 1}'),
-                      alignment: Alignment.topCenter,
-                    ),
-                  ),
-                  Expanded(
-                    child: cell(
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${item['name']}',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          if ((item['variant'] ?? '').toString().isNotEmpty)
-                            Text('${item['variant']}'),
-                          if ((item['code'] ?? '').toString().isNotEmpty)
-                            Text('Код савлагаа: ${item['code']}'),
-                          if ((item['lot'] ?? '').toString().isNotEmpty)
-                            Text('Лот цувралын дугаар: ${item['lot']}'),
-                          if ((item['expiry'] ?? '').toString().isNotEmpty)
-                            Text('Дуусах: ${item['expiry']}'),
-                        ],
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 68,
-                    child: cell(
-                      Text('$quantity'),
-                      alignment: Alignment.topRight,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 125,
-                    child: cell(
-                      Text(_money(unitPrice)),
-                      alignment: Alignment.topRight,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 140,
-                    child: cell(
-                      Text(_money(unitPrice * quantity)),
-                      alignment: Alignment.topRight,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
-          Row(
-            children: [
-              const Expanded(child: SizedBox()),
-              SizedBox(
-                width: 193,
-                child: cell(
-                  const Text('Нийт', textAlign: TextAlign.right),
-                  header: true,
-                  alignment: Alignment.centerRight,
-                ),
-              ),
-              SizedBox(
-                width: 140,
-                child: cell(
-                  Text(_money(total), textAlign: TextAlign.right),
-                  header: true,
-                  alignment: Alignment.centerRight,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _invoiceSummaryRow(String label, double amount, {bool bold = false}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              _money(amount),
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-              ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Дуусгах'),
             ),
           ],
         ),
       );
+      if (!mounted || confirmed != true) return;
+      setState(() {
+        final adjustments = stockAdjustments[selectedCompany]!;
+        for (final entry in cart.entries) {
+          adjustments[entry.key] = (adjustments[entry.key] ?? 0) - entry.value;
+        }
+        cart.clear();
+        lineNotes.clear();
+      });
+      return;
+    }
+    if (!isApiConnected || selectedApiCompanyId == null) return;
+
+    setState(() {
+      apiBusy = true;
+      apiError = null;
+    });
+    try {
+      final response = await _submitApiOrder(includeVat: includeVat);
+      final data = response['data'] as Map;
+      final id = data['id'] as String;
+      final number = data['invoiceNumber'] as String;
+      if (mounted) await _showSavedOrder(id, number, includeVat);
+    } catch (error) {
+      if (mounted) {
+        setState(() => apiError = '$error');
+        _notice(context, 'Захиалга баталгаажсангүй. $error', failed: true);
+      }
+    } finally {
+      if (mounted) setState(() => apiBusy = false);
+    }
+  }
+
+  Future<void> _showSavedOrder(String id, String number, bool includeVat) {
+    Future<Map<String, dynamic>> details = _api.orderDetails(id);
+    bool exporting = false;
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => FutureBuilder<Map<String, dynamic>>(
+          future: details,
+          builder: (context, snapshot) {
+            final order = snapshot.data;
+            final paid = order?['is_paid'] == true;
+            Future<void> export({required bool print}) async {
+              if (order == null || exporting) return;
+              update(() => exporting = true);
+              try {
+                final name =
+                    'Oyudent-${number.replaceAll(RegExp(r'[^0-9A-Za-z_-]'), '-')}.pdf';
+                if (print) {
+                  await Printing.layoutPdf(
+                    name: name,
+                    format: PdfPageFormat.a4,
+                    onLayout: (format) => buildOrderPdf(
+                      order,
+                      format: format,
+                      includeVat: includeVat,
+                    ),
+                  );
+                } else {
+                  final bytes = await buildOrderPdf(
+                    order,
+                    format: PdfPageFormat.a4,
+                    includeVat: includeVat,
+                  );
+                  await FilePicker.platform.saveFile(
+                    dialogTitle: 'Нэхэмжлэл хадгалах',
+                    fileName: name,
+                    type: FileType.custom,
+                    allowedExtensions: ['pdf'],
+                    bytes: bytes,
+                  );
+                }
+              } catch (error) {
+                if (mounted) {
+                  _notice(
+                    this.context,
+                    'Нэхэмжлэлийг гаргаж чадсангүй. $error',
+                    failed: true,
+                  );
+                }
+              } finally {
+                if (dialogContext.mounted) update(() => exporting = false);
+              }
+            }
+
+            return AlertDialog(
+              title: const Text('Захиалга хадгалагдлаа'),
+              content: SizedBox(
+                width: 440,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText('Нэхэмжлэлийн дугаар $number'),
+                    const SizedBox(height: 8),
+                    if (order != null) ...[
+                      Text('Төлбөр: ${paid ? 'Төлөгдсөн' : 'Төлөгдөөгүй'}'),
+                      if (order['status_name'] case final String status
+                          when status.isNotEmpty)
+                        Text('Захиалгын төлөв: $status'),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Нийт дүн ${_orderMoney(_orderNumber(order['total']))}',
+                      ),
+                    ] else if (snapshot.hasError) ...[
+                      const Text(
+                        'Захиалга бүртгэгдсэн. Нэхэмжлэлийн дэлгэрэнгүйг татаж чадсангүй.',
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          final next = _api.orderDetails(id);
+                          update(() {
+                            details = next;
+                          });
+                        },
+                        child: const Text('Дахин ачаалах'),
+                      ),
+                    ] else
+                      const LinearProgressIndicator(),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: exporting
+                      ? null
+                      : () => Navigator.pop(dialogContext),
+                  child: const Text('Хаах'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: order == null || exporting
+                      ? null
+                      : () => export(print: false),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('PDF хадгалах'),
+                ),
+                FilledButton.icon(
+                  onPressed: order == null || exporting
+                      ? null
+                      : () => export(print: true),
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Хэвлэх'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
