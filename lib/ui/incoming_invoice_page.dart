@@ -217,6 +217,7 @@ class _IncomingLine {
       netPrice = TextEditingController(text: '0'),
       grossPrice = TextEditingController(text: '0');
   DateTime? expirationDate;
+  bool includeInStockReport = false;
   void dispose() {
     lotNumber.dispose();
     quantity.dispose();
@@ -384,11 +385,14 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
             ..variantId = row['variant_id']?.toString()
             ..variants = refs[id]!
             ..warehouseId = row['warehouse_id']?.toString();
-          line.quantity.text = (row['quantity'] ?? 0).toString();
+          line.quantity.text = (row['first_quantity'] ?? row['quantity'] ?? 0)
+              .toString();
           line.unitCost.text = (row['unit_cost'] ?? 0).toString();
           line.netPrice.text = (row['net_unit_price'] ?? 0).toString();
           line.grossPrice.text = (row['gross_unit_price'] ?? 0).toString();
-          line.lotNumber.text = (row['note'] ?? '').toString();
+          line.lotNumber.text = (row['batch_number'] ?? row['note'] ?? '')
+              .toString();
+          line.includeInStockReport = row['include_in_stock_report'] == true;
           final date = DateTime.tryParse(row['expiration_date'].toString());
           line.expirationDate = date != null && date.year > 1 ? date : null;
           lines.add(line);
@@ -478,12 +482,22 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
         'warehouse_id': line.warehouseId,
         'quantity': num.tryParse(line.quantity.text),
         'note': line.lotNumber.text.trim(),
+        'batch_number': line.lotNumber.text.trim(),
+        'include_in_stock_report': line.includeInStockReport,
       });
     }
     return grouped.values.toList();
   }
 
   Future<void> _save() async {
+    if (lines.any(
+      (line) => line.includeInStockReport && line.lotNumber.text.trim().isEmpty,
+    )) {
+      setState(
+        () => error = 'Тайланд тусгах мөрийн цувралын дугаарыг оруулна уу.',
+      );
+      return;
+    }
     if (branchId == null || branchId!.isEmpty) {
       setState(() => error = 'Select a branch.');
       return;
@@ -888,6 +902,15 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
                                       ),
                                     ),
                                   ],
+                                ),
+                                CheckboxListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Тайланд тусгах'),
+                                  value: line.includeInStockReport,
+                                  onChanged: (value) => setState(
+                                    () => line.includeInStockReport =
+                                        value ?? false,
+                                  ),
                                 ),
                               ],
                             ),
