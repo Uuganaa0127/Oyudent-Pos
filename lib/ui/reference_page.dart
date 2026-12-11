@@ -30,6 +30,15 @@ class _ReferencePageState extends State<_ReferencePage> {
     load();
   }
 
+  void selectGroup(String value) {
+    setState(() {
+      group = value;
+      query = '';
+      dates = null;
+    });
+    load();
+  }
+
   Future<void> load() async {
     final version = ++request;
     setState(() {
@@ -200,24 +209,34 @@ class _ReferencePageState extends State<_ReferencePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final entry in groups.entries)
-                      ChoiceChip(
-                        label: Text(entry.value),
-                        selected: group == entry.key,
-                        onSelected: (_) {
-                          setState(() {
-                            group = entry.key;
-                            query = '';
-                            dates = null;
-                          });
-                          load();
-                        },
-                      ),
-                  ],
-                ),
+                if (MediaQuery.sizeOf(context).width < 650)
+                  DropdownButton<String>(
+                    isExpanded: true,
+                    value: group,
+                    items: groups.entries
+                        .map(
+                          (entry) => DropdownMenuItem(
+                            value: entry.key,
+                            child: Text(entry.value),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) selectGroup(v);
+                    },
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final entry in groups.entries)
+                        ChoiceChip(
+                          label: Text(entry.value),
+                          selected: group == entry.key,
+                          onSelected: (_) => selectGroup(entry.key),
+                        ),
+                    ],
+                  ),
                 Row(
                   children: [
                     Expanded(

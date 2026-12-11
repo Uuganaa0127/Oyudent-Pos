@@ -119,7 +119,7 @@ class _ProductsPageState extends State<ProductsPage> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    const _InventoryHeader(),
+                    if (MediaQuery.sizeOf(context).width >= 650) const _InventoryHeader(),
                     const Divider(height: 1),
                   ],
                 ),

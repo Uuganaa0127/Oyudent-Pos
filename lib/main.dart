@@ -9,7 +9,7 @@ import 'dart:ui' as ui;
 import 'dart:async' show TimeoutException, Timer;
 
 import 'package:flutter/services.dart' show rootBundle, MethodChannel;
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 
 import 'services/invoice_excel.dart';
 
@@ -23,6 +23,7 @@ import 'services/timed_http.dart';
 part 'ui/pi_review.dart';
 part 'ui/pi_import_panel.dart';
 part 'ui/warehouse_search.dart';
+part 'ui/warehouse_home.dart';
 
 part 'ui/app_theme.dart';
 part 'ui/design_tokens.dart';

@@ -331,3 +331,29 @@ String _stockLineKey(Map<String, dynamic> stock) => jsonEncode([
   if ((_orderInvoiceId(stock)?.toString() ?? '').isEmpty)
     (stock['lot_number'] ?? stock['lot_no'] ?? '').toString(),
 ]);
+
+List<Product> _mergeWarehouseStock(
+  List<Map<String, dynamic>> apiCatalog,
+  List<Map<String, dynamic>> apiStockRows,
+) {
+  final catalogById = <String, Map<String, dynamic>>{};
+  for (final item in apiCatalog) {
+    final id = (item['id'] ?? item['product_id'] ?? '').toString();
+    if (id.isNotEmpty) catalogById[id] = item;
+  }
+  final productsWithStock = <Product>[];
+  final stockedIds = <String>{};
+  for (final stock in apiStockRows) {
+    final productId = (stock['product_id'] ?? stock['id'] ?? '').toString();
+    final catalog = catalogById[productId];
+    if (productId.isNotEmpty) stockedIds.add(productId);
+    productsWithStock.add(Product.fromApi({...?catalog, ...stock}));
+  }
+  for (final catalog in apiCatalog) {
+    final id = (catalog['id'] ?? catalog['product_id'] ?? '').toString();
+    if (id.isEmpty || !stockedIds.contains(id)) {
+      productsWithStock.add(Product.fromCatalog(catalog));
+    }
+  }
+  return productsWithStock;
+}

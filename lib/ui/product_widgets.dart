@@ -622,72 +622,90 @@ class _InventoryRow extends StatelessWidget {
   final num quantity;
   const _InventoryRow({required this.group, required this.quantity});
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-    child: Row(
-      children: [
-        SizedBox(
-          width: 48,
-          height: 42,
-          child: _ProductImage(
-            imageUrl: product.imageUrl,
-            emoji: product.emoji,
-            radius: 6,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          flex: 4,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                product.name,
-                style: const TextStyle(
-                  color: ink,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                group.multiple ? product.categoryName : product.detail,
-                style: const TextStyle(color: muted, fontSize: 9),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          flex: 2,
-          child: Text(
-            group.multiple
-                ? (product.apiStock?['code'] ?? '').toString()
-                : product.reference,
-            style: const TextStyle(color: muted, fontSize: 10),
-          ),
-        ),
-        Expanded(
-          flex: 2,
-          child: Text(
+  Widget build(BuildContext context) {
+    if (MediaQuery.sizeOf(context).width < 650) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(product.name),
+        subtitle: Text(
+          [
+            product.reference,
             group.multiple ? group.optionsLabel : product.lotNumber,
-            style: const TextStyle(color: muted, fontSize: 10),
-          ),
+          ].where((s) => s.isNotEmpty).join(' · '),
         ),
-        SizedBox(
-          width: 90,
-          child: Text(
-            _stockText(quantity),
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: quantity <= 5 ? warningInk : ink,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+        trailing: Text(
+          _stockText(quantity),
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 48,
+            height: 42,
+            child: _ProductImage(
+              imageUrl: product.imageUrl,
+              emoji: product.emoji,
+              radius: 6,
             ),
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 4,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  product.name,
+                  style: const TextStyle(
+                    color: ink,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  group.multiple ? product.categoryName : product.detail,
+                  style: const TextStyle(color: muted, fontSize: 9),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              group.multiple
+                  ? (product.apiStock?['code'] ?? '').toString()
+                  : product.reference,
+              style: const TextStyle(color: muted, fontSize: 10),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              group.multiple ? group.optionsLabel : product.lotNumber,
+              style: const TextStyle(color: muted, fontSize: 10),
+            ),
+          ),
+          SizedBox(
+            width: 90,
+            child: Text(
+              _stockText(quantity),
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: quantity <= 5 ? warningInk : ink,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MetricCard extends StatelessWidget {

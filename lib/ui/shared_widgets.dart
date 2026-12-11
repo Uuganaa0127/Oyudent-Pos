@@ -53,9 +53,10 @@ class _GlobalStockWarning extends StatelessWidget {
 }
 
 class _Brand extends StatelessWidget {
-  const _Brand();
+  const _Brand({this.label = "POS"});
+  final String label;
   @override
-  Widget build(BuildContext context) => const FittedBox(
+  Widget build(BuildContext context) => FittedBox(
     fit: BoxFit.scaleDown,
     child: Row(
       mainAxisSize: MainAxisSize.min,
@@ -76,7 +77,7 @@ class _Brand extends StatelessWidget {
         ),
         SizedBox(width: 5),
         Text(
-          'POS',
+          label,
           style: TextStyle(
             color: aquaGlow,
             fontFamily: 'monospace',

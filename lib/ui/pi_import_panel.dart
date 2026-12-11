@@ -219,7 +219,11 @@ class _SaveConverterButtonState extends State<_SaveConverterButton> {
   Future<void> save() async {
     setState(() => saving = true);
     try {
-      final data = await rootBundle.load('assets/oyudent-excel.html');
+      final data = await rootBundle.load(
+        kIsWeb
+            ? 'packages/oyudent_pos/assets/oyudent-excel.html'
+            : 'assets/oyudent-excel.html',
+      );
       final path = await FilePicker.platform.saveFile(
         dialogTitle: 'Excel хөрвүүлэгч хадгалах',
         fileName: 'Oyudent-Excel.html',

@@ -1,7 +1,8 @@
 part of '../main.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  const LoginPage({super.key, this.warehouse = false});
+  final bool warehouse;
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
@@ -86,11 +87,13 @@ class _LoginPageState extends State<LoginPage> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => PosShell(
-            initialToken: accessToken,
-            userName: displayName,
-            accountId: (userMap['id'] ?? username).toString(),
-          ),
+          builder: (_) => widget.warehouse
+              ? WarehouseHome(token: accessToken, userName: displayName)
+              : PosShell(
+                  initialToken: accessToken,
+                  userName: displayName,
+                  accountId: (userMap['id'] ?? username).toString(),
+                ),
         ),
       );
     } catch (error) {
@@ -265,12 +268,16 @@ class _LoginPageState extends State<LoginPage> {
                     child: wide
                         ? Row(
                             children: [
-                              const Expanded(
+                              Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _Brand(),
+                                    _Brand(
+                                      label: widget.warehouse
+                                          ? "WAREHOUSE"
+                                          : "POS",
+                                    ),
                                     SizedBox(height: 20),
                                     SizedBox(
                                       width: 225,
@@ -281,7 +288,9 @@ class _LoginPageState extends State<LoginPage> {
                                     ),
                                     SizedBox(height: 20),
                                     Text(
-                                      'Борлуулалт',
+                                      widget.warehouse
+                                          ? 'Агуулах'
+                                          : 'Борлуулалт',
                                       style: TextStyle(
                                         color: ink,
                                         fontSize: 52,
@@ -300,7 +309,9 @@ class _LoginPageState extends State<LoginPage> {
                         : Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const _Brand(),
+                              _Brand(
+                                label: widget.warehouse ? "WAREHOUSE" : "POS",
+                              ),
                               const SizedBox(height: 22),
                               form,
                             ],

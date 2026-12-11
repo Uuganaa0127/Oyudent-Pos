@@ -1,0 +1,13 @@
+name: oyudent_warehouse
+description: Oyudent warehouse management for desktop and mobile browsers.
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ^3.13.2
+dependencies:
+  flutter:
+    sdk: flutter
+  oyudent_pos:
+    path: ..
+flutter:
+  uses-material-design: true

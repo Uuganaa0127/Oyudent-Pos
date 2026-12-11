@@ -1,11 +1,12 @@
 part of '../main.dart';
 
 class OyudentPosApp extends StatelessWidget {
-  const OyudentPosApp({super.key});
+  const OyudentPosApp({super.key, this.warehouse = false});
+  final bool warehouse;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Oyudent POS',
+    title: warehouse ? 'Oyudent Warehouse' : 'Oyudent POS',
     locale: const Locale('mn'),
     supportedLocales: const [Locale('mn')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -138,6 +139,6 @@ class OyudentPosApp extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 6),
       ),
     ),
-    home: const LoginPage(),
+    home: LoginPage(warehouse: warehouse),
   );
 }

@@ -28,7 +28,7 @@ class _PiReview extends StatefulWidget {
 
 class _PiReviewState extends State<_PiReview> {
   final secret = TextEditingController(
-    text: Platform.environment['MOONSHOT_API_KEY'] ?? '',
+    text: kIsWeb ? '' : Platform.environment['MOONSHOT_API_KEY'] ?? '',
   );
   final paste = TextEditingController();
   PlatformFile? file;
