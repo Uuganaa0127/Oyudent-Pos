@@ -20,6 +20,14 @@ Open http://localhost:8780 in your browser. Leave the terminal open while using 
 
 Serve the contents of the site folder at the root of an HTTPS website that staff can reach. Open that website in Safari, Chrome, or Edge. On phones use the bottom navigation to switch modules. On larger screens use the left navigation. The branch selector controls the product stock view and the initial receiving branch.
 
+## Scan a label
+
+In **Бараа**, tap the scanner next to search. In **Орлого → Орлого нэмэх**, open **Баркод уншуулах / бараа хайж нэмэх** and tap the camera next to the search field. Allow camera access and center one label in view. The scanner closes after each successful read. In receiving, an exact unique code adds one unit to the selection. Choose the variant when multiple variants share a code, then tap **Нэмэх** to add the selection to the draft.
+
+QR labels should contain the registered barcode, SKU or product reference as plain text. The scanner uses the local camera and decodes frames on the device. Phone camera access requires HTTPS. On the host computer, localhost works as well.
+
+Barcode decoding uses the bundled @zxing/library 0.21.3. Its license is in web/vendor/zxing/LICENSE in the source and vendor/zxing/LICENSE in the built site.
+
 ## Develop
 
 From the warehouse directory in the Oyudent-Pos checkout, run the following commands with Flutter installed.

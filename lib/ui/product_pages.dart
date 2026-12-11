@@ -99,27 +99,45 @@ class _ProductsPageState extends State<ProductsPage> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    TextField(
-                      controller: searchController,
-                      onChanged: (value) =>
-                          setState(() => query = value.trim()),
-                      decoration: InputDecoration(
-                        hintText: 'Монгол, англи нэр, лавлах дугаар, баркод, үйлдвэрлэгчээр хайх…',
-                        prefixIcon: const Icon(Icons.search),
-                        suffixIcon: query.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: 'Хайлтыг арилгах',
-                                onPressed: () {
-                                  searchController.clear();
-                                  setState(() => query = '');
-                                },
-                                icon: const Icon(Icons.close),
-                              ),
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: searchController,
+                            onChanged: (value) =>
+                                setState(() => query = value.trim()),
+                            decoration: InputDecoration(
+                              hintText: 'Монгол, англи нэр, лавлах дугаар, баркод, үйлдвэрлэгчээр хайх…',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: query.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Хайлтыг арилгах',
+                                      onPressed: () {
+                                        searchController.clear();
+                                        setState(() => query = '');
+                                      },
+                                      icon: const Icon(Icons.close),
+                                    ),
+                            ),
+                          ),
+                        ),
+                        if (cameraScanAvailable)
+                          IconButton(
+                            tooltip: 'Камераар код уншуулах',
+                            icon: const Icon(Icons.qr_code_scanner),
+                            onPressed: () async {
+                              final code = await scanCameraCode();
+                              if (!mounted || code == null) return;
+                              searchController.text = code;
+                              setState(() => query = code);
+                            },
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 12),
-                    if (MediaQuery.sizeOf(context).width >= 650) const _InventoryHeader(),
+                    if (MediaQuery.sizeOf(context).width >= 650)
+                      const _InventoryHeader(),
                     const Divider(height: 1),
                   ],
                 ),

@@ -12,6 +12,8 @@ import 'package:flutter/services.dart' show rootBundle, MethodChannel;
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
 
 import 'services/invoice_excel.dart';
+import 'services/camera_scan_stub.dart'
+    if (dart.library.js_interop) 'services/camera_scan_web.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;

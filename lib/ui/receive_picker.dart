@@ -57,15 +57,20 @@ class _ReceivePickerState extends State<_ReceivePicker> {
   void submit(String text) {
     final q = text.trim().toLowerCase();
     if (q.isEmpty) return;
-    final hits = entries
-        .where(
-          (r) => [
-            r['barcode'],
-            r['barCode'],
-            r['sku'],
-          ].any((v) => v?.toString().trim().toLowerCase() == q),
-        )
+    bool exact(Object? value) => value?.toString().trim().toLowerCase() == q;
+    final variants = entries
+        .where((r) => [r['barcode'], r['barCode'], r['sku']].any(exact))
         .toList();
+    final hits = variants.isNotEmpty
+        ? variants
+        : entries.where((r) {
+            final product = byProduct[r['product_id'].toString()]!;
+            return [
+              _receivingReference(product),
+              product['barcode'],
+              product['barCode'],
+            ].any(exact);
+          }).toList();
     if (hits.length == 1) {
       add(hits.single);
       return;
@@ -106,8 +111,21 @@ class _ReceivePickerState extends State<_ReceivePicker> {
               controller: input,
               onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
               onSubmitted: submit,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.qr_code_scanner),
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.qr_code_scanner),
+                suffixIcon: cameraScanAvailable
+                    ? IconButton(
+                        tooltip: 'Камераар код уншуулах',
+                        icon: const Icon(Icons.camera_alt_outlined),
+                        onPressed: () async {
+                          final code = await scanCameraCode();
+                          if (!mounted || code == null) return;
+                          input.text = code;
+                          setState(() => query = code.toLowerCase());
+                          submit(code);
+                        },
+                      )
+                    : null,
                 labelText: 'Нэр, SKU эсвэл баркод',
               ),
             ),
