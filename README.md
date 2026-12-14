@@ -29,6 +29,15 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
 
 The setup EXE in `build/installers` includes the app, Flutter assets, plugins, and the x64 Visual C++ runtime. It installs for the current user and adds a Start menu shortcut. The build tools are needed only on the build PC.
 
+## Import a loan tracker
+
+1. Sign in and select **Зээл → Excel оруулах**. Choose an Oyudent loan tracker (.xlsx) with row 7 headers on **Төлөлт**. The POS reads the dates and amounts directly. The **Тусдаа** sheet stays outside the totals.
+2. Check the preview. Expand **Нэр таарсан байгууллага** and select only verified company matches. Confirm with **Оруулах**. For other clients expand the loan and choose **Байгууллагатай холбох**. Search by name or registration number.
+3. Choose a linked buyer at checkout to see the next due amount. Open the loan to edit an installment. Enter cumulative money received, zero for confirmed nonpayment, or leave blank for an unverified payment. Scheduled remaining includes today and later dates before receipts. Unverified past installments are excluded from confirmed arrears.
+4. Use **Excel татах** for a new copy. Re-import replaces the current list after confirmation. Identical schedules retain company links and fill empty payment cells from local records. For conflicting receipts the incoming number wins after confirmation. Export before replacing changed or removed schedules.
+
+The desktop app stores this register locally as JSON under the POS account, across branches on the same computer. It does not transmit the tracker to the order API, change stock, or sync to other devices. Company links stay on the device. Protect access to the operating system account and saved workbooks.
+
 ## Oyudent order APIs currently connected
 
 The POS connection uses the API host and routes observed in the admin order-create page:

@@ -12,6 +12,8 @@ import 'package:flutter/services.dart' show rootBundle, MethodChannel;
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
 
 import 'services/invoice_excel.dart';
+import 'services/loans.dart';
+import 'services/loan_excel.dart';
 import 'services/camera_scan_stub.dart'
     if (dart.library.js_interop) 'services/camera_scan_web.dart';
 
@@ -33,6 +35,7 @@ part 'ui/identity.dart';
 part 'ui/reference_page.dart';
 part 'ui/login_page.dart';
 part 'ui/pos_shell.dart';
+part 'ui/loan_page.dart';
 part 'ui/receipt_print.dart';
 part 'ui/dispatch_fields.dart';
 part 'ui/receive_picker.dart';

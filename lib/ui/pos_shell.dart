@@ -26,6 +26,50 @@ class _PosShellState extends State<PosShell> {
 
   _PosRelease? availableUpdate;
   int page = 0;
+  LoanBook loanBook = LoanBook([]);
+  String? loanCompanyFilter;
+  bool loanReadError = false;
+  File? get loanFile {
+    final account = activeDraftUser;
+    if (account == null || account.trim().isEmpty) return null;
+    return _posFile('loan-tracker', [
+      account,
+    ], directory: widget.draftDirectory);
+  }
+
+  void _restoreLoans() {
+    loanCompanyFilter = null;
+    loanBook = LoanBook([]);
+    loanReadError = false;
+    try {
+      final file = loanFile;
+      if (file != null && file.existsSync())
+        loanBook = LoanBook.restore(file.readAsStringSync());
+    } catch (_) {
+      loanReadError = true;
+    }
+  }
+
+  bool _storeLoans(LoanBook next) {
+    try {
+      final file = loanFile;
+      if (file == null) throw const FileSystemException();
+      _writeLocal(file, next.toJson());
+      setState(() {
+        loanBook = next;
+        loanReadError = false;
+      });
+      return true;
+    } catch (_) {
+      _notice(
+        context,
+        'Зээлийн мэдээллийг хадгалж чадсангүй. Өөрчлөлтийг цуцаллаа.',
+        failed: true,
+      );
+      return false;
+    }
+  }
+
   final scanFocus = FocusNode();
   late String? activeDraftUser = widget.accountId;
   Map<String, dynamic>? printedOrder;
@@ -103,6 +147,7 @@ class _PosShellState extends State<PosShell> {
   @override
   void initState() {
     super.initState();
+    _restoreLoans();
     noteController.addListener(_saveDraft);
     if (Platform.isMacOS || Platform.isWindows) {
       _checkPosRelease().then((release) {
@@ -384,6 +429,7 @@ class _PosShellState extends State<PosShell> {
     _saveDraft();
     draftReady = false;
     activeDraftUser = null;
+    _restoreLoans();
     await _connectApi(token);
   }
 
@@ -410,6 +456,7 @@ class _PosShellState extends State<PosShell> {
           activeDraftUser =
               (profile['id'] ?? profile['username'] ?? profile['email'])
                   ?.toString();
+        if (mounted) setState(_restoreLoans);
       }
       final responses = await Future.wait([
         _apiGet('/company/ref'),
@@ -771,8 +818,13 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<void> _pickCompany() async {
+    final id = await _chooseCompany(selectedApiCompanyId);
+    if (id != null && mounted) _editCart(() => selectedApiCompanyId = id);
+  }
+
+  Future<String?> _chooseCompany(String? selectedId) {
     var query = '';
-    final id = await showDialog<String>(
+    return showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) {
@@ -823,7 +875,7 @@ class _PosShellState extends State<PosShell> {
                                 subtitle: register.isEmpty
                                     ? null
                                     : Text(register),
-                                selected: id == selectedApiCompanyId,
+                                selected: id == selectedId,
                                 onTap: () => Navigator.pop(context, id),
                               );
                             },
@@ -842,7 +894,6 @@ class _PosShellState extends State<PosShell> {
         },
       ),
     );
-    if (id != null && mounted) _editCart(() => selectedApiCompanyId = id);
   }
 
   Future<void> _showAddCompanyDialog() async {
@@ -981,7 +1032,10 @@ class _PosShellState extends State<PosShell> {
   Widget _sidebar(BuildContext context, {required bool drawer}) {
     void selectPage(int next) {
       if (drawer) Navigator.pop(context);
-      setState(() => page = next);
+      setState(() {
+        page = next;
+        loanCompanyFilter = null;
+      });
     }
 
     return Container(
@@ -1128,37 +1182,50 @@ class _PosShellState extends State<PosShell> {
               ),
             ),
           ),
-          _NavItem(
-            icon: Icons.point_of_sale_outlined,
-            label: 'Борлуулалт',
-            selected: page == 0,
-            onTap: () => selectPage(0),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                _NavItem(
+                  icon: Icons.point_of_sale_outlined,
+                  label: 'Борлуулалт',
+                  selected: page == 0,
+                  onTap: () => selectPage(0),
+                ),
+                _NavItem(
+                  icon: Icons.receipt_long_outlined,
+                  label: 'Зарлага',
+                  selected: page == 1,
+                  onTap: () => selectPage(1),
+                ),
+                _NavItem(
+                  icon: Icons.inventory_2_outlined,
+                  label: 'Бараа',
+                  selected: page == 2,
+                  onTap: () => selectPage(2),
+                ),
+                _NavItem(
+                  icon: Icons.move_to_inbox_outlined,
+                  label: 'Орлого',
+                  selected: page == 3,
+                  onTap: () => selectPage(3),
+                ),
+                _NavItem(
+                  icon: Icons.list_alt,
+                  label: "Туслах утга",
+                  selected: page == 4,
+                  onTap: () => selectPage(4),
+                ),
+                _NavItem(
+                  icon: Icons.account_balance_wallet_outlined,
+                  label: 'Зээл',
+                  selected: page == 5,
+                  onTap: () => selectPage(5),
+                ),
+              ],
+            ),
           ),
-          _NavItem(
-            icon: Icons.receipt_long_outlined,
-            label: 'Зарлага',
-            selected: page == 1,
-            onTap: () => selectPage(1),
-          ),
-          _NavItem(
-            icon: Icons.inventory_2_outlined,
-            label: 'Бараа',
-            selected: page == 2,
-            onTap: () => selectPage(2),
-          ),
-          _NavItem(
-            icon: Icons.move_to_inbox_outlined,
-            label: 'Орлого',
-            selected: page == 3,
-            onTap: () => selectPage(3),
-          ),
-          _NavItem(
-            icon: Icons.list_alt,
-            label: "Туслах утга",
-            selected: page == 4,
-            onTap: () => selectPage(4),
-          ),
-          const Spacer(),
+
           _profileMenu(
             child: Container(
               margin: const EdgeInsets.all(14),
@@ -1237,7 +1304,7 @@ class _PosShellState extends State<PosShell> {
             Expanded(
               child: Column(
                 children: [
-                  if (lowStock.isNotEmpty)
+                  if (page != 5 && lowStock.isNotEmpty)
                     _GlobalStockWarning(
                       company: currentBusinessName,
                       warehouse: currentWarehouse,
@@ -1261,6 +1328,17 @@ class _PosShellState extends State<PosShell> {
                             stockFor: _stockFor,
                             apiToken: apiToken,
                             onReload: _refreshProductsWithoutClearingCart,
+                          )
+                        : page == 5
+                        ? _PosLoans(
+                            key: ValueKey(activeDraftUser),
+                            book: loanBook,
+                            available: activeDraftUser?.isNotEmpty == true,
+                            readError: loanReadError,
+                            companies: apiCompanies,
+                            chooseCompany: _chooseCompany,
+                            initialCompany: loanCompanyFilter,
+                            save: _storeLoans,
                           )
                         : page == 4
                         ? _ReferencePage(apiToken: apiToken)
@@ -1662,6 +1740,14 @@ class _PosShellState extends State<PosShell> {
             )
           else
             const Text('Байгууллага олдсонгүй. + товчоор нэмнэ үү.'),
+          if (loanBook.forCompany(selectedApiCompanyId).isNotEmpty)
+            _BuyerLoans(
+              loans: loanBook.forCompany(selectedApiCompanyId),
+              onTap: () => setState(() {
+                loanCompanyFilter = selectedApiCompanyId;
+                page = 5;
+              }),
+            ),
           const SizedBox(height: 9),
         ],
         ExpansionTile(

@@ -1,7 +1,7 @@
 name: oyudent_pos
 description: Desktop point of sale starter with sales and expenses screens.
 publish_to: none
-version: 1.0.12+13
+version: 1.0.13+14
 environment:
   sdk: ^3.13.2
 dependencies:
@@ -19,5 +19,6 @@ dev_dependencies:
 flutter:
   assets:
     - assets/oyudent-excel.html
+    - assets/loan_template.xlsx
     - pubspec.yaml
   uses-material-design: true

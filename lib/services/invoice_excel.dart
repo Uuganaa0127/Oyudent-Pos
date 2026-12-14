@@ -8,7 +8,7 @@ bool isReadyInvoiceExcel(Uint8List bytes) {
   final entry = ZipDecoder().decodeBytes(bytes).findFile('xl/workbook.xml');
   if (entry == null || entry.size > 1024 * 1024) return false;
   final names = XmlDocument.parse(utf8.decode(entry.content as List<int>))
-      .findAllElements('sheet')
+      .findAllElements('sheet', namespaceUri: '*')
       .map((s) => s.getAttribute('name'))
       .toSet();
   return names.containsAll(['Invoice', 'Items']);
@@ -17,71 +17,7 @@ bool isReadyInvoiceExcel(Uint8List bytes) {
 /// Reads the two-sheet invoice workbook written by the offline converter.
 /// Resolve relationships by name so moving a worksheet tab in Excel is safe.
 Map<String, dynamic> readInvoiceExcel(Uint8List bytes) {
-  final archive = ZipDecoder().decodeBytes(bytes);
-  XmlDocument document(String path) {
-    final entry = archive.findFile(path);
-    if (entry == null || entry.size > 48 * 1024 * 1024) {
-      throw const FormatException(
-        'Excel файлын бүтэц эсвэл хэмжээ тохирохгүй байна.',
-      );
-    }
-    return XmlDocument.parse(utf8.decode(entry.content as List<int>));
-  }
-
-  final workbook = document('xl/workbook.xml');
-  final relations = {
-    for (final r in document(
-      'xl/_rels/workbook.xml.rels',
-    ).findAllElements('Relationship'))
-      r.getAttribute('Id'): r.getAttribute('Target'),
-  };
-  final strings = [
-    if (archive.findFile('xl/sharedStrings.xml') != null)
-      for (final s in document('xl/sharedStrings.xml').findAllElements('si'))
-        s.findAllElements('t').map((t) => t.innerText).join(),
-  ];
-  List<Map<String, String>> sheet(String name) {
-    final tag = workbook
-        .findAllElements('sheet')
-        .where((s) => s.getAttribute('name') == name)
-        .firstOrNull;
-    final target = relations[tag?.getAttribute('r:id')];
-    if (target == null)
-      throw FormatException(
-        '$name хуудас олдсонгүй. Excel хөрвүүлэгчээс орлогын загварыг сонгоно уу.',
-      );
-    final path = Uri.parse('/xl/workbook.xml')
-        .resolve(target)
-        .path
-        .substring(1);
-    final rows = <Map<String, String>>[];
-    final headers = <String, String>{};
-    var first = true;
-    for (final row in document(path).findAllElements('row')) {
-      final record = <String, String>{};
-      for (final cell in row.findElements('c')) {
-        final col = (cell.getAttribute('r') ?? '').replaceAll(
-          RegExp('[0-9]'),
-          '',
-        );
-        final value = cell.getElement('v')?.innerText ?? '';
-        final text = switch (cell.getAttribute('t')) {
-          's' => strings[int.parse(value)],
-          'inlineStr' =>
-            cell.findAllElements('t').map((n) => n.innerText).join(),
-          _ => value,
-        };
-        if (first) {
-          headers[col] = text;
-        } else if (headers.containsKey(col) && text.trim().isNotEmpty) {
-          record[headers[col]!] = text.trim();
-        }
-      }
-      if (!first && record.isNotEmpty) rows.add(record);
-      first = false;
-    }
-    return rows;
-  }
+  List<Map<String, String>> sheet(String name) => excelRows(bytes, name);
 
   final meta = sheet('Invoice').singleOrNull;
   if (meta == null || !RegExp(r'^[A-Z]{3}$').hasMatch(meta['currency'] ?? ''))
@@ -104,4 +40,101 @@ Map<String, dynamic> readInvoiceExcel(Uint8List bytes) {
       );
   }
   return {...meta, 'items': items};
+}
+
+List<Map<String, String>> excelRows(
+  Uint8List bytes,
+  String name, {
+  int headerRow = 1,
+  bool optional = false,
+  Set<String> requiredHeaders = const {},
+}) {
+  final archive = ZipDecoder().decodeBytes(bytes);
+  XmlDocument document(String path) {
+    final entry = archive.findFile(path);
+    if (entry == null || entry.size > 48 * 1024 * 1024) {
+      throw const FormatException(
+        'Excel файлын бүтэц эсвэл хэмжээ тохирохгүй байна.',
+      );
+    }
+    return XmlDocument.parse(utf8.decode(entry.content as List<int>));
+  }
+
+  final workbook = document('xl/workbook.xml');
+  if (requiredHeaders.isNotEmpty &&
+      workbook
+          .findAllElements('workbookPr', namespaceUri: '*')
+          .any(
+            (e) => const ['true', '1'].contains(e.getAttribute('date1904')),
+          )) {
+    throw const FormatException(
+      '1904 оны огнооны системтэй файл байна. 1900 системээр хадгална уу.',
+    );
+  }
+  final relations = {
+    for (final r in document(
+      'xl/_rels/workbook.xml.rels',
+    ).findAllElements('Relationship'))
+      r.getAttribute('Id'): r.getAttribute('Target'),
+  };
+  final strings = [
+    if (archive.findFile('xl/sharedStrings.xml') != null)
+      for (final s in document(
+        'xl/sharedStrings.xml',
+      ).findAllElements('si', namespaceUri: '*'))
+        s
+            .findAllElements('t', namespaceUri: '*')
+            .map((t) => t.innerText)
+            .join(),
+  ];
+  final tag = workbook
+      .findAllElements('sheet', namespaceUri: '*')
+      .where((s) => s.getAttribute('name') == name)
+      .firstOrNull;
+  if (tag == null && optional) return [];
+  final target = relations[tag?.getAttribute('r:id')];
+  if (target == null)
+    throw FormatException(
+      '$name хуудас олдсонгүй. Файлын загварыг шалгана уу.',
+    );
+  final path = Uri.parse('/xl/workbook.xml').resolve(target).path.substring(1);
+  final rows = <Map<String, String>>[];
+  final headers = <String, String>{};
+  var first = true;
+  for (final row in document(path).findAllElements('row', namespaceUri: '*')) {
+    if ((int.tryParse(row.getAttribute('r') ?? '') ?? 0) < headerRow) continue;
+    final record = <String, String>{};
+    for (final cell in row.findElements('c', namespaceUri: '*')) {
+      final col = (cell.getAttribute('r') ?? '').replaceAll(
+        RegExp('[0-9]'),
+        '',
+      );
+      final value = cell.getElement('v', namespaceUri: '*')?.innerText ?? '';
+      final text = switch (cell.getAttribute('t')) {
+        's' => strings[int.parse(value)],
+        'inlineStr' =>
+          cell
+              .findAllElements('t', namespaceUri: '*')
+              .map((n) => n.innerText)
+              .join(),
+        _ => value,
+      };
+      if (first) {
+        if (requiredHeaders.contains(text) && headers.containsValue(text)) {
+          throw FormatException('$name • $text багана давхардсан.');
+        }
+        headers[col] = text;
+      } else if (headers.containsKey(col) && text.trim().isNotEmpty) {
+        record[headers[col]!] = text.trim();
+      }
+    }
+    if (!first && record.isNotEmpty) rows.add(record);
+    first = false;
+  }
+  if (!headers.values.toSet().containsAll(requiredHeaders)) {
+    throw FormatException(
+      '$name хуудасны $headerRow-р мөрийн багануудыг шалгана уу.',
+    );
+  }
+  return rows;
 }
