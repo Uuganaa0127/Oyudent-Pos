@@ -102,6 +102,70 @@ class _TransferReviewState extends State<_TransferReview> {
     }
   }
 
+  Future<void> serverTransfers(String invoice) async {
+    setState(() => busy = true);
+    try {
+      final query = Uri(
+        queryParameters: {'no_paginate': '1', 'invoice_number[ilike]': invoice},
+      ).query;
+      final data = await widget.api.get('/order/internal-transfer/list?$query');
+      if (!mounted) return;
+      final matches = _asMapList(data)
+          .where((r) => r['invoice_number']?.toString().trim() == invoice)
+          .toList();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Дотоод шилжүүлэг • $invoice'),
+          content: SizedBox(
+            width: 640,
+            height: 380,
+            child: matches.isEmpty
+                ? const Center(
+                    child: Text('Энэ дугаартай шилжүүлэг олдсонгүй.'),
+                  )
+                : ListView.builder(
+                    itemCount: matches.length,
+                    itemBuilder: (_, i) {
+                      final row = matches[i];
+                      return ListTile(
+                        title: Text(
+                          [
+                            row['product_name'],
+                            row['color_name'],
+                            row['size_name'],
+                          ].whereType<String>().join(' • '),
+                        ),
+                        subtitle: Text(
+                          [
+                            row['direction_label'],
+                            row['warehouse_name'],
+                            _day(row['invoice_date']),
+                          ].whereType<String>().join(' • '),
+                        ),
+                        trailing: Text(
+                          "${row['quantity'] ?? '—'} ш\n${_apiMoney(row['gross_line_after'] ?? row['gross_line_total'])}",
+                          textAlign: TextAlign.end,
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Хаах'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) _notice(context, '$e', failed: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> compare(Map<String, dynamic> receipt) async {
     setState(() {
       busy = true;
@@ -124,6 +188,7 @@ class _TransferReviewState extends State<_TransferReview> {
 
   @override
   Widget build(BuildContext context) {
+    final invoice = widget.order['invoice_number']?.toString().trim() ?? '';
     final options = {
       for (final b in widget.branches)
         if (b['id'] != null) b['id'].toString(): _refName(b),
@@ -208,6 +273,11 @@ class _TransferReviewState extends State<_TransferReview> {
               ),
       ),
       actions: [
+        if (invoice.isNotEmpty)
+          TextButton(
+            onPressed: busy ? null : () => serverTransfers(invoice),
+            child: const Text('Сервер дэх шилжүүлэг'),
+          ),
         if (error != null)
           TextButton(onPressed: load, child: const Text('Дахин ачаалах')),
         if (selected != null)

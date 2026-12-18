@@ -21,7 +21,7 @@ class _BuyerLoans extends StatelessWidget {
       icon: const Icon(Icons.account_balance_wallet_outlined, size: 17),
       label: Text(
         [
-          'Зээл (${loans.length})',
+          'Зээл (${loans.length}) • Энэ компьютер',
           if (next != null) '${loanDate(next)}  ${_loanMoney(due)}',
           if (unknown > 0) 'Тулгах $unknown',
           if (late > 0) 'Хэтэрсэн ${_loanMoney(late)}',
@@ -34,7 +34,6 @@ class _BuyerLoans extends StatelessWidget {
 
 class _PosLoans extends StatefulWidget {
   const _PosLoans({
-    super.key,
     required this.book,
     required this.available,
     required this.readError,
@@ -212,25 +211,7 @@ class _PosLoansState extends State<_PosLoans> {
     }
   }
 
-  Future<void> exportTracker() async {
-    final template = await rootBundle.load('assets/loan_template.xlsx');
-    if (!mounted) return;
-    final data = template.buffer.asUint8List(
-      template.offsetInBytes,
-      template.lengthInBytes,
-    );
-    final payload = (data, book, loanToday());
-    final bytes = await compute(_exportLoans, payload);
-    if (!mounted) return;
-    final path = await FilePicker.platform.saveFile(
-      dialogTitle: 'Зээлийн тайлан хадгалах',
-      fileName: 'Oyudent-Loans-${loanDate(today)}.xlsx',
-      type: FileType.custom,
-      allowedExtensions: ['xlsx'],
-      bytes: bytes,
-    );
-    if (mounted && path != null) _notice(context, 'Excel тайлан хадгалагдлаа.');
-  }
+  Future<void> exportTracker() => _saveLoanExcel(context, book);
 
   Future<void> link(Loan loan, {bool unlink = false}) async {
     final id = unlink ? null : await widget.chooseCompany(loan.companyId);
@@ -634,4 +615,30 @@ Uint8List _exportLoans((Uint8List, LoanBook, DateTime) args) {
     review: book.review,
     excluded: book.excluded,
   );
+}
+
+Future<void> _saveLoanExcel(
+  BuildContext context,
+  LoanBook book, {
+  bool server = false,
+}) async {
+  final today = loanToday();
+  final template = await rootBundle.load('assets/loan_template.xlsx');
+  if (!context.mounted) return;
+  final data = template.buffer.asUint8List(
+    template.offsetInBytes,
+    template.lengthInBytes,
+  );
+  final payload = (data, book, loanToday());
+  final bytes = await compute(_exportLoans, payload);
+  if (!context.mounted) return;
+  final path = await FilePicker.platform.saveFile(
+    dialogTitle: 'Зээлийн тайлан хадгалах',
+    fileName: 'Oyudent-${server ? 'Server' : 'Loans'}-${loanDate(today)}.xlsx',
+    type: FileType.custom,
+    allowedExtensions: ['xlsx'],
+    bytes: bytes,
+  );
+  if (context.mounted && path != null)
+    _notice(context, 'Excel тайлан хадгалагдлаа.');
 }

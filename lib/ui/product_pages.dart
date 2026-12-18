@@ -60,8 +60,10 @@ class _ProductsPageState extends State<ProductsPage> {
               FilledButton.icon(
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) =>
-                      _ProductBulkImportDialog(apiToken: widget.apiToken),
+                  builder: (_) => _ProductBulkImportDialog(
+                    apiToken: widget.apiToken,
+                    reload: widget.onReload,
+                  ),
                 ),
                 icon: const Icon(Icons.upload_file_outlined, size: 17),
                 label: const Text('Бараа импортлох'),

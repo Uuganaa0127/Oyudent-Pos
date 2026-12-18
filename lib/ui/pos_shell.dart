@@ -3,11 +3,13 @@ part of '../main.dart';
 class PosShell extends StatefulWidget {
   final String initialToken;
   final String userName;
+  final LoanAccess? loanAccess;
   final String? accountId;
   final Directory? draftDirectory;
   const PosShell({
     super.key,
     this.accountId,
+    this.loanAccess,
     this.draftDirectory,
     this.initialToken = '',
     this.userName = 'Оюудентийн хэрэглэгч',
@@ -26,6 +28,18 @@ class _PosShellState extends State<PosShell> {
 
   _PosRelease? availableUpdate;
   int page = 0;
+  late LoanAccess? access = widget.loanAccess;
+  int orderMonths = 0;
+  String orderStart = '';
+  bool get eligibleForLoan => apiCompanies.any(
+    (r) =>
+        r['id']?.toString() == selectedApiCompanyId && r['isTakeLoan'] == true,
+  );
+  void resetTerms() {
+    orderMonths = 0;
+    orderStart = '';
+  }
+
   LoanBook loanBook = LoanBook([]);
   String? loanCompanyFilter;
   bool loanReadError = false;
@@ -111,6 +125,7 @@ class _PosShellState extends State<PosShell> {
       salePrices[index] ?? products[index].price.toDouble();
 
   void _clearCart() {
+    resetTerms();
     recentScan = null;
     cart.clear();
     lineNotes.clear();
@@ -429,6 +444,7 @@ class _PosShellState extends State<PosShell> {
     _saveDraft();
     draftReady = false;
     activeDraftUser = null;
+    access = null;
     _restoreLoans();
     await _connectApi(token);
   }
@@ -452,6 +468,7 @@ class _PosShellState extends State<PosShell> {
     try {
       if (activeDraftUser == null) {
         final profile = (await _apiGet('/admin-user/info'))['data'];
+        if (profile is LoanRow) access = LoanAccess(profile);
         if (profile is Map)
           activeDraftUser =
               (profile['id'] ?? profile['username'] ?? profile['email'])
@@ -727,6 +744,15 @@ class _PosShellState extends State<PosShell> {
         'Захиалгаа хадгалахаас өмнө салбар, байгууллага сонгоно уу.',
       );
     }
+    if (orderMonths != 0 &&
+        (!eligibleForLoan ||
+            orderMonths < 1 ||
+            orderMonths > 60 ||
+            parseLoanDate(orderStart) == null)) {
+      throw const FormatException(
+        'Зээлээр борлуулах эрх, хугацааг шалгана уу.',
+      );
+    }
     final items = cart.entries.map((entry) {
       final product = products[entry.key];
       final stock = product.apiStock;
@@ -768,9 +794,9 @@ class _PosShellState extends State<PosShell> {
       'items': items,
       'vatBankAccountNumber': vatAccountController.text.trim(),
       'noVatBankAccountNumber': noVatAccountController.text.trim(),
-      'isLoan': false,
-      'loanMonths': 0,
-      'loanStart': '',
+      'isLoan': orderMonths > 0,
+      'loanMonths': orderMonths,
+      'loanStart': orderMonths > 0 ? orderStart : '',
     };
   }
 
@@ -819,7 +845,11 @@ class _PosShellState extends State<PosShell> {
 
   Future<void> _pickCompany() async {
     final id = await _chooseCompany(selectedApiCompanyId);
-    if (id != null && mounted) _editCart(() => selectedApiCompanyId = id);
+    if (id != null && mounted)
+      _editCart(() {
+        if (id != selectedApiCompanyId) resetTerms();
+        selectedApiCompanyId = id;
+      });
   }
 
   Future<String?> _chooseCompany(String? selectedId) {
@@ -917,6 +947,7 @@ class _PosShellState extends State<PosShell> {
       }).firstOrNull;
       if (mounted) {
         _editCart(() {
+          resetTerms();
           apiCompanies = companies;
           selectedApiCompanyId = match?['id']?.toString() ?? createdId;
         });
@@ -1330,15 +1361,20 @@ class _PosShellState extends State<PosShell> {
                             onReload: _refreshProductsWithoutClearingCart,
                           )
                         : page == 5
-                        ? _PosLoans(
+                        ? _LoanWorkspace(
                             key: ValueKey(activeDraftUser),
-                            book: loanBook,
-                            available: activeDraftUser?.isNotEmpty == true,
-                            readError: loanReadError,
-                            companies: apiCompanies,
-                            chooseCompany: _chooseCompany,
-                            initialCompany: loanCompanyFilter,
-                            save: _storeLoans,
+                            access: access,
+                            api: _api,
+                            showLocal: loanCompanyFilter != null,
+                            local: _PosLoans(
+                              book: loanBook,
+                              available: activeDraftUser?.isNotEmpty == true,
+                              readError: loanReadError,
+                              companies: apiCompanies,
+                              chooseCompany: _chooseCompany,
+                              initialCompany: loanCompanyFilter,
+                              save: _storeLoans,
+                            ),
                           )
                         : page == 4
                         ? _ReferencePage(apiToken: apiToken)
@@ -1740,6 +1776,30 @@ class _PosShellState extends State<PosShell> {
             )
           else
             const Text('Байгууллага олдсонгүй. + товчоор нэмнэ үү.'),
+          if (eligibleForLoan || orderMonths > 0)
+            TextButton.icon(
+              icon: const Icon(Icons.calendar_month_outlined, size: 17),
+              onPressed: apiBusy
+                  ? null
+                  : () async {
+                      final terms = await _orderTerms(
+                        context,
+                        orderMonths,
+                        orderStart,
+                        eligibleForLoan,
+                      );
+                      if (mounted && terms != null)
+                        _editCart(() {
+                          orderMonths = terms.$1;
+                          orderStart = terms.$2;
+                        });
+                    },
+              label: Text(
+                orderMonths > 0
+                    ? 'Зээл • $orderMonths сар • $orderStart'
+                    : 'Зээлээр борлуулах',
+              ),
+            ),
           if (loanBook.forCompany(selectedApiCompanyId).isNotEmpty)
             _BuyerLoans(
               loans: loanBook.forCompany(selectedApiCompanyId),

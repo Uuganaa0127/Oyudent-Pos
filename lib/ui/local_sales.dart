@@ -52,6 +52,8 @@ extension _SalesRecovery on _PosShellState {
             ? null
             : {
                 'company': selectedApiCompanyId,
+                'loanMonths': orderMonths,
+                'loanStart': orderStart,
                 'printedOrder': printedOrder,
                 'vatAccount': vatAccountController.text,
                 'noVatAccount': noVatAccountController.text,
@@ -158,6 +160,8 @@ extension _SalesRecovery on _PosShellState {
       noVatAccountController.text =
           data['noVatAccount']?.toString() ?? noVatAccountController.text;
       withVat = data['vat'] == true;
+      orderMonths = _asInt(data['loanMonths']);
+      orderStart = data['loanStart']?.toString() ?? '';
       invoiceDocument = data['invoiceDocument'] == true;
       invoiceDate = DateTime.tryParse('${data['date']}') ?? DateTime.now();
       noteController.text = data['note']?.toString() ?? '';

@@ -71,7 +71,7 @@ void main() {
         }
         final data = switch (path) {
           '/company/ref' => [
-            {'id': 'c', 'name': 'Customer'},
+            {'id': 'c', 'name': 'Customer', 'isTakeLoan': true},
           ],
           '/company/list' => [
             {'id': 'other', 'contact_phone_number': '11111111'},
@@ -194,6 +194,16 @@ void main() {
         expect(find.text('1 бараа'), findsOneWidget);
         await tester.tap(find.text('Ceramic Disc').first);
         await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.text('Зээлээр борлуулах', skipOffstage: false),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Зээлээр борлуулах'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Хэрэглэх'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Зээл • 3 сар'), findsOneWidget);
+        await tester.ensureVisible(find.text('Баримт шалгах'));
         await tester.tap(find.text('Баримт шалгах'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
@@ -236,6 +246,12 @@ void main() {
         acceptPrint = true;
         await printAndWait('Захиалга хадгалагдлаа');
         expect(posted, hasLength(1));
+        expect(posted.single['isLoan'], true);
+        expect(posted.single['loanMonths'], 3);
+        expect(
+          posted.single['loanStart'],
+          matches(RegExp(r'^20\d\d-\d\d-\d\d$')),
+        );
         final items = posted.single['items'] as List;
         expect(items, hasLength(3));
         expect(items.first['grossUnitPrice'], 1000.01);

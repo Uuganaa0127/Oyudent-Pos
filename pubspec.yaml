@@ -19,6 +19,7 @@ dev_dependencies:
 flutter:
   assets:
     - assets/oyudent-excel.html
+    - assets/invoice_template.xlsx
     - assets/loan_template.xlsx
     - pubspec.yaml
   uses-material-design: true

@@ -29,14 +29,22 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
 
 The setup EXE in `build/installers` includes the app, Flutter assets, plugins, and the x64 Visual C++ runtime. It installs for the current user and adds a Start menu shortcut. The build tools are needed only on the build PC.
 
-## Import a loan tracker
+## Shared Excel tracker
 
-1. Sign in and select **Зээл → Excel оруулах**. Choose an Oyudent loan tracker (.xlsx) with row 7 headers on **Төлөлт**. The POS reads the dates and amounts directly. The **Тусдаа** sheet stays outside the totals.
+Sign in and select **Зээл → Excel гэрээ → Excel серверт шалгах**. Choosing a workbook sends it to the Oyudent server for preview. Review warnings and duplicates, then choose **Серверт хадгалах** to save new agreements. Use **Төлөлт** to update payment records and **Бүх төлөлт татах** for a full export. These actions depend on your admin account permissions.
+
+**Захиалгын зээл** lists financed sales. **Өнөөдөр төлөх** shows the same order payments due today as the admin home page. Each eligible customer has a **Зээлээр борлуулах** option in checkout.
+
+See [API coverage](API-COVERAGE.md) for connections, local features and verification limits.
+
+## Local Excel tracker
+
+1. Sign in and select **Зээл → Энэ компьютер → Excel оруулах**. Choose an Oyudent loan tracker (.xlsx) with row 7 headers on **Төлөлт**. The POS reads the dates and amounts directly. The **Тусдаа** sheet stays outside the totals.
 2. Check the preview. Expand **Нэр таарсан байгууллага** and select only verified company matches. Confirm with **Оруулах**. For other clients expand the loan and choose **Байгууллагатай холбох**. Search by name or registration number.
 3. Choose a linked buyer at checkout to see the next due amount. Open the loan to edit an installment. Enter cumulative money received, zero for confirmed nonpayment, or leave blank for an unverified payment. Scheduled remaining includes today and later dates before receipts. Unverified past installments are excluded from confirmed arrears.
 4. Use **Excel татах** for a new copy. Re-import replaces the current list after confirmation. Identical schedules retain company links and fill empty payment cells from local records. For conflicting receipts the incoming number wins after confirmation. Export before replacing changed or removed schedules.
 
-The desktop app stores this register locally as JSON under the POS account, across branches on the same computer. It does not transmit the tracker to the order API, change stock, or sync to other devices. Company links stay on the device. Protect access to the operating system account and saved workbooks.
+The **Энэ компьютер** tab stores this register locally as JSON under the POS account, across branches on the same computer. It does not transmit the tracker to the order API, change stock, or sync to other devices. Company links stay on the device. Protect access to the operating system account and saved workbooks.
 
 ## Oyudent order APIs currently connected
 
@@ -56,7 +64,7 @@ Checkout offers a payment receipt plus separate VAT and no-VAT invoice actions. 
 - `POST /admin/api/v1/order/:id/ship` — creates the delivery invoice for an order in preparing status.
 - `POST /admin/api/v1/product/excel` — bulk product import using multipart fields `file`, optional `images_zip`, `upsert`, and `dry_run`.
 
-The observed page also requests `/order/detail/:id` for editing an existing order; this desktop app currently supports creating orders, not loading/editing existing ones. Zarlaga (expenses) is still sample-only.
+Open a saved order to view its items. Returned orders can be edited. Incoming and outgoing invoices have Excel downloads.
 
 ## Access token
 

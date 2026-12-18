@@ -92,6 +92,7 @@ class _LoginPageState extends State<LoginPage> {
               : PosShell(
                   initialToken: accessToken,
                   userName: displayName,
+                  loanAccess: LoanAccess(userMap),
                   accountId: (userMap['id'] ?? username).toString(),
                 ),
         ),

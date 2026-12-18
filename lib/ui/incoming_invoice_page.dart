@@ -312,6 +312,7 @@ class _IncomingInvoicesPageState extends State<IncomingInvoicesPage> {
                                 : () => _inspect(invoice),
                             icon: const Icon(Icons.inventory_outlined),
                           ),
+                          _InvoiceDownload(api, invoice, incoming: true),
                           IconButton(
                             tooltip: 'Орлогын баримт засах',
                             icon: const Icon(Icons.edit_outlined),

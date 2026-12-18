@@ -2,7 +2,11 @@ part of '../main.dart';
 
 class _ProductBulkImportDialog extends StatefulWidget {
   final String apiToken;
-  const _ProductBulkImportDialog({required this.apiToken});
+  final Future<void> Function() reload;
+  const _ProductBulkImportDialog({
+    required this.apiToken,
+    required this.reload,
+  });
 
   @override
   State<_ProductBulkImportDialog> createState() =>
@@ -10,21 +14,30 @@ class _ProductBulkImportDialog extends StatefulWidget {
 }
 
 class _ProductBulkImportDialogState extends State<_ProductBulkImportDialog> {
-  static const _apiBase = 'https://api.oyudent.com/admin/api/v1';
-  static const _importPath = '/product/excel';
   PlatformFile? workbook;
   PlatformFile? images;
-  late final tokenController = TextEditingController(text: widget.apiToken);
+
   bool importing = false;
   bool upsert = false;
   bool dryRun = false;
   String? result;
   bool? succeeded;
 
-  @override
-  void dispose() {
-    tokenController.dispose();
-    super.dispose();
+  Future<void> _template(bool zip) async {
+    setState(() => importing = true);
+    try {
+      final bytes = await OyudentApi(widget.apiToken)
+          .productTemplate(images: zip);
+      if (!mounted) return;
+      await FilePicker.platform.saveFile(
+        fileName: zip ? 'product.zip' : 'product_bulk_template.xlsx',
+        bytes: bytes,
+      );
+    } catch (e) {
+      if (mounted) _notice(context, '$e', failed: true);
+    } finally {
+      if (mounted) setState(() => importing = false);
+    }
   }
 
   Future<PlatformFile?> _pickFile(List<String> extensions) async {
@@ -39,10 +52,10 @@ class _ProductBulkImportDialogState extends State<_ProductBulkImportDialog> {
   Future<void> _import() async {
     final excel = workbook;
     if (excel == null || excel.bytes == null) return;
-    final token = tokenController.text.trim();
+    final token = widget.apiToken;
     if (token.isEmpty) {
       setState(() {
-        result = 'Бараа импортлохын тулд API хандалтын токеноо оруулна уу.';
+        result = 'Эхлээд нэвтэрнэ үү.';
         succeeded = false;
       });
       return;
@@ -53,36 +66,19 @@ class _ProductBulkImportDialogState extends State<_ProductBulkImportDialog> {
       succeeded = null;
     });
     try {
-      final request =
-          http.MultipartRequest('POST', Uri.parse('$_apiBase$_importPath'))
-            ..headers['Authorization'] = 'Bearer $token'
-            ..fields['upsert'] = '$upsert'
-            ..fields['dry_run'] = '$dryRun';
-      request.files.add(
-        http.MultipartFile.fromBytes(
-          'file',
-          excel.bytes!,
-          filename: excel.name,
-        ),
+      final response = await OyudentApi(token).upload(
+        '/product/excel',
+        fields: {'upsert': '$upsert', 'dry_run': '$dryRun'},
+        files: {'file': excel, if (images != null) 'images_zip': images!},
       );
-      final zip = images;
-      if (zip?.bytes != null) {
-        request.files.add(
-          http.MultipartFile.fromBytes(
-            'images_zip',
-            zip!.bytes!,
-            filename: zip.name,
-          ),
-        );
-      }
-      final response = await request.send().timeout(const Duration(minutes: 3));
-      final body = await response.stream.bytesToString();
+      if (response['status'] != 'success')
+        throw const FormatException('Импорт баталгаажаагүй байна.');
+      if (!dryRun && mounted) await widget.reload();
       if (!mounted) return;
       setState(() {
-        succeeded = response.statusCode >= 200 && response.statusCode < 300;
-        result = succeeded!
-            ? 'Импорт дууслаа. ${body.isEmpty ? '' : body}'
-            : 'Импорт амжилтгүй (${response.statusCode}). ${body.isEmpty ? 'Токен, файл болон хандалтын эрхээ шалгана уу.' : body}';
+        succeeded = true;
+        result =
+            '${dryRun ? "Шалгалт" : "Импорт"} дууслаа. ${response["data"] ?? ""}';
       });
     } catch (error) {
       if (!mounted) return;
@@ -112,6 +108,18 @@ class _ProductBulkImportDialogState extends State<_ProductBulkImportDialog> {
               style: TextStyle(color: muted, fontSize: 11, height: 1.4),
             ),
             const SizedBox(height: 20),
+            Wrap(
+              children: [
+                TextButton(
+                  onPressed: importing ? null : () => _template(false),
+                  child: const Text('Excel загвар татах'),
+                ),
+                TextButton(
+                  onPressed: importing ? null : () => _template(true),
+                  child: const Text('ZIP жишээ татах'),
+                ),
+              ],
+            ),
             _SaveConverterButton(enabled: !importing),
             const SizedBox(height: 12),
             const _FieldLabel('1. Excel файл (.xlsx)'),
@@ -170,21 +178,6 @@ class _ProductBulkImportDialogState extends State<_ProductBulkImportDialog> {
                     },
             ),
             const SizedBox(height: 16),
-            const _FieldLabel('Оюудентийн API хандалтын токен'),
-            const SizedBox(height: 7),
-            TextField(
-              controller: tokenController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                hintText: 'Хандалтын токеноо оруулна уу',
-                prefixIcon: Icon(Icons.lock_outline, size: 18),
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Токеныг зөвхөн энэ хүсэлтэд ашиглана.',
-              style: TextStyle(color: muted, fontSize: 11),
-            ),
             if (result != null) ...[
               const SizedBox(height: 14),
               Container(

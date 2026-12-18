@@ -546,6 +546,21 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           Wrap(
             spacing: 8,
             children: [
+              _InvoiceDownload(api, order),
+              if (order['is_loan'] == true && orderId.isNotEmpty)
+                TextButton.icon(
+                  onPressed: rowBusy
+                      ? null
+                      : () => _openLoanDetail(
+                          context,
+                          LoanApi(api),
+                          orderId,
+                          order: true,
+                          byOrder: true,
+                        ),
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: const Text('Зээлийн хуваарь'),
+                ),
               TextButton.icon(
                 onPressed: rowBusy ? null : () => _openOrder(order),
                 icon: const Icon(Icons.receipt_long_outlined),
