@@ -50,6 +50,12 @@ See [API coverage](API-COVERAGE.md) for connections, local features and verifica
 
 The **Энэ компьютер** tab stores this register locally as JSON under the POS account, across branches on the same computer. It does not transmit the tracker to the order API, change stock, or sync to other devices. Company links stay on the device. Protect access to the operating system account and saved workbooks.
 
+## Delivered invoice payments
+
+Open **Зарлага → Хүргэгдсэн · Төлбөр**. Search by invoice number, buyer or registration number. The counts follow the search. Select **Төлсөн** (paid), **Төлөөгүй** (unpaid), **Хэсэгчлэн** (partially paid) or **Тулгах** (needs verification). Delivery alone does not establish payment.
+
+For financed invoices, open **Зээлийн хуваарь** to check the order directly if the loan list has no order ID. For ordinary invoices without payment data, **Төлөв тэмдэглэх** saves a personal note on this computer. These notes appear in the counts and carry the **Энэ төхөөрөмж** label. Use the same button to clear a note. Server payment data takes precedence.
+
 ## Oyudent order APIs currently connected
 
 The POS connection uses the API host and routes observed in the admin order-create page:

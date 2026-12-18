@@ -774,7 +774,7 @@ Future<bool> _editServerPayment(
   return result == true;
 }
 
-Future<void> _openLoanDetail(
+Future<LoanRow?> _openLoanDetail(
   BuildContext context,
   LoanApi api,
   String id, {
@@ -898,4 +898,11 @@ Future<void> _openLoanDetail(
       },
     ),
   );
+  // Reuse the latest fetch, including a refresh after an installment change.
+  try {
+    return await future;
+  } catch (_) {
+    // The dialog already displayed the server error.
+    return null;
+  }
 }

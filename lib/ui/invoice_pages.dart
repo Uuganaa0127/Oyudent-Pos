@@ -2,10 +2,14 @@ part of '../main.dart';
 
 class ZarlagaInvoicePage extends StatefulWidget {
   final String apiToken;
+  final String? accountId;
+  final Directory? directory;
   final List<Map<String, dynamic>> branches;
   const ZarlagaInvoicePage({
     super.key,
     required this.apiToken,
+    this.accountId,
+    this.directory,
     this.branches = const [],
   });
 
@@ -50,6 +54,9 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
 
   final searchController = TextEditingController();
   List<Map<String, dynamic>> orders = [];
+  var payments = _InvoicePayments([], null, null);
+  bool deliveredOnly = false;
+  PaymentState? filter;
   bool loading = true;
   String? error;
   String search = '';
@@ -69,8 +76,9 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
 
   List<Map<String, dynamic>> get filteredOrders {
     final query = search.toLowerCase();
-    if (query.isEmpty) return orders;
-    return orders.where((order) {
+    final source = deliveredOnly ? payments.rows : orders;
+    if (query.isEmpty) return source;
+    return source.where((order) {
       return [
         order['invoice_number'],
         order['company_name'],
@@ -92,12 +100,25 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         '/order/list?no_paginate=1&sort=-created_at,-id',
       );
       if (mounted) {
-        final rows = _asMapList(decoded);
+        final rows = _asMapList(decoded, requiredList: true);
         for (final row in rows) {
           final id = row['id']?.toString();
           if (id != null && marker(id).existsSync()) pending.add(id);
         }
-        setState(() => orders = rows);
+        final next = _InvoicePayments(
+          rows.where(_delivered).toList(),
+          widget.accountId,
+          widget.directory,
+        );
+        setState(() {
+          orders = rows;
+          payments = next;
+        });
+        if (next.loading) {
+          next.loadLoans(LoanApi(api)).then((_) {
+            if (mounted && payments == next) setState(() {});
+          });
+        }
       }
     } catch (exception) {
       if (mounted)
@@ -117,6 +138,17 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     try {
       final data = await api.orderDetails(id);
       if (!mounted) return;
+      if (_delivered(order) &&
+          _delivered(data) &&
+          data['id']?.toString() == id &&
+          InvoicePayment.hasEvidence(data)) {
+        setState(() {
+          for (final key in InvoicePayment.fields) {
+            if (data[key] != null) order[key] = data[key];
+          }
+          payments.server[order] = InvoicePayment.read(order);
+        });
+      }
       final saved = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -386,66 +418,274 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      _TopBar(
-        title: 'Зарлагын баримтууд',
-        subtitle: 'Захиалга ба хүргэлтийн төлөв',
-        trailing: IconButton.filledTonal(
-          tooltip: 'Баримтуудыг шинэчлэх',
-          onPressed: loading ? null : _loadOrders,
-          icon: const Icon(Icons.refresh),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(26, 20, 26, 12),
-        child: TextField(
-          controller: searchController,
-          onChanged: (value) => setState(() => search = value.trim()),
-          decoration: const InputDecoration(
-            hintText: 'Баримтын дугаар эсвэл байгууллагаар хайх…',
-            prefixIcon: Icon(Icons.search),
+  Widget build(BuildContext context) {
+    final matches = filteredOrders;
+    final visible = !deliveredOnly || filter == null
+        ? matches
+        : matches
+              .where((row) => payments.payment(row).state == filter)
+              .toList();
+    return Column(
+      children: [
+        _TopBar(
+          title: 'Зарлагын баримтууд',
+          subtitle: 'Захиалга, хүргэлт ба төлбөрийн төлөв',
+          trailing: IconButton.filledTonal(
+            tooltip: 'Баримтуудыг шинэчлэх',
+            onPressed: loading ? null : _loadOrders,
+            icon: const Icon(Icons.refresh),
           ),
         ),
-      ),
-      Expanded(
-        child: loading
-            ? const _BusyBar('Захиалгуудыг ачаалж байна…')
-            : error != null
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(error!, style: const TextStyle(color: muted)),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _loadOrders,
-                      child: const Text('Дахин оролдох'),
-                    ),
-                  ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(26, 14, 26, 8),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (final delivered in [false, true])
+                ChoiceChip(
+                  selected: deliveredOnly == delivered,
+                  label: Text(
+                    delivered ? 'Хүргэгдсэн · Төлбөр' : 'Бүх зарлага',
+                  ),
+                  onSelected: (_) => setState(() => deliveredOnly = delivered),
                 ),
-              )
-            : filteredOrders.isEmpty
-            ? const Center(child: Text('Тохирох баримт олдсонгүй.'))
-            : ListView.separated(
-                padding: const EdgeInsets.fromLTRB(26, 8, 26, 26),
-                itemCount: filteredOrders.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) =>
-                    _invoiceCard(filteredOrders[index]),
-              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(26, 0, 26, 8),
+          child: TextField(
+            controller: searchController,
+            onChanged: (value) => setState(() => search = value.trim()),
+            decoration: const InputDecoration(
+              hintText: 'Баримтын дугаар эсвэл байгууллагаар хайх…',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+        ),
+        if (deliveredOnly && !loading && error == null) _filters(matches),
+        Expanded(
+          child: loading
+              ? const _BusyBar('Захиалгуудыг ачаалж байна…')
+              : error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(error!, style: const TextStyle(color: muted)),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _loadOrders,
+                        child: const Text('Дахин оролдох'),
+                      ),
+                    ],
+                  ),
+                )
+              : visible.isEmpty
+              ? const Center(child: Text('Тохирох баримт олдсонгүй.'))
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(26, 8, 26, 26),
+                  key: ValueKey((deliveredOnly, filter, search)),
+                  itemCount: visible.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) => deliveredOnly
+                      ? _paymentCard(visible[index])
+                      : _invoiceCard(visible[index]),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _filters(List<LoanRow> matches) {
+    final counts = <PaymentState, int>{};
+    for (final row in matches) {
+      final state = payments.payment(row).state;
+      counts[state] = (counts[state] ?? 0) + 1;
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final state in [null, ...PaymentState.values])
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  selected: filter == state,
+                  label: Text(
+                    '${state?.label ?? 'Бүгд'} (${state == null ? matches.length : counts[state] ?? 0})',
+                  ),
+                  onSelected: (_) => setState(() => filter = state),
+                ),
+            ],
+          ),
+          if (payments.loading) const LinearProgressIndicator(),
+          if (payments.loansUnavailable)
+            const Text(
+              'Зээлийн мэдээллийг авч чадсангүй. Баримтуудыг шинэчилнэ үү.',
+              style: TextStyle(color: warningInk),
+            ),
+          if (payments.notesUnavailable)
+            const Text(
+              'Төхөөрөмжийн тэмдэглэлийг уншиж чадсангүй.',
+              style: TextStyle(color: warningInk),
+            ),
+        ],
       ),
-    ],
-  );
+    );
+  }
+
+  Future<void> _note(LoanRow row) async {
+    final book = payments;
+    final choice = await showDialog<PaymentState>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(
+          "№ ${row['invoice_number'] ?? row['id']} · ${row['company_name'] ?? ''}",
+        ),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(
+              'Энэ тэмдэглэл зөвхөн таны бүртгэлээр энэ төхөөрөмжид хадгалагдана. Серверт төлбөр бүртгэхгүй.',
+            ),
+          ),
+          for (final state in [
+            PaymentState.paid,
+            PaymentState.unpaid,
+            if (book.payment(row).local) PaymentState.unknown,
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, state),
+              child: Text(
+                state == PaymentState.unknown
+                    ? 'Тэмдэглэл арилгах'
+                    : state.label,
+              ),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Болих'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null || book != payments) return;
+    try {
+      book.save(row, choice);
+      setState(() {});
+    } on FileSystemException {
+      _notice(context, 'Тэмдэглэл хадгалж чадсангүй.', failed: true);
+    }
+  }
+
+  Future<void> _schedule(LoanRow row) async {
+    final id = row['id'].toString();
+    final book = payments;
+    final detail = await _openLoanDetail(
+      context,
+      LoanApi(api),
+      id,
+      order: true,
+      byOrder: true,
+    );
+    if (!mounted || book != payments || !_delivered(row)) return;
+    setState(() {
+      book.server[row] = detail == null
+          ? InvoicePayment.unknown
+          : InvoicePayment.read(detail, loan: true);
+    });
+  }
+
+  Widget _paymentCard(LoanRow row) {
+    final id = row['id']?.toString() ?? '';
+    final busy = busyOrderIds.contains(id);
+    final payment = payments.payment(row);
+    final total = invoiceTotal(row);
+    return Container(
+      key: ObjectKey(row),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: panelColor,
+        border: Border.all(color: lineColor),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  "${row['invoice_number'] ?? id}  ·  ${row['company_name'] ?? '—'}",
+                  style: const TextStyle(
+                    color: ink,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _PaymentBadge(payment),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 24,
+            runSpacing: 6,
+            children: [
+              _invoiceDatum(
+                'Нийт дүн',
+                total == null ? '—' : '₮${_money(total / 100)}',
+              ),
+              if (payment.remaining != null)
+                _invoiceDatum(
+                  'Үлдэгдэл',
+                  '₮${_money(payment.remaining! / 100)}',
+                ),
+              _invoiceDatum(
+                'Баримтын огноо',
+                _displayApiDate(row['invoice_date']),
+              ),
+              _invoiceDatum('Төлөх огноо', _displayApiDate(row['due_date'])),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: busy || id.isEmpty ? null : () => _openOrder(row),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Захиалга харах'),
+              ),
+              if (row['is_loan'] == true && id.isNotEmpty)
+                TextButton.icon(
+                  onPressed: busy || payments.loading
+                      ? null
+                      : () => _schedule(row),
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: const Text('Зээлийн хуваарь'),
+                ),
+              if (payments.canNote(row))
+                TextButton.icon(
+                  onPressed: () => _note(row),
+                  icon: const Icon(Icons.edit_note),
+                  label: const Text('Төлөв тэмдэглэх'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _invoiceCard(Map<String, dynamic> order) {
     final statusCode = (order['status_code'] ?? 'Тодорхойгүй').toString();
     final choices = transitions[statusCode] ?? const <String>[];
     final orderId = order['id']?.toString() ?? '';
     final rowBusy = busyOrderIds.contains(orderId);
-    final amount = _asInt(
-      order['total_gross'] ?? order['total_amount'] ?? order['total'],
-    );
+    final amount = invoiceTotal(order);
     final company = (order['company_name'] ?? 'Байгууллага сонгоогүй')
         .toString();
     final invoiceNumber = (order['invoice_number'] ?? orderId).toString();
@@ -535,7 +775,11 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             spacing: 22,
             runSpacing: 8,
             children: [
-              _invoiceDatum('Дүн', '₮${_money(amount.toDouble())}'),
+              if (_delivered(order)) _PaymentBadge(payments.payment(order)),
+              _invoiceDatum(
+                'Дүн',
+                amount == null ? '—' : '₮${_money(amount / 100)}',
+              ),
               _invoiceDatum(
                 'Баримтын огноо',
                 _displayApiDate(order['invoice_date']),
@@ -549,15 +793,9 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
               _InvoiceDownload(api, order),
               if (order['is_loan'] == true && orderId.isNotEmpty)
                 TextButton.icon(
-                  onPressed: rowBusy
+                  onPressed: rowBusy || (_delivered(order) && payments.loading)
                       ? null
-                      : () => _openLoanDetail(
-                          context,
-                          LoanApi(api),
-                          orderId,
-                          order: true,
-                          byOrder: true,
-                        ),
+                      : () => _schedule(order),
                   icon: const Icon(Icons.calendar_today_outlined),
                   label: const Text('Зээлийн хуваарь'),
                 ),

@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart' show compute, kIsWeb;
 
 import 'services/invoice_excel.dart';
 import 'services/invoice_report.dart';
+import 'services/invoice_payment.dart';
 import 'services/loans.dart';
 import 'services/loan_api.dart';
 import 'services/loan_excel.dart';
@@ -46,6 +47,7 @@ part 'ui/app_update.dart';
 part 'ui/local_sales.dart';
 part 'ui/transfer_review.dart';
 part 'ui/invoice_pages.dart';
+part 'ui/invoice_payments.dart';
 part 'ui/invoice_download.dart';
 part 'ui/order_details.dart';
 part 'ui/product_pages.dart';

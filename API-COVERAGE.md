@@ -15,6 +15,7 @@ The cashier menu contains Борлуулалт, Зарлага and Зээл. Ope
 | Бүх төлөлт татах | GET `/loan-tracker/payments` | All pages, independent of the visible filters. Creates an Excel snapshot of active schedules. The original review sheets and audit trail are outside this export. |
 | Зээлээр борлуулах | GET `/company/ref`, POST `/order/` | Eligible buyers only. Sends isLoan, loanMonths and loanStart at checkout. |
 | Захиалгын зээл and Өнөөдөр төлөх | GET `/order-loan/list`, `/order-loan/due-today`, `/order-loan/detail/:id`, `/order-loan/by-order/:orderId` | Lists and schedules for financed orders, separate from imported contracts |
+| Delivered invoices in Зарлага | GET `/order/list`, `/order/detail/:id`, `/order-loan/list`, `/order-loan/by-order/:orderId` | Uses explicit payment data when present. Loan rows match by order ID. Missing or conflicting data needs review. |
 | Order installments | POST `/order-loan/pay`, `/order-loan/schedule/edit` | Record a full payment or edit an unpaid schedule. No automatic payment posting. |
 | Warehouse product Excel | POST `/product/excel` | Multipart file, optional images_zip, dry_run and upsert. Templates come from `admin.oyudent.com/images/product_bulk_template.xlsx` and `/images/product.zip`. |
 | Орлого Excel in Warehouse and Зарлага Excel in POS | GET `/in-invoice/stock-detail/list`, `/order/detail/:id` | Local workbook generation from the saved invoice and item data. The heading uses the saved invoice total. Line amounts use unit prices and quantities. Receiving includes extra per-unit cost. |
@@ -37,6 +38,7 @@ The cashier menu contains Борлуулалт, Зарлага and Зээл. Ope
 
 The reviewed admin screens did not expose a dedicated route for the following functions. Only the backend team can confirm whether additional private routes exist.
 
+- Recording payment for an ordinary invoice. Cashier notes for these invoices are local to the POS account and device. No payment is posted or synced.
 - Matching an imported agreement to a company and sharing that link or its checkout alert across devices. Local links belong to the signed-in POS account on one computer.
 - Replacing existing tracker contracts on re-import, restoring the original workbook and syncing the excluded or review sheets.
 - Importing agreements automatically from Drive, matching bank deposits or verifying payment from a due date.

@@ -1039,6 +1039,9 @@ class _PosShellState extends State<PosShell> {
                     child: switch (page) {
                       _PosPage.sales => _salesPage(),
                       _PosPage.invoices => ZarlagaInvoicePage(
+                        key: ValueKey(activeDraftUser),
+                        accountId: activeDraftUser,
+                        directory: widget.draftDirectory,
                         apiToken: apiToken,
                         branches: apiBranches,
                       ),
