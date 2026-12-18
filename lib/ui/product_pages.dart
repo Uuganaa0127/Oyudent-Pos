@@ -5,12 +5,10 @@ class ProductsPage extends StatefulWidget {
   final String warehouse;
   final String apiToken;
   final Future<void> Function() onReload;
-  final num Function(Product) stockFor;
   const ProductsPage({
     super.key,
     required this.groups,
     required this.warehouse,
-    required this.stockFor,
     required this.apiToken,
     required this.onReload,
   });
@@ -150,7 +148,8 @@ class _ProductsPageState extends State<ProductsPage> {
                   itemCount: filtered.length,
                   itemBuilder: (_, index) {
                     final group = filtered[index];
-                    final product = group.product;
+                    final source = group.product.apiStock;
+                    final id = source['product_id'] ?? source['id'];
                     return Row(
                       children: [
                         Expanded(
@@ -161,29 +160,19 @@ class _ProductsPageState extends State<ProductsPage> {
                                     builder: (_) => _StockOptions(
                                       group: group,
                                       query: query,
-                                      stockFor: widget.stockFor,
                                       selectable: false,
                                     ),
                                   )
                                 : null,
-                            child: _InventoryRow(
-                              group: group,
-                              quantity: product.apiStock == null
-                                  ? widget.stockFor(product)
-                                  : group.branchQuantity,
-                            ),
+                            child: _InventoryRow(group: group),
                           ),
                         ),
                         IconButton(
                           tooltip: 'Бараа засах',
                           icon: const Icon(Icons.edit_outlined),
-                          onPressed: product.apiStock == null
+                          onPressed: id == null
                               ? null
                               : () async {
-                                  final id =
-                                      product.apiStock!['product_id'] ??
-                                      product.apiStock!['id'];
-                                  if (id == null) return;
                                   if (await showDialog<bool>(
                                         context: context,
                                         builder: (_) => _ProductCreateDialog(

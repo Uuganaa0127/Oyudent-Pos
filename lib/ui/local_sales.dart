@@ -64,7 +64,7 @@ extension _SalesRecovery on _PosShellState {
                 'lines': [
                   for (final e in cart.entries)
                     {
-                      'stock': _stockLineKey(products[e.key].apiStock!),
+                      'stock': _stockLineKey(products[e.key].apiStock),
                       'quantity': e.value,
                       'catalogPrice': products[e.key].price,
                       'price': salePrices[e.key],
@@ -125,7 +125,7 @@ extension _SalesRecovery on _PosShellState {
       final indices = <String, List<int>>{};
       for (var i = 0; i < products.length; i++) {
         final row = products[i].apiStock;
-        if (_hasOrderIds(row)) (indices[_stockLineKey(row!)] ??= []).add(i);
+        if (_hasOrderIds(row)) (indices[_stockLineKey(row)] ??= []).add(i);
       }
       for (final line in lines.whereType<Map>()) {
         final hits = indices[line['stock']];
@@ -135,7 +135,7 @@ extension _SalesRecovery on _PosShellState {
           continue;
         }
         final i = hits.single;
-        final available = _stockFor(products[i]).floor().clamp(0, qty).toInt();
+        final available = products[i].quantity.floor().clamp(0, qty).toInt();
         if (available != qty)
           changes.add('${products[i].name}: $qty → $available');
         if (available == 0) continue;
@@ -205,8 +205,8 @@ extension _SalesRecovery on _PosShellState {
     final available = matches
         .where(
           (p) =>
-              _stockFor(p) >= (cart[products.indexOf(p)] ?? 0) + 1 &&
-              (!isApiConnected || _hasOrderIds(p.apiStock)),
+              p.quantity >= (cart[products.indexOf(p)] ?? 0) + 1 &&
+              _hasOrderIds(p.apiStock),
         )
         .toList();
     Product? selected;
@@ -225,9 +225,9 @@ extension _SalesRecovery on _PosShellState {
                   [
                     p.name,
                     p.detail,
-                    p.apiStock?['color_name'],
+                    p.apiStock['color_name'],
                     p.lotNumber,
-                    'Үлдэгдэл: ${_stockFor(p)}',
+                    'Үлдэгдэл: ${p.quantity}',
                   ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
                 ),
               ),

@@ -1,5 +1,7 @@
 part of '../main.dart';
 
+enum _PosPage { sales, invoices, loans }
+
 class PosShell extends StatefulWidget {
   final String initialToken;
   final String userName;
@@ -11,7 +13,7 @@ class PosShell extends StatefulWidget {
     this.accountId,
     this.loanAccess,
     this.draftDirectory,
-    this.initialToken = '',
+    required this.initialToken,
     this.userName = 'Оюудентийн хэрэглэгч',
   });
   @override
@@ -27,7 +29,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   _PosRelease? availableUpdate;
-  int page = 0;
+  _PosPage page = _PosPage.sales;
   late LoanAccess? access = widget.loanAccess;
   int orderMonths = 0;
   String orderStart = '';
@@ -97,22 +99,18 @@ class _PosShellState extends State<PosShell> {
     _saveDraft();
   }
 
-  String selectedCompany = 'Oyudent';
   String selectedCategory = 'Бүх бараа';
   String searchQuery = '';
   bool withVat = true;
   bool apiBusy = false;
-  String apiToken = '';
-  late String userName = widget.userName;
+  late String apiToken = widget.initialToken;
   String? selectedBranchId;
   int branchPickerRevision = 0;
   String? selectedApiCompanyId;
-  String? apiError;
   List<Map<String, dynamic>> apiBranches = [];
   List<Map<String, dynamic>> apiCompanies = [];
   List<Map<String, dynamic>> apiCategories = [];
   List<Map<String, dynamic>> apiCatalog = [];
-  List<Map<String, dynamic>> apiStockRows = [];
   List<Product>? apiProducts;
   final noteController = TextEditingController();
   final searchController = TextEditingController();
@@ -154,11 +152,6 @@ class _PosShellState extends State<PosShell> {
   final vatAccountController = TextEditingController();
   final noVatAccountController = TextEditingController();
   DateTime invoiceDate = DateTime.now();
-  final Map<String, Map<int, int>> stockAdjustments = {
-    'Oyudent': {},
-    'Centech': {},
-  };
-
   @override
   void initState() {
     super.initState();
@@ -170,113 +163,12 @@ class _PosShellState extends State<PosShell> {
           setState(() => availableUpdate = release);
       }, onError: (Object _) {});
     }
-    apiToken = widget.initialToken;
-    if (apiToken.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _connectApi(apiToken);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _connectApi(apiToken);
+    });
   }
 
-  final demoProducts = const [
-    Product(
-      'Americano',
-      'Кофе · Халуун',
-      6500,
-      '☕',
-      warningSurface,
-      reference: 'REF-10001',
-      lotNumber: 'LOT-2611-01',
-      barcode: '10001001',
-      oyudentStock: 4,
-      centechStock: 18,
-    ),
-    Product(
-      'Cappuccino',
-      'Кофе · Халуун',
-      8500,
-      '🥛',
-      deepSpaceMid,
-      reference: 'REF-10002',
-      lotNumber: 'LOT-2611-02',
-      barcode: '10001002',
-      oyudentStock: 24,
-      centechStock: 3,
-    ),
-    Product(
-      'Iced latte',
-      'Кофе · Хүйтэн',
-      9500,
-      '🧋',
-      deepSpaceMid,
-      reference: 'REF-10003',
-      lotNumber: 'LOT-2611-03',
-      barcode: '10001003',
-      oyudentStock: 12,
-      centechStock: 16,
-    ),
-    Product(
-      'Blueberry muffin',
-      'Нарийн боов',
-      7000,
-      '🫐',
-      errorSurface,
-      reference: 'REF-20001',
-      lotNumber: 'LOT-2611-04',
-      barcode: '20001001',
-      oyudentStock: 2,
-      centechStock: 7,
-    ),
-    Product(
-      'Matcha latte',
-      'Цай · Хүйтэн',
-      11000,
-      '🍵',
-      activeSurface,
-      reference: 'REF-30001',
-      lotNumber: 'LOT-2611-05',
-      barcode: '30001001',
-      oyudentStock: 9,
-      centechStock: 1,
-    ),
-    Product(
-      'Butter croissant',
-      'Нарийн боов',
-      7500,
-      '🥐',
-      warningSurface,
-      reference: 'REF-20002',
-      lotNumber: 'LOT-2611-06',
-      barcode: '20001002',
-      oyudentStock: 7,
-      centechStock: 13,
-    ),
-    Product(
-      'Flat white',
-      'Кофе · Халуун',
-      8000,
-      '☕',
-      deepSpaceMid,
-      reference: 'REF-10004',
-      lotNumber: 'LOT-2611-07',
-      barcode: '10001004',
-      oyudentStock: 3,
-      centechStock: 22,
-    ),
-    Product(
-      'Lemon tea',
-      'Цай · Халуун',
-      6000,
-      '🍋',
-      activeSurface,
-      reference: 'REF-30002',
-      lotNumber: 'LOT-2611-08',
-      barcode: '30001002',
-      oyudentStock: 15,
-      centechStock: 4,
-    ),
-  ];
-  List<Product> get products => apiProducts ?? demoProducts;
+  List<Product> get products => apiProducts ?? const [];
   List<Product>? _groupedSource;
   List<_ProductGroup> _groups = [];
   List<_ProductGroup> get productGroups {
@@ -287,19 +179,7 @@ class _PosShellState extends State<PosShell> {
     return _groups;
   }
 
-  num _groupStock(_ProductGroup group) => group.product.apiStock == null
-      ? _stockFor(group.product)
-      : group.branchQuantity;
-
   List<MapEntry<String, String>> get categoryOptions {
-    if (apiProducts == null) {
-      return const [
-        MapEntry('Бүх бараа', 'Бүх бараа'),
-        MapEntry('Кофе', 'Кофе'),
-        MapEntry('Цай', 'Цай'),
-        MapEntry('Нарийн боов', 'Нарийн боов'),
-      ];
-    }
     final options = <MapEntry<String, String>>[];
     for (final category in apiCategories) {
       final code = (category['code'] ?? category['id'] ?? '').toString();
@@ -346,52 +226,30 @@ class _PosShellState extends State<PosShell> {
       ? cart.entries.fold<double>(0, (sum, e) => sum + _lineVat(e.key, e.value))
       : 0;
   double get vat => _taxFor(withVat);
+  Map<String, dynamic>? get currentBranch => apiBranches
+      .where((b) => b['id']?.toString() == selectedBranchId)
+      .firstOrNull;
+
   String get currentWarehouse {
-    final branch = apiBranches.cast<Map<String, dynamic>?>().firstWhere(
-      (b) => b?['id']?.toString() == selectedBranchId,
-      orElse: () => null,
-    );
-    if (branch != null) return _refName(branch);
-    return selectedCompany == 'Centech'
-        ? 'Сентекийн төв агуулах'
-        : 'Оюудентийн үндсэн агуулах';
+    final branch = currentBranch;
+    return branch == null ? 'Салбар сонгоогүй' : _refName(branch);
   }
 
   String get currentBusinessName {
-    final branch = apiBranches.cast<Map<String, dynamic>?>().firstWhere(
-      (b) => b?['id']?.toString() == selectedBranchId,
-      orElse: () => null,
-    );
+    final branch = currentBranch;
     final nestedCompany = branch?['company'];
     if (nestedCompany is Map)
       return _refName(Map<String, dynamic>.from(nestedCompany));
     return (branch?['company_name'] ??
             branch?['companyName'] ??
-            selectedCompany)
+            currentWarehouse)
         .toString();
   }
 
   bool get isApiConnected => apiToken.isNotEmpty && apiProducts != null;
-  num _stockFor(Product product) {
-    if (product.apiStock != null) {
-      return product.oyudentStock;
-    }
-    if (apiProducts != null) return 0;
-    final index = products.indexOf(product);
-    final baseStock = selectedCompany == 'Centech'
-        ? product.centechStock
-        : product.oyudentStock;
-    return baseStock + (stockAdjustments[selectedCompany]?[index] ?? 0);
-  }
-
   List<_ProductGroup> get lowStockProducts => productGroups
-      .where((group) => _groupStock(group) <= lowStockThreshold)
+      .where((group) => group.branchQuantity <= lowStockThreshold)
       .toList();
-
-  void _selectCompany(String? company) {
-    if (company == null) return;
-    setState(() => selectedCompany = company);
-  }
 
   Future<void> _showApiConnection() async {
     final controller = TextEditingController(text: apiToken);
@@ -459,15 +317,13 @@ class _PosShellState extends State<PosShell> {
       apiCompanies = [];
       apiCategories = [];
       apiCatalog = [];
-      apiStockRows = [];
       selectedBranchId = null;
       selectedApiCompanyId = null;
       apiBusy = true;
-      apiError = null;
     });
     try {
       if (activeDraftUser == null) {
-        final profile = (await _apiGet('/admin-user/info'))['data'];
+        final profile = (await _api.get('/admin-user/info'))['data'];
         if (profile is LoanRow) access = LoanAccess(profile);
         if (profile is Map)
           activeDraftUser =
@@ -476,10 +332,10 @@ class _PosShellState extends State<PosShell> {
         if (mounted) setState(_restoreLoans);
       }
       final responses = await Future.wait([
-        _apiGet('/company/ref'),
-        _apiGet('/branch/ref'),
-        _apiGet('/ref-data/PRODUCT_CATEGORY'),
-        _apiGet('/product/list?no_paginate=1&sort=-created_at,-id'),
+        _api.get('/company/ref'),
+        _api.get('/branch/ref'),
+        _api.get('/ref-data/PRODUCT_CATEGORY'),
+        _api.get('/product/list?no_paginate=1&sort=-created_at,-id'),
       ]);
       apiCompanies = _asMapList(responses[0]['data']);
       apiBranches = _asMapList(responses[1]['data']);
@@ -499,7 +355,6 @@ class _PosShellState extends State<PosShell> {
       if (mounted) setState(() {});
     } catch (error) {
       if (mounted) {
-        setState(() => apiError = '$error');
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Оюудентийн системд холбогдож чадсангүй: $error'),
@@ -520,7 +375,7 @@ class _PosShellState extends State<PosShell> {
     itemBuilder: (context) => [
       PopupMenuItem<String>(
         enabled: false,
-        child: Text('Нэвтэрсэн хэрэглэгч: $userName'),
+        child: Text('Нэвтэрсэн хэрэглэгч: ${widget.userName}'),
       ),
       const PopupMenuItem<String>(
         value: 'update',
@@ -554,7 +409,6 @@ class _PosShellState extends State<PosShell> {
     apiCompanies.clear();
     apiCategories.clear();
     apiCatalog.clear();
-    apiStockRows.clear();
     _clearCart();
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginPage()),
@@ -562,96 +416,12 @@ class _PosShellState extends State<PosShell> {
     );
   }
 
-  Future<Map<String, dynamic>> _apiGet(String path) => _api.get(path);
-
   Future<void> _loadApiStock() async {
-    if (selectedBranchId == null) return;
-    final response = await _apiGet(
-      '/order/get-available-stocks?branch_id=$selectedBranchId',
-    );
-    apiStockRows = _asMapList(response['data']);
-    _rebuildApiProducts();
-    _clearCart();
-  }
-
-  void _rebuildApiProducts() {
-    apiProducts = _mergeWarehouseStock(apiCatalog, apiStockRows);
-  }
-
-  Future<void> _refreshProductsWithoutClearingCart() async {
-    if (apiToken.isEmpty) return;
     final branch = selectedBranchId;
-    final token = apiToken;
-    final results = await Future.wait([
-      _apiGet('/product/list?no_paginate=1&sort=-created_at,-id'),
-      if (selectedBranchId != null)
-        _apiGet('/order/get-available-stocks?branch_id=$selectedBranchId'),
-    ]);
-    if (!mounted || selectedBranchId != branch || apiToken != token) return;
-    apiCatalog = _asMapList(results.first);
-    if (selectedBranchId != null && results.length > 1) {
-      _replaceStockRows(_asMapList(results[1]));
-    } else {
-      _replaceStockRows(apiStockRows);
-    }
-  }
-
-  bool _showReceivedStock(String branch, List<Map<String, dynamic>> rows) {
-    if (!mounted || apiBusy) return false;
-    if (branch != selectedBranchId) {
-      if (cart.isNotEmpty ||
-          !apiBranches.any((b) => b['id']?.toString() == branch))
-        return false;
-      draftReady = false;
-      recoveredDraft = false;
-      selectedBranchId = branch;
-      branchPickerRevision++;
-      selectedCategory = 'Бүх бараа';
-      searchController.clear();
-      searchQuery = '';
-    }
-    _replaceStockRows(rows);
-    if (!draftReady)
-      _offerDraft().then((_) {
-        if (mounted) setState(() {});
-      });
-    return true;
-  }
-
-  void _replaceStockRows(List<Map<String, dynamic>> rows) {
-    final previous = <String, int>{};
-    final previousFields = <String, _DispatchFields>{};
-    final previousNotes = <String, String>{};
-    final previousPrices = <String, double>{};
-    for (final entry in cart.entries) {
-      final product = products[entry.key];
-      final key = _stockLineKey(product.apiStock ?? {});
-      previous[key] = entry.value;
-      final price = salePrices[entry.key];
-      if (price != null) previousPrices[key] = price;
-      final fields = lineDispatchFields[entry.key];
-      if (fields != null) previousFields[key] = fields;
-      final note = lineNotes[entry.key];
-      if (note != null) previousNotes[key] = note;
-    }
-    apiStockRows = rows;
-    _rebuildApiProducts();
+    if (branch == null) return;
+    final stock = await _branchStocks(_api, branch);
+    apiProducts = _mergeWarehouseStock(apiCatalog, stock);
     _clearCart();
-    for (var index = 0; index < products.length; index++) {
-      final product = products[index];
-      final key = _stockLineKey(product.apiStock ?? {});
-      final quantity = previous.remove(key);
-      if (quantity != null) {
-        cart[index] = quantity;
-        final price = previousPrices[key];
-        if (price != null) salePrices[index] = price;
-        final fields = previousFields[key];
-        if (fields != null) lineDispatchFields[index] = fields;
-        final note = previousNotes[key];
-        if (note != null) lineNotes[index] = note;
-      }
-    }
-    if (mounted) setState(() {});
   }
 
   Future<void> _selectApiBranch(String? id) async {
@@ -687,7 +457,6 @@ class _PosShellState extends State<PosShell> {
     setState(() {
       selectedBranchId = id;
       apiBusy = true;
-      apiError = null;
     });
     try {
       await _loadApiStock();
@@ -699,7 +468,6 @@ class _PosShellState extends State<PosShell> {
         setState(() {
           selectedBranchId = previousBranchId;
           draftReady = true;
-          apiError = '$error';
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -761,7 +529,7 @@ class _PosShellState extends State<PosShell> {
       final netPrice = _salePrice(entry.key);
       final lineVat = includeVat ? _lineVat(entry.key, entry.value) : 0.0;
       return {
-        'productId': stock!['product_id'],
+        'productId': stock['product_id'],
         'variantId': stock['variant_id'],
         'warehouseId': stock['warehouse_id'],
         'inInvoiceId': _orderInvoiceId(stock),
@@ -828,7 +596,7 @@ class _PosShellState extends State<PosShell> {
     String two(int value) => value.toString().padLeft(2, '0');
     final datePrefix = '${date.year}${two(date.month)}${two(date.day)}';
     final pattern = RegExp('^${RegExp.escape(datePrefix)}-001/(\\d+)/01\$');
-    final response = await _apiGet(
+    final response = await _api.get(
       '/order/list?no_paginate=1&sort=-created_at,-id',
     );
     var highest = 0;
@@ -936,7 +704,7 @@ class _PosShellState extends State<PosShell> {
     setState(() => apiBusy = true);
     try {
       final decoded = await _api.post('/company', values);
-      final companyResponse = await _apiGet('/company/ref');
+      final companyResponse = await _api.get('/company/ref');
       final companies = _asMapList(companyResponse['data']);
       final created = decoded['data'];
       final createdId = created is Map ? created['id']?.toString() : null;
@@ -979,7 +747,9 @@ class _PosShellState extends State<PosShell> {
             itemCount: groups.length,
             itemBuilder: (_, i) => ListTile(
               title: Text(groups[i].product.name),
-              trailing: Text('Үлдэгдэл: ${_stockText(_groupStock(groups[i]))}'),
+              trailing: Text(
+                'Үлдэгдэл: ${_stockText(groups[i].branchQuantity)}',
+              ),
             ),
           ),
         ),
@@ -999,11 +769,7 @@ class _PosShellState extends State<PosShell> {
       final p = group.product;
       return (selectedCategory == 'Бүх бараа' ||
               p.categoryCode == selectedCategory ||
-              p.categoryName.toLowerCase() == selectedCategory.toLowerCase() ||
-              (apiProducts == null &&
-                  p.detail.toLowerCase().contains(
-                    selectedCategory.toLowerCase(),
-                  ))) &&
+              p.categoryName.toLowerCase() == selectedCategory.toLowerCase()) &&
           group.matches(query);
     }).toList();
   }
@@ -1015,11 +781,7 @@ class _PosShellState extends State<PosShell> {
         ? options.single
         : await showDialog<Product>(
             context: context,
-            builder: (_) => _StockOptions(
-              group: group,
-              query: searchQuery,
-              stockFor: _stockFor,
-            ),
+            builder: (_) => _StockOptions(group: group, query: searchQuery),
           );
     if (mounted && product != null && products.contains(product))
       _addToCart(product);
@@ -1038,7 +800,7 @@ class _PosShellState extends State<PosShell> {
   void _addToCart(Product product) {
     final productIndex = products.indexOf(product);
     if (apiBusy || productIndex < 0) return;
-    if (isApiConnected && !_hasOrderIds(product.apiStock)) {
+    if (!_hasOrderIds(product.apiStock)) {
       _notice(
         context,
         'Энэ бараанд захиалж болох хувилбар, агуулах бүртгэгдээгүй байна.',
@@ -1061,7 +823,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   Widget _sidebar(BuildContext context, {required bool drawer}) {
-    void selectPage(int next) {
+    void selectPage(_PosPage next) {
       if (drawer) Navigator.pop(context);
       setState(() {
         page = next;
@@ -1097,57 +859,6 @@ class _PosShellState extends State<PosShell> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (apiBranches.isEmpty) ...[
-                  const Text(
-                    'БАЙГУУЛЛАГА',
-                    style: TextStyle(
-                      color: aquaGlow,
-                      fontSize: 9,
-                      letterSpacing: 1.3,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  _ReferenceDropdown(
-                    initialValue: selectedCompany,
-                    dropdownColor: deepSpaceMid,
-                    style: const TextStyle(color: ink, fontSize: 12),
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: panelColor,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 3,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(9),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                    items: ['Oyudent', 'Centech']
-                        .map(
-                          (name) =>
-                              DropdownMenuItem(value: name, child: Text(name)),
-                        )
-                        .toList(),
-                    onChanged: count == 0 ? _selectCompany : null,
-                  ),
-                  if (count > 0)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 5),
-                      child: Text(
-                        'Солихын өмнө захиалгаа дуусгана уу',
-                        style: TextStyle(color: muted, fontSize: 8),
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  Text(
-                    currentWarehouse,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: muted, fontSize: 9),
-                  ),
-                ],
                 if (apiBranches.isNotEmpty) ...[
                   const Text(
                     'САЛБАР / АГУУЛАХ',
@@ -1220,38 +931,20 @@ class _PosShellState extends State<PosShell> {
                 _NavItem(
                   icon: Icons.point_of_sale_outlined,
                   label: 'Борлуулалт',
-                  selected: page == 0,
-                  onTap: () => selectPage(0),
+                  selected: page == _PosPage.sales,
+                  onTap: () => selectPage(_PosPage.sales),
                 ),
                 _NavItem(
                   icon: Icons.receipt_long_outlined,
                   label: 'Зарлага',
-                  selected: page == 1,
-                  onTap: () => selectPage(1),
-                ),
-                _NavItem(
-                  icon: Icons.inventory_2_outlined,
-                  label: 'Бараа',
-                  selected: page == 2,
-                  onTap: () => selectPage(2),
-                ),
-                _NavItem(
-                  icon: Icons.move_to_inbox_outlined,
-                  label: 'Орлого',
-                  selected: page == 3,
-                  onTap: () => selectPage(3),
-                ),
-                _NavItem(
-                  icon: Icons.list_alt,
-                  label: "Туслах утга",
-                  selected: page == 4,
-                  onTap: () => selectPage(4),
+                  selected: page == _PosPage.invoices,
+                  onTap: () => selectPage(_PosPage.invoices),
                 ),
                 _NavItem(
                   icon: Icons.account_balance_wallet_outlined,
                   label: 'Зээл',
-                  selected: page == 5,
-                  onTap: () => selectPage(5),
+                  selected: page == _PosPage.loans,
+                  onTap: () => selectPage(_PosPage.loans),
                 ),
               ],
             ),
@@ -1285,7 +978,7 @@ class _PosShellState extends State<PosShell> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          userName,
+                          widget.userName,
                           style: TextStyle(
                             color: ink,
                             fontSize: 12,
@@ -1335,7 +1028,7 @@ class _PosShellState extends State<PosShell> {
             Expanded(
               child: Column(
                 children: [
-                  if (page != 5 && lowStock.isNotEmpty)
+                  if (page != _PosPage.loans && lowStock.isNotEmpty)
                     _GlobalStockWarning(
                       company: currentBusinessName,
                       warehouse: currentWarehouse,
@@ -1343,48 +1036,28 @@ class _PosShellState extends State<PosShell> {
                       onTap: _showLowStockDetails,
                     ),
                   Expanded(
-                    child: page == 0
-                        ? _salesPage()
-                        : page == 1
-                        ? apiToken.isEmpty
-                              ? const ExpensePage()
-                              : ZarlagaInvoicePage(
-                                  apiToken: apiToken,
-                                  branches: apiBranches,
-                                )
-                        : page == 2
-                        ? ProductsPage(
-                            groups: productGroups,
-                            warehouse: currentWarehouse,
-                            stockFor: _stockFor,
-                            apiToken: apiToken,
-                            onReload: _refreshProductsWithoutClearingCart,
-                          )
-                        : page == 5
-                        ? _LoanWorkspace(
-                            key: ValueKey(activeDraftUser),
-                            access: access,
-                            api: _api,
-                            showLocal: loanCompanyFilter != null,
-                            local: _PosLoans(
-                              book: loanBook,
-                              available: activeDraftUser?.isNotEmpty == true,
-                              readError: loanReadError,
-                              companies: apiCompanies,
-                              chooseCompany: _chooseCompany,
-                              initialCompany: loanCompanyFilter,
-                              save: _storeLoans,
-                            ),
-                          )
-                        : page == 4
-                        ? _ReferencePage(apiToken: apiToken)
-                        : IncomingInvoicesPage(
-                            branches: apiBranches,
-                            onStock: _showReceivedStock,
-                            apiToken: apiToken,
-                            initialBranchId: selectedBranchId,
-                            onReload: _refreshProductsWithoutClearingCart,
-                          ),
+                    child: switch (page) {
+                      _PosPage.sales => _salesPage(),
+                      _PosPage.invoices => ZarlagaInvoicePage(
+                        apiToken: apiToken,
+                        branches: apiBranches,
+                      ),
+                      _PosPage.loans => _LoanWorkspace(
+                        key: ValueKey(activeDraftUser),
+                        access: access,
+                        api: _api,
+                        showLocal: loanCompanyFilter != null,
+                        local: _PosLoans(
+                          book: loanBook,
+                          available: activeDraftUser?.isNotEmpty == true,
+                          readError: loanReadError,
+                          companies: apiCompanies,
+                          chooseCompany: _chooseCompany,
+                          initialCompany: loanCompanyFilter,
+                          save: _storeLoans,
+                        ),
+                      ),
+                    },
                   ),
                 ],
               ),
@@ -1491,10 +1164,7 @@ class _PosShellState extends State<PosShell> {
                                       ? null
                                       : IconButton(
                                           tooltip: 'Хайлтыг арилгах',
-                                          onPressed: () {
-                                            searchController.clear();
-                                            setState(() => searchQuery = '');
-                                          },
+                                          onPressed: _resetSaleSearch,
                                           icon: const Icon(
                                             Icons.close,
                                             size: 17,
@@ -1552,9 +1222,13 @@ class _PosShellState extends State<PosShell> {
                       const SizedBox(height: 14),
                       Expanded(
                         child: visible.isEmpty
-                            ? const Center(
+                            ? Center(
                                 child: Text(
-                                  'Тохирох бараа олдсонгүй',
+                                  apiBusy
+                                      ? 'Ачаалж байна…'
+                                      : !isApiConnected
+                                      ? 'Салбарын бараа ачаалагдаагүй байна.'
+                                      : 'Тохирох бараа олдсонгүй',
                                   style: TextStyle(color: muted, fontSize: 13),
                                 ),
                               )
@@ -1569,7 +1243,6 @@ class _PosShellState extends State<PosShell> {
                                     ),
                                 itemBuilder: (context, i) => _ProductCard(
                                   group: visible[i],
-                                  stock: _groupStock(visible[i]),
                                   onTap: () => _chooseSaleLine(visible[i]),
                                 ),
                               ),
@@ -1703,7 +1376,6 @@ class _PosShellState extends State<PosShell> {
             highlighted: identical(recentScan, products[e.key]),
             product: products[e.key],
             quantity: e.value,
-            stock: _stockFor(products[e.key]),
             withVat: withVat,
             price: withVat ? _salePrice(e.key) * 1.1 : _salePrice(e.key),
             editPrice: apiBusy ? null : () => _editSalePrice(e.key),
@@ -1740,76 +1412,73 @@ class _PosShellState extends State<PosShell> {
     padding: const EdgeInsets.all(18),
     child: Column(
       children: [
-        if (apiToken.isNotEmpty) ...[
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Худалдан авагч байгууллага',
-                  style: TextStyle(color: muted, fontSize: 11),
-                ),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Худалдан авагч байгууллага',
+                style: TextStyle(color: muted, fontSize: 11),
               ),
-              IconButton(
-                tooltip: 'Байгууллага нэмэх',
-                visualDensity: VisualDensity.compact,
-                onPressed: apiBusy ? null : _showAddCompanyDialog,
-                icon: const Icon(Icons.person_add_alt_1_outlined, size: 17),
-              ),
-            ],
+            ),
+            IconButton(
+              tooltip: 'Байгууллага нэмэх',
+              visualDensity: VisualDensity.compact,
+              onPressed: apiBusy ? null : _showAddCompanyDialog,
+              icon: const Icon(Icons.person_add_alt_1_outlined, size: 17),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (apiCompanies.isNotEmpty)
+          OutlinedButton.icon(
+            onPressed: apiBusy ? null : _pickCompany,
+            icon: const Icon(Icons.search, size: 18),
+            label: Text(
+              apiCompanies
+                      .where(
+                        (row) => row['id']?.toString() == selectedApiCompanyId,
+                      )
+                      .map(_refName)
+                      .firstOrNull ??
+                  'Байгууллага сонгох',
+              overflow: TextOverflow.ellipsis,
+            ),
+          )
+        else
+          const Text('Байгууллага олдсонгүй. + товчоор нэмнэ үү.'),
+        if (eligibleForLoan || orderMonths > 0)
+          TextButton.icon(
+            icon: const Icon(Icons.calendar_month_outlined, size: 17),
+            onPressed: apiBusy
+                ? null
+                : () async {
+                    final terms = await _orderTerms(
+                      context,
+                      orderMonths,
+                      orderStart,
+                      eligibleForLoan,
+                    );
+                    if (mounted && terms != null)
+                      _editCart(() {
+                        orderMonths = terms.$1;
+                        orderStart = terms.$2;
+                      });
+                  },
+            label: Text(
+              orderMonths > 0
+                  ? 'Зээл • $orderMonths сар • $orderStart'
+                  : 'Зээлээр борлуулах',
+            ),
           ),
-          const SizedBox(height: 6),
-          if (apiCompanies.isNotEmpty)
-            OutlinedButton.icon(
-              onPressed: apiBusy ? null : _pickCompany,
-              icon: const Icon(Icons.search, size: 18),
-              label: Text(
-                apiCompanies
-                        .where(
-                          (row) =>
-                              row['id']?.toString() == selectedApiCompanyId,
-                        )
-                        .map(_refName)
-                        .firstOrNull ??
-                    'Байгууллага сонгох',
-                overflow: TextOverflow.ellipsis,
-              ),
-            )
-          else
-            const Text('Байгууллага олдсонгүй. + товчоор нэмнэ үү.'),
-          if (eligibleForLoan || orderMonths > 0)
-            TextButton.icon(
-              icon: const Icon(Icons.calendar_month_outlined, size: 17),
-              onPressed: apiBusy
-                  ? null
-                  : () async {
-                      final terms = await _orderTerms(
-                        context,
-                        orderMonths,
-                        orderStart,
-                        eligibleForLoan,
-                      );
-                      if (mounted && terms != null)
-                        _editCart(() {
-                          orderMonths = terms.$1;
-                          orderStart = terms.$2;
-                        });
-                    },
-              label: Text(
-                orderMonths > 0
-                    ? 'Зээл • $orderMonths сар • $orderStart'
-                    : 'Зээлээр борлуулах',
-              ),
-            ),
-          if (loanBook.forCompany(selectedApiCompanyId).isNotEmpty)
-            _BuyerLoans(
-              loans: loanBook.forCompany(selectedApiCompanyId),
-              onTap: () => setState(() {
-                loanCompanyFilter = selectedApiCompanyId;
-                page = 5;
-              }),
-            ),
-          const SizedBox(height: 9),
-        ],
+        if (loanBook.forCompany(selectedApiCompanyId).isNotEmpty)
+          _BuyerLoans(
+            loans: loanBook.forCompany(selectedApiCompanyId),
+            onTap: () => setState(() {
+              loanCompanyFilter = selectedApiCompanyId;
+              page = _PosPage.loans;
+            }),
+          ),
+        const SizedBox(height: 9),
         ExpansionTile(
           dense: true,
           tilePadding: EdgeInsets.zero,
@@ -1957,7 +1626,7 @@ class _PosShellState extends State<PosShell> {
           width: double.infinity,
           height: 42,
           child: FilledButton.icon(
-            onPressed: count == 0 || apiBusy || checkoutBusy
+            onPressed: !isApiConnected || count == 0 || apiBusy || checkoutBusy
                 ? null
                 : () => _checkout(
                     context,
@@ -1981,26 +1650,28 @@ class _PosShellState extends State<PosShell> {
     required bool includeVat,
     required String documentTitle,
   }) async {
-    if (apiBusy || checkoutBusy || printedOrder != null || cart.isEmpty) return;
+    if (!isApiConnected ||
+        selectedBranchId == null ||
+        apiBusy ||
+        checkoutBusy ||
+        printedOrder != null ||
+        cart.isEmpty)
+      return;
     setState(() => checkoutBusy = true);
     try {
-      if (isApiConnected) {
-        _saveDraft(strict: true);
-      }
-      if (isApiConnected && recoveredDraft) {
-        final branch = selectedBranchId;
-        final rows = _asMapList(
-          await _apiGet('/order/get-available-stocks?branch_id=$branch'),
-        );
+      _saveDraft(strict: true);
+      if (recoveredDraft) {
+        final branch = selectedBranchId!;
+        final rows = await _branchStocks(_api, branch);
         if (!mounted || branch != selectedBranchId) return;
         for (final entry in cart.entries) {
           final product = products[entry.key];
-          final key = _stockLineKey(product.apiStock!);
+          final key = _stockLineKey(product.apiStock);
           final matches = rows.where((r) => _stockLineKey(r) == key).toList();
           if (matches.length != 1 ||
               (num.tryParse('${matches.first['quantity']}') ?? 0) <
                   entry.value ||
-              Product.fromApi({...?product.apiStock, ...matches.first}).price !=
+              Product.fromApi({...product.apiStock, ...matches.first}).price !=
                   product.price) {
             _notice(
               context,
@@ -2013,17 +1684,13 @@ class _PosShellState extends State<PosShell> {
       }
       final receiptItems = cart.entries.map((entry) {
         final product = products[entry.key];
-        final stock = product.apiStock ?? const <String, dynamic>{};
+        final stock = product.apiStock;
         return {
           'name': product.name,
-          'variant': product.apiStock == null
-              ? product.detail
-              : _receiptVariant(stock),
+          'variant': _receiptVariant(stock),
           'unit': stock['unit_name'] ?? stock['unit_of_measure'],
           'code': product.reference,
-          'lot':
-              lineDispatchFields[entry.key]?.lot ??
-              (product.apiStock == null ? product.lotNumber : _stockLot(stock)),
+          'lot': lineDispatchFields[entry.key]?.lot ?? _stockLot(stock),
           'expiry': lineDispatchFields[entry.key]?.expiry ?? _lotExpiry(stock),
           'quantity': entry.value,
           'unitPrice': _salePrice(entry.key),
@@ -2037,26 +1704,16 @@ class _PosShellState extends State<PosShell> {
         orElse: () => null,
       );
       final companyName = company == null ? '—' : _refName(company);
-      final sellerBranch = apiBranches
-          .where((b) => b['id']?.toString() == selectedBranchId)
-          .firstOrNull;
-      final seller = _receiptSeller(
-        sellerBranch,
-        fallback: isApiConnected ? '' : selectedCompany,
-      );
+      final seller = _receiptSeller(currentBranch);
       final buyerPhone = await _buyerPhone(
         _api,
         company: company,
         buyerId: selectedApiCompanyId,
       );
       if (!mounted) return;
-      final number = isApiConnected
-          ? await _nextOutgoingInvoiceNumber(invoiceDate)
-          : 'DEMO';
+      final number = await _nextOutgoingInvoiceNumber(invoiceDate);
       if (!mounted) return;
-      final body = isApiConnected
-          ? _orderBody(number, includeVat: includeVat)
-          : null;
+      final body = _orderBody(number, includeVat: includeVat);
       final receipt = _Receipt(
         title: documentTitle,
         number: number,
@@ -2082,21 +1739,10 @@ class _PosShellState extends State<PosShell> {
         builder: (_) => _ReceiptPreview(receipt, checkout: true),
       );
       if (printed != true || !mounted) return;
-      if (body != null) {
-        printedOrder = body;
-        _saveDraft(strict: true);
-        await _sendPrintedOrder(body);
-        if (mounted) await _completeSale(number);
-      } else {
-        setState(() {
-          for (final e in cart.entries) {
-            final adjustments = stockAdjustments[selectedCompany]!;
-            adjustments[e.key] = (adjustments[e.key] ?? 0) - e.value;
-          }
-          _clearCart();
-        });
-        _notice(context, 'Туршилтын борлуулалт дууслаа.');
-      }
+      printedOrder = body;
+      _saveDraft(strict: true);
+      await _sendPrintedOrder(body);
+      if (mounted) await _completeSale(number);
     } catch (e) {
       if (mounted)
         _notice(
@@ -2118,7 +1764,7 @@ class _PosShellState extends State<PosShell> {
     setState(() => checkoutBusy = true);
     try {
       final rows = _asMapList(
-        await _apiGet('/order/list?no_paginate=1&sort=-created_at,-id'),
+        await _api.get('/order/list?no_paginate=1&sort=-created_at,-id'),
       );
       final matches = rows
           .where((r) => (r['invoice_number'] ?? r['invoiceNumber']) == number)

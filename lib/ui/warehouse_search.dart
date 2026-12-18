@@ -107,7 +107,7 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
         .toSet();
     final matches = <({int score, Product product})>[];
     for (final product in stocks) {
-      final row = product.apiStock!;
+      final row = product.apiStock;
       if (scope != 'Хоёулаа' && scope != row['scope']) continue;
       final brand = norm(row['supplier_name']).trim();
       final preferred =
@@ -230,7 +230,7 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
                               group.multiple
                                   ? group.optionsLabel
                                   : [
-                                      p.apiStock?['scope'],
+                                      p.apiStock['scope'],
                                       _optionDescription(p),
                                     ].whereType<String>().join(' · '),
                             ),
@@ -245,7 +245,6 @@ class _WarehouseSearchState extends State<_WarehouseSearch> {
                                             builder: (_) => _StockOptions(
                                               group: group,
                                               query: '',
-                                              stockFor: (p) => p.oyudentStock,
                                               selectable: widget.selectable,
                                             ),
                                           )

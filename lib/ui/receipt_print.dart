@@ -5,7 +5,7 @@ String _receiptText(Iterable<dynamic> values) => values
     .map((v) => v.toString().trim())
     .firstWhere((s) => s.isNotEmpty, orElse: () => '');
 
-String _receiptSeller(Map? branch, {String fallback = ''}) {
+String _receiptSeller(Map? branch) {
   final owner = branch?['company'];
   return _receiptText([
     branch?['name'],
@@ -16,7 +16,6 @@ String _receiptSeller(Map? branch, {String fallback = ''}) {
     branch?['company_name'],
     branch?['companyName'],
     if (owner is Map) owner['name'],
-    fallback,
     '—',
   ]);
 }

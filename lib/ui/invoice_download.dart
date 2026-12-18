@@ -34,7 +34,11 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
           'variant': _receiptVariant(row),
         };
       }).toList();
-      final template = await rootBundle.load('assets/invoice_template.xlsx');
+      final template = await rootBundle.load(
+        kIsWeb
+            ? 'packages/oyudent_pos/assets/invoice_template.xlsx'
+            : 'assets/invoice_template.xlsx',
+      );
       final bytes = await compute(invoiceReport, (
         template: Uint8List.sublistView(template),
         invoice: {...invoice, ...?detail},

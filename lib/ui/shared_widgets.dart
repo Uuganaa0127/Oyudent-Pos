@@ -261,7 +261,7 @@ class _ConnectionPill extends StatelessWidget {
                 ? 'Холбогдож байна…'
                 : connected
                 ? 'Оюудент API'
-                : 'Туршилтын горим · Холбогдох',
+                : 'Дахин холбогдох',
             style: TextStyle(
               color: connected ? aquaGlow : warningInk,
               fontSize: 10,
@@ -422,4 +422,15 @@ class _BusyBar extends StatelessWidget {
       ),
     ),
   );
+}
+
+String _money(double n) {
+  final parts = n.toStringAsFixed(2).split('.');
+  final whole = parts.first.replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+  return parts.length == 2 && parts.last != '00'
+      ? '$whole.${parts.last}'
+      : whole;
 }

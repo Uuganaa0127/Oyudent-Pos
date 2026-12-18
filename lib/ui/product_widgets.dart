@@ -3,13 +3,9 @@ part of '../main.dart';
 class _ProductCard extends StatelessWidget {
   final _ProductGroup group;
   Product get product => group.product;
-  final num stock;
+  num get stock => group.branchQuantity;
   final VoidCallback onTap;
-  const _ProductCard({
-    required this.group,
-    required this.stock,
-    required this.onTap,
-  });
+  const _ProductCard({required this.group, required this.onTap});
   @override
   Widget build(BuildContext context) => Material(
     color: panelColor,
@@ -30,14 +26,10 @@ class _ProductCard extends StatelessWidget {
               child: Container(
                 width: double.infinity,
                 decoration: BoxDecoration(
-                  color: product.tint,
+                  color: deepSpaceMid,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: _ProductImage(
-                  imageUrl: product.imageUrl,
-                  emoji: product.emoji,
-                  radius: 10,
-                ),
+                child: _ProductImage(imageUrl: product.imageUrl, radius: 10),
               ),
             ),
             const SizedBox(height: 9),
@@ -79,8 +71,8 @@ class _ProductCard extends StatelessWidget {
                   child: Text(
                     group.multiple
                         ? [
-                                product.apiStock?['code'],
-                                product.apiStock?['supplier_name'],
+                                product.apiStock['code'],
+                                product.apiStock['supplier_name'],
                                 product.categoryName,
                               ]
                               .whereType<String>()
@@ -116,7 +108,6 @@ String _stockText(num quantity) => quantity == quantity.truncate()
 
 String _optionDescription(Product p) {
   final row = p.apiStock;
-  if (row == null) return p.detail;
   return [
     row['color_name'],
     row['size_name'],
@@ -135,12 +126,10 @@ class _StockOptions extends StatefulWidget {
   const _StockOptions({
     required this.group,
     required this.query,
-    required this.stockFor,
     this.selectable = true,
   });
   final _ProductGroup group;
   final String query;
-  final num Function(Product) stockFor;
   final bool selectable;
   @override
   State<_StockOptions> createState() => _StockOptionsState();
@@ -152,8 +141,8 @@ class _StockOptionsState extends State<_StockOptions> {
   Widget build(BuildContext context) {
     final matches = widget.group.choices(query.trim().toLowerCase());
     final options = [
-      ...matches.where((p) => widget.stockFor(p) > 0),
-      ...matches.where((p) => widget.stockFor(p) <= 0),
+      ...matches.where((p) => p.quantity > 0),
+      ...matches.where((p) => p.quantity <= 0),
     ];
     final variants = _ProductGroup.groupRows(
       options,
@@ -197,13 +186,13 @@ class _StockOptionsState extends State<_StockOptions> {
   }
 
   String stockLabel(Iterable<Product> lines) =>
-      'Үлдэгдэл: ${_stockText(lines.fold<num>(0, (s, p) => s + widget.stockFor(p)))}';
+      'Үлдэгдэл: ${_stockText(lines.fold<num>(0, (s, p) => s + p.quantity))}';
 
   String warehouseLabel(Product p) {
     final row = p.apiStock;
-    final name = row?['warehouse_name'] ?? row?['warehouse_id'] ?? 'Агуулах';
+    final name = row['warehouse_name'] ?? row['warehouse_id'] ?? 'Агуулах';
     return [
-      row?['scope'] ?? row?['branch_name'],
+      row['scope'] ?? row['branch_name'],
       name,
     ].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
   }
@@ -215,14 +204,13 @@ class _StockOptionsState extends State<_StockOptions> {
     bool showReceipt = false,
   }) {
     final row = p.apiStock;
-    final lot = row?['lot_number'] ?? row?['lot_no'];
-    final receipt =
-        row?['invoice_number'] ?? (row == null ? null : _orderInvoiceId(row));
+    final lot = row['lot_number'] ?? row['lot_no'];
+    final receipt = row['invoice_number'] ?? _orderInvoiceId(row);
     final detail = [
       if (showWarehouse) warehouseLabel(p),
       if (lot != null && lot.toString().isNotEmpty) 'Лот: $lot',
-      if (row?['expiration_date'] != null)
-        'Дуусах: ${_displayApiDate(row?['expiration_date'])}',
+      if (row['expiration_date'] != null)
+        'Дуусах: ${_displayApiDate(row['expiration_date'])}',
       if (showReceipt && receipt != null && receipt.toString().isNotEmpty)
         'Баримт: $receipt',
       '${stockLabel([p])} · ₮${_money(p.price.toDouble())}',
@@ -239,10 +227,10 @@ class _StockOptionsState extends State<_StockOptions> {
     final row = p.apiStock;
     final title =
         [
-              row?['color_name'],
-              row?['size_name'],
-              row?['weight'],
-              row?['unit_name'],
+              row['color_name'],
+              row['size_name'],
+              row['weight'],
+              row['unit_name'],
               p.reference,
               p.barcode,
             ]
@@ -277,7 +265,7 @@ class _StockOptionsState extends State<_StockOptions> {
                 for (final line in entry.value)
                   stockTile(
                     line,
-                    _orderInvoiceId(line.apiStock!) == ''
+                    _orderInvoiceId(line.apiStock) == ''
                         ? 'Орлогын баримтгүй'
                         : 'Орлогын мөр',
                     showReceipt: true,
@@ -291,27 +279,23 @@ class _StockOptionsState extends State<_StockOptions> {
 
 class _ProductImage extends StatelessWidget {
   final String? imageUrl;
-  final String emoji;
+  static const _placeholder = Center(
+    child: Text('📦', style: TextStyle(fontSize: 28)),
+  );
   final double radius;
-  const _ProductImage({
-    required this.imageUrl,
-    required this.emoji,
-    this.radius = 9,
-  });
+  const _ProductImage({required this.imageUrl, this.radius = 9});
 
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(radius),
     child: imageUrl == null
-        ? Center(child: Text(emoji, style: const TextStyle(fontSize: 28)))
+        ? _placeholder
         : Image.network(
             imageUrl!,
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,
-            errorBuilder: (context, error, stackTrace) => Center(
-              child: Text(emoji, style: const TextStyle(fontSize: 28)),
-            ),
+            errorBuilder: (context, error, stackTrace) => _placeholder,
           ),
   );
 }
@@ -431,7 +415,7 @@ class _CartLine extends StatelessWidget {
   final Product product;
   final bool highlighted, withVat;
   final int quantity;
-  final num stock;
+  num get stock => product.quantity;
   final double price;
   final VoidCallback? editPrice;
   final VoidCallback onMinus, onPlus;
@@ -445,7 +429,6 @@ class _CartLine extends StatelessWidget {
     required this.withVat,
     required this.product,
     required this.quantity,
-    required this.stock,
     required this.price,
     required this.editPrice,
     required this.onMinus,
@@ -473,14 +456,10 @@ class _CartLine extends StatelessWidget {
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color: product.tint,
+                color: deepSpaceMid,
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: _ProductImage(
-                imageUrl: product.imageUrl,
-                emoji: product.emoji,
-                radius: 9,
-              ),
+              child: _ProductImage(imageUrl: product.imageUrl, radius: 9),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -496,13 +475,7 @@ class _CartLine extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    [
-                      if (product.apiStock == null)
-                        product.detail
-                      else
-                        _receiptVariant(product.apiStock!),
-                    ].where((v) => v.isNotEmpty).join(' · '),
-
+                    _receiptVariant(product.apiStock),
                     style: const TextStyle(color: muted, fontSize: 10),
                   ),
                   if (quantity > stock)
@@ -567,31 +540,35 @@ class _CartLine extends StatelessWidget {
         Align(
           alignment: Alignment.centerLeft,
           child: _DispatchFieldsButton(
-            stockLot: product.apiStock == null
-                ? product.lotNumber
-                : _stockLot(product.apiStock),
+            stockLot: _stockLot(product.apiStock),
             stockDate: _lotExpiry(product.apiStock),
             fields: fields,
             onChanged: editFields,
           ),
         ),
-        if (product.apiStock != null) ...[
-          const SizedBox(height: 6),
-          TextFormField(
-            key: ValueKey(_stockLineKey(product.apiStock!)),
-            initialValue: note,
-            onChanged: onNoteChanged,
-            decoration: const InputDecoration(
-              hintText: 'Мөрийн тэмдэглэл',
-              prefixIcon: Icon(Icons.notes_outlined, size: 15),
-              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            ),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: ValueKey(_stockLineKey(product.apiStock)),
+          initialValue: note,
+          onChanged: onNoteChanged,
+          decoration: const InputDecoration(
+            hintText: 'Мөрийн тэмдэглэл',
+            prefixIcon: Icon(Icons.notes_outlined, size: 15),
+            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           ),
-        ],
+        ),
       ],
     ),
   );
 }
+
+const _tableHead = TextStyle(
+  fontFamily: 'monospace',
+  color: muted,
+  fontSize: 9,
+  letterSpacing: .8,
+  fontWeight: FontWeight.w700,
+);
 
 class _InventoryHeader extends StatelessWidget {
   const _InventoryHeader();
@@ -619,8 +596,8 @@ class _InventoryHeader extends StatelessWidget {
 class _InventoryRow extends StatelessWidget {
   final _ProductGroup group;
   Product get product => group.product;
-  final num quantity;
-  const _InventoryRow({required this.group, required this.quantity});
+  num get quantity => group.branchQuantity;
+  const _InventoryRow({required this.group});
   @override
   Widget build(BuildContext context) {
     if (MediaQuery.sizeOf(context).width < 650) {
@@ -646,11 +623,7 @@ class _InventoryRow extends StatelessWidget {
           SizedBox(
             width: 48,
             height: 42,
-            child: _ProductImage(
-              imageUrl: product.imageUrl,
-              emoji: product.emoji,
-              radius: 6,
-            ),
+            child: _ProductImage(imageUrl: product.imageUrl, radius: 6),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -678,7 +651,7 @@ class _InventoryRow extends StatelessWidget {
             flex: 2,
             child: Text(
               group.multiple
-                  ? (product.apiStock?['code'] ?? '').toString()
+                  ? (product.apiStock['code'] ?? '').toString()
                   : product.reference,
               style: const TextStyle(color: muted, fontSize: 10),
             ),
@@ -706,60 +679,4 @@ class _InventoryRow extends StatelessWidget {
       ),
     );
   }
-}
-
-class _MetricCard extends StatelessWidget {
-  final String title, value, detail;
-  final IconData icon;
-  final Color tint;
-  const _MetricCard({
-    required this.title,
-    required this.value,
-    required this.detail,
-    required this.icon,
-    required this.tint,
-  });
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(
-      color: panelColor,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(color: muted, fontSize: 11),
-              ),
-            ),
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: tint,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Icon(icon, color: green, size: 17),
-            ),
-          ],
-        ),
-        const SizedBox(height: 17),
-        Text(
-          value,
-          style: const TextStyle(
-            color: ink,
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 5),
-        Text(detail, style: const TextStyle(color: muted, fontSize: 10)),
-      ],
-    ),
-  );
 }

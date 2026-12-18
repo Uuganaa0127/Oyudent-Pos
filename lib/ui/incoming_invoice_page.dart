@@ -65,7 +65,7 @@ class _IncomingInvoicesPageState extends State<IncomingInvoicesPage> {
       feedback = '$prefix. Үлдэгдэл шалгаж байна…';
     });
     try {
-      final stocks = await _incomingStocks(api, receipt.branch);
+      final stocks = await _branchStocks(api, receipt.branch);
       if (!mounted || revision != checkRevision) return;
       final report = receipt.check(stocks);
       final shown = widget.onStock(receipt.branch, stocks);
@@ -829,7 +829,7 @@ class _IncomingInvoiceDialogState extends State<_IncomingInvoiceDialog> {
       if (widget.invoice == null) {
         try {
           before = _availableByLocation(
-            await _incomingStocks(
+            await _branchStocks(
               api,
               branch,
               limit: const Duration(seconds: 8),

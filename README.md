@@ -1,6 +1,10 @@
 # Oyudent POS Desktop
 
-Flutter desktop order-entry app for Oyudent admin, with a sample-data mode and an API-connected mode.
+Flutter desktop POS for Oyudent sales, invoices and loans. Sign in with an Oyudent admin account.
+
+## Where to work
+
+The cashier menu contains **Борлуулалт**, **Зарлага** and **Зээл**. Use [Warehouse](warehouse/README.md) for **Бараа** (products and variants), **Орлого** (receiving) and **Туслах утга** (reference data). Both apps use the same Oyudent API. Cashiers still have product search, barcode entry, branch stock, low-stock warnings and read-only transfer review.
 
 ## Run
 
@@ -62,12 +66,11 @@ Checkout offers a payment receipt plus separate VAT and no-VAT invoice actions. 
 - `GET /admin/api/v1/order/list?no_paginate=1&sort=-created_at,-id` — Zarlaga invoice list with customer, amount, and status fields.
 - `POST /admin/api/v1/order/change-status` — applies the same allowed delivery-status transitions as the admin order list.
 - `POST /admin/api/v1/order/:id/ship` — creates the delivery invoice for an order in preparing status.
-- `POST /admin/api/v1/product/excel` — bulk product import using multipart fields `file`, optional `images_zip`, `upsert`, and `dry_run`.
 
-Open a saved order to view its items. Returned orders can be edited. Incoming and outgoing invoices have Excel downloads.
+Open a saved order to view its items. Returned orders can be edited. Download outgoing invoices in Зарлага. The Warehouse app included in this repository provides incoming invoice downloads in Орлого.
 
 ## Access token
 
 Sign in with the same username and password used at admin.oyudent.com. The app calls `POST /admin/api/v1/admin-user/login`, then `GET /admin/api/v1/admin-user/info` with the returned Bearer token, and loads company, branch, and stock data. The access token and password are kept in memory only; they are not persisted. A manual Bearer-token connection remains available from the POS header. The order APIs have not been exercised against a live account here, and no order was submitted during implementation.
 
-If no API token is connected, the POS uses its sample products and sample stock. The bulk product importer also requires a token. The provided workbook uses `Products` and `Variants` sheets; `product_bulk_template.xlsx` is an example template.
+If branch stock cannot be loaded, the cashier shows an empty catalogue and disables checkout until the connection is restored. The Warehouse bulk product importer requires a token. The provided workbook uses `Products` and `Variants` sheets; `product_bulk_template.xlsx` is an example template.

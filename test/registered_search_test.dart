@@ -25,7 +25,6 @@ void main() {
                   warehouse: 'Branch',
                   apiToken: 'fixture',
                   onReload: () async {},
-                  stockFor: (_) => 0,
                 ),
               ),
             ),

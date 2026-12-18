@@ -1,10 +1,12 @@
-# Oyudent POS API coverage
+# Oyudent POS and Warehouse API coverage
 
-Reviewed 18 December 2026 for the desktop POS. The scope covers the Excel, loan, checkout, catalogue, receiving and delivery workflows. It does not cover unrelated admin modules. Paths below use `https://api.oyudent.com/admin/api/v1` unless another host is shown.
+Reviewed 18 December 2026 for the desktop POS and the Warehouse app in this repository. The scope covers the Excel, loan, checkout, catalogue, receiving and delivery workflows. It does not cover unrelated admin modules. Paths below use `https://api.oyudent.com/admin/api/v1` unless another host is shown.
+
+The cashier menu contains Борлуулалт, Зарлага and Зээл. Open Warehouse to manage Бараа, Орлого and Туслах утга. The cashier still reads the catalogue and category filters, checks stock and compares transfer receipts. The separate Oyudent-Warehouse repository has its own release cycle.
 
 ## Excel and loans
 
-| POS function | Connected routes | Behavior |
+| Function | Connected routes | Behavior |
 | --- | --- | --- |
 | Зээл → Excel гэрээ | GET `/loan-tracker/summary`, `/loan-tracker/loans`, `/loan-tracker/loans/:id` | Search, date and status filters, summary, schedules and change history |
 | Excel серверт шалгах | POST `/loan-tracker/import/preview` | Sends the selected .xlsx to the admin server for review, up to 10 MB. Shows new, existing and excluded counts, errors and warnings. |
@@ -14,11 +16,11 @@ Reviewed 18 December 2026 for the desktop POS. The scope covers the Excel, loan,
 | Зээлээр борлуулах | GET `/company/ref`, POST `/order/` | Eligible buyers only. Sends isLoan, loanMonths and loanStart at checkout. |
 | Захиалгын зээл and Өнөөдөр төлөх | GET `/order-loan/list`, `/order-loan/due-today`, `/order-loan/detail/:id`, `/order-loan/by-order/:orderId` | Lists and schedules for financed orders, separate from imported contracts |
 | Order installments | POST `/order-loan/pay`, `/order-loan/schedule/edit` | Record a full payment or edit an unpaid schedule. No automatic payment posting. |
-| Product Excel | POST `/product/excel` | Multipart file, optional images_zip, dry_run and upsert. Templates come from `admin.oyudent.com/images/product_bulk_template.xlsx` and `/images/product.zip`. |
-| Орлого and Зарлага Excel | GET `/in-invoice/stock-detail/list`, `/order/detail/:id` | Local workbook generation from the saved invoice and item data. The heading uses the saved invoice total. Line amounts use unit prices and quantities. Receiving includes extra per-unit cost. |
+| Warehouse product Excel | POST `/product/excel` | Multipart file, optional images_zip, dry_run and upsert. Templates come from `admin.oyudent.com/images/product_bulk_template.xlsx` and `/images/product.zip`. |
+| Орлого Excel in Warehouse and Зарлага Excel in POS | GET `/in-invoice/stock-detail/list`, `/order/detail/:id` | Local workbook generation from the saved invoice and item data. The heading uses the saved invoice total. Line amounts use unit prices and quantities. Receiving includes extra per-unit cost. |
 | Transfer review | GET `/order/internal-transfer/list`, `/in-invoice/list`, `/in-invoice/stock-detail/list`, `/order/detail/:id` | Read-only. Uses exact invoice numbers to narrow the report. Check direction, date and warehouse when numbers repeat. The backend controls automatic receiving. |
 
-## Other POS connections
+## Other connections
 
 | Function | Routes |
 | --- | --- |
@@ -26,9 +28,9 @@ Reviewed 18 December 2026 for the desktop POS. The scope covers the Excel, loan,
 | Branches and storage | GET `/branch/ref`, `/branch/list`, `/warehouse/ref/list`, `/order/get-available-stocks` |
 | Buyers | GET `/company/ref`, `/company/list`, POST `/company`, POST `https://admin.oyudent.com/api/company/check-info` |
 | Catalogue | GET `/product/list`, `/product/ref`, `/product/:id`, `/product/variant/list`, `/partner/list` |
-| Products, images and barcodes | POST `/product/`, `/product/image`, `/product/variant/`, `/product/variant/image`, `/product/variant/barcode/generate` |
-| Туслах утга | GET `/ref-data/:group`, `/ref-data/ref/list`, POST `/ref-data/save/ref`, DELETE `/ref-data/delete/:id` |
-| Receiving | GET `/in-invoice/list`, `/in-invoice/stock-detail/list`, POST `/in-invoice/` |
+| Warehouse products, images and barcodes | POST `/product/`, `/product/image`, `/product/variant/`, `/product/variant/image`, `/product/variant/barcode/generate` |
+| Warehouse reference management | GET `/ref-data/:group`, `/ref-data/ref/list`, POST `/ref-data/save/ref`, DELETE `/ref-data/delete/:id` |
+| Warehouse receiving | GET `/in-invoice/list`, `/in-invoice/stock-detail/list`, POST `/in-invoice/` |
 | Orders, edits, cancellation and dispatch | GET `/order/list`, `/order/detail/:id`, POST `/order/`, `/order/change-status`, `/order/:id/ship` |
 
 ## Functions without a verified dedicated Oyudent API

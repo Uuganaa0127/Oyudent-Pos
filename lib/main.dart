@@ -56,7 +56,5 @@ part 'ui/dialogs.dart';
 part 'ui/shared_widgets.dart';
 part 'models/product.dart';
 part 'ui/product_widgets.dart';
-part 'models/expense.dart';
-part 'ui/expense_widgets.dart';
 
 void main() => runApp(const OyudentPosApp());

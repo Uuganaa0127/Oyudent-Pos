@@ -51,7 +51,7 @@ class _WarehouseHomeState extends State<WarehouseHome> {
           : locations.first['id'].toString();
       final stock = id == null
           ? <Map<String, dynamic>>[]
-          : await _incomingStocks(api, id);
+          : await _branchStocks(api, id);
       if (!mounted || version != revision) return;
       setState(() {
         branches = locations;
@@ -111,7 +111,6 @@ class _WarehouseHomeState extends State<WarehouseHome> {
       warehouse: branchName(
         branches.firstWhere((b) => b['id'].toString() == branch),
       ),
-      stockFor: (p) => p.oyudentStock,
       apiToken: widget.token,
       onReload: load,
     );

@@ -19,7 +19,7 @@ Map<_IncomingKey, num> _availableByLocation(
   return sums;
 }
 
-Future<List<Map<String, dynamic>>> _incomingStocks(
+Future<List<Map<String, dynamic>>> _branchStocks(
   OyudentApi api,
   String branch, {
   Duration limit = const Duration(seconds: 30),
@@ -28,9 +28,7 @@ Future<List<Map<String, dynamic>>> _incomingStocks(
     '/order/get-available-stocks?branch_id=${Uri.encodeQueryComponent(branch)}',
     limit: limit,
   );
-  if (result['data'] is! List && result['items'] is! List)
-    throw const FormatException('Үлдэгдлийн мэдээлэл дутуу ирлээ.');
-  return _asMapList(result)
+  return _asMapList(result, requiredList: true)
       .where(
         (r) => r['branch_id'] == null || r['branch_id'].toString() == branch,
       )
