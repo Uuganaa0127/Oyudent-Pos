@@ -1,16 +1,14 @@
 part of '../main.dart';
 
 class ProductsPage extends StatefulWidget {
-  final List<Product> products;
+  final List<_ProductGroup> groups;
   final String warehouse;
   final String apiToken;
   final Future<void> Function() onReload;
-  final int Function(Product) stockFor;
   const ProductsPage({
     super.key,
-    required this.products,
+    required this.groups,
     required this.warehouse,
-    required this.stockFor,
     required this.apiToken,
     required this.onReload,
   });
@@ -29,120 +27,152 @@ class _ProductsPageState extends State<ProductsPage> {
     super.dispose();
   }
 
-  List<Product> get filteredProducts => widget.products
-      .where((product) => product.searchText.contains(query.toLowerCase()))
-      .toList();
-
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      _TopBar(
-        title: 'Products',
-        subtitle: widget.warehouse,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            OutlinedButton.icon(
-              onPressed: widget.apiToken.isEmpty
-                  ? null
-                  : () async {
-                      final created = await showDialog<bool>(
-                        context: context,
-                        builder: (_) =>
-                            _ProductCreateDialog(apiToken: widget.apiToken),
-                      );
-                      if (created == true) await widget.onReload();
-                    },
-              icon: const Icon(Icons.add, size: 17),
-              label: const Text('Add product'),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (_) =>
-                    _ProductBulkImportDialog(apiToken: widget.apiToken),
+  Widget build(BuildContext context) {
+    final filtered = widget.groups
+        .where((g) => g.matches(query.toLowerCase()))
+        .toList();
+    return Column(
+      children: [
+        _TopBar(
+          title: 'Бараа',
+          subtitle: widget.warehouse,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton.icon(
+                onPressed: widget.apiToken.isEmpty
+                    ? null
+                    : () async {
+                        final created = await showDialog<bool>(
+                          context: context,
+                          builder: (_) =>
+                              _ProductCreateDialog(apiToken: widget.apiToken),
+                        );
+                        if (created == true) await widget.onReload();
+                      },
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('Бараа нэмэх'),
               ),
-              icon: const Icon(Icons.upload_file_outlined, size: 17),
-              label: const Text('Import products'),
-              style: FilledButton.styleFrom(
-                backgroundColor: green,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
-      ),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.all(26),
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Warehouse inventory',
-                    style: TextStyle(
-                      color: ink,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                    ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => _ProductBulkImportDialog(
+                    apiToken: widget.apiToken,
+                    reload: widget.onReload,
                   ),
                 ),
-                Text(
-                  '${filteredProducts.length} products',
-                  style: const TextStyle(color: muted, fontSize: 11),
+                icon: const Icon(Icons.upload_file_outlined, size: 17),
+                label: const Text('Бараа импортлох'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: green,
+                  foregroundColor: deepSpace,
                 ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: searchController,
-              onChanged: (value) => setState(() => query = value.trim()),
-              decoration: InputDecoration(
-                hintText: 'Search English/Mongolian name, reference, barcode, manufacturer…',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        onPressed: () {
-                          searchController.clear();
-                          setState(() => query = '');
-                        },
-                        icon: const Icon(Icons.close),
-                      ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Column(
-                children: [
-                  const _InventoryHeader(),
-                  const Divider(height: 1),
-                  ...filteredProducts.map(
-                    (product) => Row(
+            ],
+          ),
+        ),
+        Expanded(
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(26, 26, 26, 0),
+                sliver: SliverList.list(
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Агуулахын бараа',
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${filtered.length} бараа',
+                          style: const TextStyle(color: muted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
                       children: [
                         Expanded(
-                          child: _InventoryRow(
-                            product: product,
-                            quantity: widget.stockFor(product),
+                          child: TextField(
+                            controller: searchController,
+                            onChanged: (value) =>
+                                setState(() => query = value.trim()),
+                            decoration: InputDecoration(
+                              hintText: 'Монгол, англи нэр, лавлах дугаар, баркод, үйлдвэрлэгчээр хайх…',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: query.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Хайлтыг арилгах',
+                                      onPressed: () {
+                                        searchController.clear();
+                                        setState(() => query = '');
+                                      },
+                                      icon: const Icon(Icons.close),
+                                    ),
+                            ),
+                          ),
+                        ),
+                        if (cameraScanAvailable)
+                          IconButton(
+                            tooltip: 'Камераар код уншуулах',
+                            icon: const Icon(Icons.qr_code_scanner),
+                            onPressed: () async {
+                              final code = await scanCameraCode();
+                              if (!mounted || code == null) return;
+                              searchController.text = code;
+                              setState(() => query = code);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (MediaQuery.sizeOf(context).width >= 650)
+                      const _InventoryHeader(),
+                    const Divider(height: 1),
+                  ],
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 26),
+                sliver: SliverList.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (_, index) {
+                    final group = filtered[index];
+                    final source = group.product.apiStock;
+                    final id = source['product_id'] ?? source['id'];
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: group.multiple
+                                ? () => showDialog<Product>(
+                                    context: context,
+                                    builder: (_) => _StockOptions(
+                                      group: group,
+                                      query: query,
+                                      selectable: false,
+                                    ),
+                                  )
+                                : null,
+                            child: _InventoryRow(group: group),
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Edit product',
+                          tooltip: 'Бараа засах',
                           icon: const Icon(Icons.edit_outlined),
-                          onPressed: product.apiStock == null
+                          onPressed: id == null
                               ? null
                               : () async {
-                                  final id =
-                                      product.apiStock!['product_id'] ??
-                                      product.apiStock!['id'];
-                                  if (id == null) return;
                                   if (await showDialog<bool>(
                                         context: context,
                                         builder: (_) => _ProductCreateDialog(
@@ -155,25 +185,29 @@ class _ProductsPageState extends State<ProductsPage> {
                                 },
                         ),
                       ],
+                    );
+                  },
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Center(
+                    child: Text(
+                      query.isEmpty
+                          ? 'Монгол, англи нэр, лавлах дугаар, баркод эсвэл үйлдвэрлэгчээр хайна уу'
+                          : '«$query» хайлтаар ${filtered.length} бараа олдлоо',
+                      style: TextStyle(color: muted, fontSize: 11),
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Center(
-              child: Text(
-                query.isEmpty
-                    ? 'Search by English/Mongolian name, reference, barcode, or manufacturer'
-                    : '${filteredProducts.length} products match “$query”',
-                style: TextStyle(color: muted, fontSize: 11),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class _ProductCreateDialog extends StatefulWidget {
@@ -243,11 +277,11 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
       final file = result?.files.single;
       if (file == null) return null;
       if (file.bytes == null || file.bytes!.isEmpty) {
-        throw const FormatException('The selected image could not be read.');
+        throw const FormatException('Сонгосон зургийг уншиж чадсангүй.');
       }
       return mounted ? file : null;
     } catch (e) {
-      if (mounted) setState(() => error = 'Could not open photo: $e');
+      if (mounted) setState(() => error = 'Зураг нээж чадсангүй: $e');
       return null;
     }
   }
@@ -255,7 +289,6 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
   Future<void> _loadReferences() async {
     try {
       final values = await Future.wait([
-        api.get('/product/ref'),
         api.get('/ref-data/PRODUCT_CATEGORY'),
         api.get('/partner/list?no_paginate=1'),
         api.get('/ref-data/PRODUCT_UNIT'),
@@ -269,7 +302,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
         if (!mounted) return;
         final data = Map<String, dynamic>.from(response['data'] as Map);
         if (data['id']?.toString() != widget.editId)
-          throw StateError('Could not identify this product.');
+          throw StateError('Барааг таньж чадсангүй.');
         name.text = data['name'] ?? '';
         mongolianName.text = data['mnName'] ?? '';
         code.text = data['code'] ?? '';
@@ -290,12 +323,11 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
       }
       if (!mounted) return;
       setState(() {
-        products = _asMapList(values[0]['data']);
-        categories = _asMapList(values[1]['data']);
-        suppliers = _asMapList(values[2]);
-        units = _asMapList(values[3]['data']);
-        colors = _asMapList(values[4]['data']);
-        sizes = _asMapList(values[5]['data']);
+        categories = _asMapList(values[0]['data']);
+        suppliers = _asMapList(values[1]);
+        units = _asMapList(values[2]['data']);
+        colors = _asMapList(values[3]['data']);
+        sizes = _asMapList(values[4]['data']);
         loading = false;
       });
     } catch (e) {
@@ -310,38 +342,188 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
 
   String _codeOf(Map<String, dynamic> item) =>
       (item['code'] ?? item['id'] ?? '').toString();
-  String _nameOf(Map<String, dynamic> item) =>
-      (item['mn_name'] ??
-              item['mnName'] ??
-              item['name'] ??
-              item['title'] ??
-              _codeOf(item))
-          .toString();
-
-  List<Map<String, dynamic>> get _filteredProducts {
-    final query = productSearch.text.trim().toLowerCase();
-    if (query.isEmpty) return products;
-    return products
-        .where((product) => _searchableValues(product).contains(query))
-        .toList();
+  String _existingId(Map p) =>
+      (p['id'] ?? p['product_id'] ?? p['productId'] ?? '').toString();
+  String _nameOf(Map p) => [
+    p['mn_name'],
+    p['mnName'],
+    p['product_mn_name'],
+    p['name'],
+    p['product_name'],
+    p['product_display_name'],
+    p['title'],
+    _existingId(p),
+  ].whereType<String>().firstWhere((s) => s.trim().isNotEmpty);
+  String _reference(Map p) =>
+      [
+            p['code'],
+            p['product_code'],
+            p['refNumber'],
+            p['ref_number'],
+            p['reference'],
+            p['sku'],
+          ]
+          .whereType<Object>()
+          .map((v) => v.toString())
+          .where((s) => s.trim().isNotEmpty)
+          .firstOrNull ??
+      '';
+  bool loadingCatalog = false, catalogReady = false;
+  String? catalogError;
+  Map<String, String> searchIndex = {};
+  Future<void> _loadRegisteredProducts() async {
+    if (catalogReady || loadingCatalog) return;
+    setState(() {
+      loadingCatalog = true;
+      catalogError = null;
+    });
+    try {
+      final catalog = _asMapList(await api.get('/product/list?no_paginate=1'));
+      final entries = catalog.where((p) => _existingId(p).isNotEmpty).toList();
+      if (!mounted) return;
+      setState(() {
+        products = entries;
+        searchIndex = _indexProducts(entries);
+        catalogReady = true;
+      });
+      // Some list responses keep SKU and barcode only in the variant catalog.
+      try {
+        final variants = receivingVariants(
+          await api.get('/product/variant/list?no_paginate=1'),
+        );
+        if (!mounted) return;
+        final terms = <String, List<String>>{};
+        for (final variant in variants) {
+          final id = variant['product_id'].toString();
+          if (searchIndex.containsKey(id))
+            (terms[id] ??= []).add(
+              receivingVariantLabel(variant).toLowerCase(),
+            );
+        }
+        setState(() {
+          for (final entry in terms.entries) {
+            searchIndex[entry.key] = [
+              searchIndex[entry.key],
+              ...entry.value,
+            ].join(' ');
+          }
+        });
+      } on Exception {
+        // Product-level names, references and embedded variants are already searchable.
+      }
+    } catch (e) {
+      if (mounted)
+        setState(() => catalogError = 'Барааны каталогийг ачаалж чадсангүй.');
+    } finally {
+      if (mounted) setState(() => loadingCatalog = false);
+    }
   }
 
-  String _searchableValues(Map<String, dynamic> item) => [
-    item['name'],
-    item['mn_name'],
-    item['mnName'],
-    item['english_name'],
-    item['en_name'],
-    item['name_en'],
-    item['product_name'],
-    item['product_display_name'],
-    item['code'],
-    item['sku'],
-    item['barcode'],
-    item['reference'],
-    item['register_number'],
-    item['id'],
-  ].whereType<Object>().join(' ').toLowerCase();
+  Map<String, String> _indexProducts(List<Map<String, dynamic>> rows) => {
+    for (final p in rows)
+      _existingId(p): [
+        ...[
+          'name',
+          'mn_name',
+          'mnName',
+          'english_name',
+          'en_name',
+          'name_en',
+          'product_name',
+          'product_mn_name',
+          'product_display_name',
+          'supplier_name',
+          'sku',
+          'barcode',
+          'barCode',
+          'ref_number',
+          'refNumber',
+          'reference',
+          'code',
+          'product_code',
+        ].map((k) => p[k]),
+        _existingId(p),
+        _reference(p),
+        for (final v in _asMapList(p['variants'])) receivingVariantLabel(v),
+      ].whereType<Object>().join(' ').toLowerCase(),
+  };
+
+  Widget _existingProductPicker() {
+    final terms = _searchTerms(productSearch.text);
+    final matches = products
+        .where((p) => terms.every(searchIndex[_existingId(p)]!.contains))
+        .toList();
+    final chosen = products
+        .where((p) => _existingId(p) == selectedExistingProductId)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: productSearch,
+          enabled: !saving,
+          decoration: const InputDecoration(
+            labelText: 'Бүртгэлтэй бараа хайх',
+            hintText: 'Нэр, лавлах дугаар эсвэл баркод',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onChanged: (_) => setState(() {
+            selectedExistingProductId = null;
+            categoryCode = null;
+            supplierCode = null;
+            error = null;
+          }),
+          onSubmitted: (_) {
+            if (matches.length == 1)
+              _selectExistingProduct(_existingId(matches.single));
+          },
+        ),
+        if (loadingCatalog && !catalogReady)
+          const LinearProgressIndicator()
+        else if (catalogError != null)
+          TextButton.icon(
+            onPressed: _loadRegisteredProducts,
+            icon: const Icon(Icons.refresh),
+            label: Text('$catalogError Дахин оролдох'),
+          )
+        else if (chosen != null)
+          ListTile(
+            leading: const Icon(Icons.check_circle_outline, color: green),
+            title: Text(_nameOf(chosen)),
+            subtitle: Text(_reference(chosen)),
+          )
+        else if (matches.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('Тохирох бараа олдсонгүй.'),
+          )
+        else
+          SizedBox(
+            height: math.min(164.0, matches.length * 52.0),
+            child: ListView.builder(
+              primary: false,
+              itemExtent: 52,
+              itemCount: matches.length,
+              itemBuilder: (_, i) {
+                final p = matches[i];
+                return ListTile(
+                  dense: true,
+                  title: Text(
+                    _nameOf(p),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(_reference(p)),
+                  onTap: saving
+                      ? null
+                      : () => _selectExistingProduct(_existingId(p)),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _picker(
     String label,
@@ -392,7 +574,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
         enabled: !saving,
         decoration: InputDecoration(
           labelText: label,
-          hintText: 'Search by name',
+          hintText: 'Нэрээр хайх',
           prefixIcon: const Icon(Icons.search),
         ),
         onChanged: (_) {
@@ -412,9 +594,11 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
     });
     if (productId == null) return;
     try {
-      final response = await api.get('/product/$productId');
+      final response = await api.get(
+        '/product/${Uri.encodeComponent(productId)}',
+      );
       final data = response['data'];
-      if (data is Map && mounted) {
+      if (data is Map && mounted && selectedExistingProductId == productId) {
         setState(() {
           categoryCode = (data['categoryCode'] ?? data['category_code'])
               ?.toString();
@@ -423,15 +607,15 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = 'Could not read product details: $e');
+      if (mounted && selectedExistingProductId == productId)
+        setState(() => error = 'Барааны мэдээллийг уншиж чадсангүй: $e');
     }
   }
 
   Future<void> _generateBarcode(int index) async {
     if ((categoryCode ?? '').isEmpty || (supplierCode ?? '').isEmpty) {
       setState(
-        () => error =
-            'Choose category and manufacturer before generating a barcode.',
+        () => error = 'Баркод үүсгэхийн өмнө ангилал, үйлдвэрлэгч сонгоно уу.',
       );
       return;
     }
@@ -471,8 +655,8 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
         (supplierCode ?? '').isEmpty) {
       setState(
         () => error = addVariantToExisting
-            ? 'Choose a product before adding its variant.'
-            : 'Enter a product name, category, and manufacturer.',
+            ? 'Хувилбар нэмэхийн өмнө бараа сонгоно уу.'
+            : 'Барааны нэр, ангилал, үйлдвэрлэгчийг оруулна уу.',
       );
       return;
     }
@@ -484,9 +668,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
       for (var i = 0; i < variants.length; i++) {
         if (variants[i].barcode.text.trim().isEmpty) await _generateBarcode(i);
         if (variants[i].barcode.text.trim().isEmpty)
-          throw Exception(
-            'Generate a barcode for every variant before saving.',
-          );
+          throw Exception('Хадгалахын өмнө хувилбар бүрд баркод үүсгэнэ үү.');
       }
       var productId = selectedExistingProductId;
       if (!addVariantToExisting) {
@@ -514,9 +696,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
             (data is Map ? data['id']?.toString() : data?.toString());
       }
       if (productId == null || productId.isEmpty)
-        throw Exception(
-          'Product was created but the API did not return its ID.',
-        );
+        throw Exception('Бараа үүссэн боловч системээс дугаар нь ирсэнгүй.');
       if (!addVariantToExisting && productImage != null) {
         await api.uploadImage(
           '/product/image',
@@ -554,13 +734,13 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
       }
       widget.onCreated?.call(productId);
       if (mounted) {
-        _notice(context, 'Product and variants saved.');
+        _notice(context, 'Бараа, хувилбарууд хадгалагдлаа.');
         Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
         setState(() => error = e.toString());
-        _notice(context, 'Could not finish saving: $e', failed: true);
+        _notice(context, 'Хадгалж чадсангүй: $e', failed: true);
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -571,16 +751,14 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
   Widget build(BuildContext context) => AlertDialog(
     insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
     title: Text(
-      widget.editId == null
-          ? 'Add product and variants'
-          : 'Edit product and variants',
+      widget.editId == null ? 'Бараа, хувилбар нэмэх' : 'Бараа, хувилбар засах',
     ),
     content: SizedBox(
       width: 720,
       child: loading
           ? const SizedBox(
               height: 180,
-              child: _BusyBar('Loading product details…'),
+              child: _BusyBar('Барааны мэдээллийг ачаалж байна…'),
             )
           : SingleChildScrollView(
               child: Column(
@@ -593,83 +771,50 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                       segments: const [
                         ButtonSegment(
                           value: false,
-                          label: Text('Create new product'),
+                          label: Text('Шинэ бараа үүсгэх'),
                         ),
                         ButtonSegment(
                           value: true,
-                          label: Text('Add variant to existing'),
+                          label: Text('Бүртгэлтэй бараанд хувилбар нэмэх'),
                         ),
                       ],
                       selected: {addVariantToExisting},
                       onSelectionChanged: saving
                           ? null
-                          : (value) => setState(() {
-                              addVariantToExisting = value.first;
-                              error = null;
-                            }),
+                          : (value) {
+                              setState(() {
+                                addVariantToExisting = value.first;
+                                error = null;
+                              });
+                              if (value.first) _loadRegisteredProducts();
+                            },
                     ),
                   const SizedBox(height: 14),
                   if (addVariantToExisting)
-                    Column(
-                      children: [
-                        TextField(
-                          controller: productSearch,
-                          decoration: const InputDecoration(
-                            labelText: 'Search product name or reference',
-                          ),
-                          onChanged: (_) => setState(() {
-                            selectedExistingProductId = null;
-                            categoryCode = null;
-                            supplierCode = null;
-                          }),
-                        ),
-                        _ReferenceDropdown(
-                          key: ValueKey(productSearch.text),
-                          initialValue: selectedExistingProductId,
-                          decoration: const InputDecoration(
-                            labelText: 'Existing product *',
-                          ),
-                          items: _filteredProducts
-                              .map(
-                                (p) => DropdownMenuItem(
-                                  value: (p['id'] ?? p['product_id'])
-                                      ?.toString(),
-                                  child: Text(
-                                    '${_nameOf(p)} · ${p['code'] ?? p['id'] ?? ''}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: saving ? null : _selectExistingProduct,
-                        ),
-                      ],
-                    )
+                    _existingProductPicker()
                   else ...[
                     TextField(
                       controller: name,
                       decoration: const InputDecoration(
-                        labelText: 'Product name *',
+                        labelText: 'Барааны нэр *',
                       ),
                     ),
                     TextField(
                       controller: mongolianName,
                       decoration: const InputDecoration(
-                        labelText: 'Mongolian name',
+                        labelText: 'Монгол нэр',
                       ),
                     ),
                     TextField(
                       controller: code,
                       decoration: const InputDecoration(
-                        labelText: 'Reference number (optional)',
+                        labelText: 'Лавлах дугаар (заавал биш)',
                       ),
                     ),
                     TextField(
                       controller: description,
                       maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Description',
-                      ),
+                      decoration: const InputDecoration(labelText: 'Тайлбар'),
                     ),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -683,7 +828,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                               },
                         icon: const Icon(Icons.image_outlined),
                         label: Text(
-                          productImage?.name ?? 'Choose product photo',
+                          productImage?.name ?? 'Барааны зураг сонгох',
                         ),
                       ),
                     ),
@@ -704,13 +849,13 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                         ),
                       ),
                     _picker(
-                      'category',
+                      'Ангилал',
                       categories,
                       categoryCode,
                       (v) => setState(() => categoryCode = v),
                     ),
                     _picker(
-                      'manufacturer',
+                      'Үйлдвэрлэгч',
                       suppliers,
                       supplierCode,
                       (v) => setState(() => supplierCode = v),
@@ -722,7 +867,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'Product category and manufacturer loaded for automatic barcode generation.',
+                          'Баркод үүсгэхэд шаардлагатай ангилал, үйлдвэрлэгчийн мэдээлэл бэлэн.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ),
@@ -733,7 +878,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                     final variant = entry.value;
                     return Card(
                       key: ObjectKey(variant),
-                      color: const Color(0xfff6f8f6),
+                      color: inputSurface,
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Column(
@@ -742,7 +887,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'Variant ${i + 1}',
+                                    'Хувилбар ${i + 1}',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.bold,
                                     ),
@@ -765,7 +910,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                                 TextField(
                                   controller: variant.barcode,
                                   decoration: InputDecoration(
-                                    labelText: 'Variant barcode',
+                                    labelText: 'Хувилбарын баркод',
                                     suffixIcon: IconButton(
                                       onPressed: saving
                                           ? null
@@ -777,7 +922,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                                 TextField(
                                   controller: variant.weight,
                                   decoration: const InputDecoration(
-                                    labelText: 'Size / weight',
+                                    labelText: 'Хэмжээ / жин',
                                   ),
                                 ),
                               ],
@@ -808,26 +953,27 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                                       },
                                 icon: const Icon(Icons.image_outlined),
                                 label: Text(
-                                  variant.image?.name ?? 'Choose variant photo',
+                                  variant.image?.name ??
+                                      'Хувилбарын зураг сонгох',
                                 ),
                               ),
                             ),
                             _ProductFields(
                               children: [
                                 _picker(
-                                  'unit',
+                                  'Нэгж',
                                   units,
                                   variant.unitCode,
                                   (v) => setState(() => variant.unitCode = v),
                                 ),
                                 _picker(
-                                  'color',
+                                  'Өнгө',
                                   colors,
                                   variant.colorCode,
                                   (v) => setState(() => variant.colorCode = v),
                                 ),
                                 _picker(
-                                  'product size',
+                                  'Барааны хэмжээ',
                                   sizes,
                                   variant.sizeCode,
                                   (v) => setState(() => variant.sizeCode = v),
@@ -845,7 +991,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                       onPressed: () =>
                           setState(() => variants.add(_NewProductVariant())),
                       icon: const Icon(Icons.add),
-                      label: const Text('Add variant'),
+                      label: const Text('Хувилбар нэмэх'),
                     ),
                   ),
                   if (error != null)
@@ -853,7 +999,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                       alignment: Alignment.centerLeft,
                       child: Text(
                         error!,
-                        style: const TextStyle(color: Colors.red),
+                        style: const TextStyle(color: errorInk),
                       ),
                     ),
                 ],
@@ -863,7 +1009,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
     actions: [
       TextButton(
         onPressed: saving ? null : () => Navigator.pop(context, false),
-        child: const Text('Cancel'),
+        child: const Text('Болих'),
       ),
       FilledButton(
         onPressed:
@@ -876,7 +1022,7 @@ class _ProductCreateDialogState extends State<_ProductCreateDialog> {
                 height: 18,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Save product'),
+            : const Text('Бараа хадгалах'),
       ),
     ],
   );

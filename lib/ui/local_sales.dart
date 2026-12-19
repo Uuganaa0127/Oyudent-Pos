@@ -1,0 +1,248 @@
+part of '../main.dart';
+
+File _posFile(String collection, List<String> key, {Directory? directory}) {
+  final env = Platform.environment;
+  final home = env['HOME'] ?? env['USERPROFILE'];
+  final root = Platform.isWindows
+      ? env['LOCALAPPDATA']
+      : Platform.isMacOS
+      ? (home == null ? null : '$home/Library/Application Support')
+      : env['XDG_DATA_HOME'] ?? (home == null ? null : '$home/.local/share');
+  if (root == null)
+    throw const FileSystemException('Хадгалах хавтас олдсонгүй');
+  final name = base64Url.encode(utf8.encode(jsonEncode(key)));
+  final storage = directory?.path ?? '$root/Oyudent POS';
+  return File('$storage/$collection/$name.json');
+}
+
+void _writeLocal(File file, Map<String, dynamic>? data) {
+  if (data == null) {
+    if (file.existsSync()) file.deleteSync();
+    return;
+  }
+  file.parent.createSync(recursive: true);
+  final temp = File('${file.path}.$pid.tmp');
+  temp.writeAsStringSync(jsonEncode(data), flush: true);
+  temp.renameSync(file.path);
+}
+
+extension _SalesRecovery on _PosShellState {
+  File? get _draftFile => activeDraftUser == null || selectedBranchId == null
+      ? null
+      : _posFile('drafts', [
+          activeDraftUser!,
+          selectedBranchId!,
+        ], directory: widget.draftDirectory);
+
+  void _saveDraft({bool strict = false}) {
+    if (!draftReady || !mounted || !isApiConnected) {
+      if (strict) throw StateError('Ноорог хадгалахад бэлэн биш байна.');
+      return;
+    }
+    try {
+      final file = _draftFile;
+      if (file == null) {
+        if (strict)
+          throw StateError('Ноорог хадгалахын тулд дахин нэвтэрнэ үү.');
+        return;
+      }
+      _writeLocal(
+        file,
+        cart.isEmpty && printedOrder == null
+            ? null
+            : {
+                'company': selectedApiCompanyId,
+                'loanMonths': orderMonths,
+                'loanStart': orderStart,
+                'printedOrder': printedOrder,
+                'vatAccount': vatAccountController.text,
+                'noVatAccount': noVatAccountController.text,
+                'note': noteController.text,
+                'vat': withVat,
+                'invoiceDocument': invoiceDocument,
+                'date': invoiceDate.toIso8601String(),
+                'lines': [
+                  for (final e in cart.entries)
+                    {
+                      'stock': _stockLineKey(products[e.key].apiStock),
+                      'quantity': e.value,
+                      'catalogPrice': products[e.key].price,
+                      'price': salePrices[e.key],
+                      'note': lineNotes[e.key],
+                      if (lineDispatchFields[e.key]?.expiry != null)
+                        'expiry': lineDispatchFields[e.key]!.expiry,
+                      if (lineDispatchFields[e.key]?.lot != null)
+                        'lotOverride': lineDispatchFields[e.key]!.lot,
+                      'name': products[e.key].name,
+                    },
+                ],
+              },
+      );
+    } catch (_) {
+      if (strict) rethrow;
+      _notice(context, 'Нооргийг төхөөрөмжид хадгалж чадсангүй.', failed: true);
+    }
+  }
+
+  Future<void> _offerDraft() async {
+    draftReady = false;
+    recoveredDraft = false;
+    printedOrder = null;
+    final branch = selectedBranchId;
+    try {
+      final file = _draftFile;
+      if (file == null || !file.existsSync()) return;
+      final data = jsonDecode(file.readAsStringSync()) as Map;
+      final lines = data['lines'] as List;
+      printedOrder = data['printedOrder'] as Map<String, dynamic>?;
+      final restore = printedOrder != null
+          ? true
+          : await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Дуусаагүй борлуулалт'),
+                content: Text('$currentWarehouse · ${lines.length} мөр'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Ноорог устгах'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Ноорог сэргээх'),
+                  ),
+                ],
+              ),
+            );
+      if (!mounted || branch != selectedBranchId) return;
+      if (restore == false) {
+        _writeLocal(file, null);
+        return;
+      }
+      if (restore != true) return;
+      final changes = <String>[];
+      final indices = <String, List<int>>{};
+      for (var i = 0; i < products.length; i++) {
+        final row = products[i].apiStock;
+        if (_hasOrderIds(row)) (indices[_stockLineKey(row)] ??= []).add(i);
+      }
+      for (final line in lines.whereType<Map>()) {
+        final hits = indices[line['stock']];
+        final qty = line['quantity'];
+        if (hits == null || hits.length != 1 || qty is! int || qty <= 0) {
+          changes.add('${line['name']}: мөр олдсонгүй');
+          continue;
+        }
+        final i = hits.single;
+        final available = products[i].quantity.floor().clamp(0, qty).toInt();
+        if (available != qty)
+          changes.add('${products[i].name}: $qty → $available');
+        if (available == 0) continue;
+        cart[i] = available;
+        if (line['catalogPrice'] == products[i].price) {
+          if (line['price'] is num)
+            salePrices[i] = (line['price'] as num).toDouble();
+        } else {
+          changes.add('${products[i].name}: шинэ үнэ ${products[i].price} ₮');
+        }
+        final expiry = _normalizedExpiry(line['expiry']?.toString() ?? '');
+        final lot = line['lotOverride'] as String?;
+        if (expiry != null || lot != null)
+          lineDispatchFields[i] = (lot: lot, expiry: expiry);
+        lineNotes[i] = line['note']?.toString() ?? '';
+      }
+      final buyer = data['company'];
+      selectedApiCompanyId =
+          apiCompanies.any((r) => r['id'].toString() == buyer) ? buyer : null;
+      vatAccountController.text =
+          data['vatAccount']?.toString() ?? vatAccountController.text;
+      noVatAccountController.text =
+          data['noVatAccount']?.toString() ?? noVatAccountController.text;
+      withVat = data['vat'] == true;
+      orderMonths = _asInt(data['loanMonths']);
+      orderStart = data['loanStart']?.toString() ?? '';
+      invoiceDocument = data['invoiceDocument'] == true;
+      invoiceDate = DateTime.tryParse('${data['date']}') ?? DateTime.now();
+      noteController.text = data['note']?.toString() ?? '';
+      recoveredDraft = true;
+      if (changes.isNotEmpty && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Нооргийн өөрчлөлт'),
+            content: SingleChildScrollView(child: Text(changes.join('\n'))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Хаах'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted)
+        _notice(context, 'Ноорог сэргээж чадсангүй: $e', failed: true);
+    } finally {
+      if (mounted && branch == selectedBranchId) draftReady = true;
+    }
+  }
+
+  Future<void> _scanSale(String input) async {
+    final code = input.trim();
+    if (code.isEmpty || apiBusy) return;
+    final matches = products.where((p) => p.barcode.trim() == code).toList();
+    if (matches.isEmpty) {
+      _notice(context, 'Баркод олдсонгүй: $code');
+      searchController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: searchController.text.length,
+      );
+      scanFocus.requestFocus();
+      return;
+    }
+    final available = matches
+        .where(
+          (p) =>
+              p.quantity >= (cart[products.indexOf(p)] ?? 0) + 1 &&
+              _hasOrderIds(p.apiStock),
+        )
+        .toList();
+    Product? selected;
+    if (available.length == 1) {
+      selected = available.single;
+    } else if (available.isNotEmpty) {
+      selected = await showDialog<Product>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Баркодын бараа сонгох'),
+          children: [
+            for (final p in available)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, p),
+                child: Text(
+                  [
+                    p.name,
+                    p.detail,
+                    p.apiStock['color_name'],
+                    p.lotNumber,
+                    'Үлдэгдэл: ${p.quantity}',
+                  ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
+                ),
+              ),
+          ],
+        ),
+      );
+    } else {
+      _notice(context, 'Энэ баркодын борлуулах үлдэгдэл хүрэлцэхгүй.');
+    }
+    if (!mounted) return;
+    if (selected != null) {
+      _addToCart(selected);
+      _highlightScan(selected);
+    }
+    _resetSaleSearch();
+    scanFocus.requestFocus();
+  }
+}

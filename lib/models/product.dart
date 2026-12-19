@@ -1,15 +1,15 @@
 part of '../main.dart';
 
 class Product {
-  final String name, detail, emoji;
+  final String name, detail;
   final String reference, lotNumber, barcode;
   final String categoryCode, categoryName;
   final String? imageUrl;
-  final int price, oyudentStock, centechStock;
-  final Color tint;
-  final Map<String, dynamic>? apiStock;
+  final int price;
+  final num quantity;
+  final Map<String, dynamic> apiStock;
   String get searchText {
-    final source = apiStock ?? const <String, dynamic>{};
+    final source = apiStock;
     return [
       name,
       detail,
@@ -28,11 +28,23 @@ class Product {
       source['name_en'],
       source['sku'],
       source['code'],
+      source['refNumber'],
+      source['ref_number'],
+      source['reference'],
+      source['barCode'],
+      source['product_code'],
+      for (final v in _asMapList(source['variants'])) receivingVariantLabel(v),
       source['manufacturer_name'],
       source['supplier_name'],
       source['supplier_code'],
       source['partner_name'],
       source['barcode'],
+      source['scope'],
+      source['warehouse_name'],
+      source['invoice_number'],
+      source['lot_no'],
+      source['note'],
+      source['expiration_date'],
       source['size'],
       source['size_name'],
       source['color'],
@@ -50,18 +62,15 @@ class Product {
   const Product(
     this.name,
     this.detail,
-    this.price,
-    this.emoji,
-    this.tint, {
+    this.price, {
     required this.reference,
     required this.lotNumber,
     required this.barcode,
-    required this.oyudentStock,
-    required this.centechStock,
+    required this.quantity,
     this.categoryCode = '',
     this.categoryName = '',
     this.imageUrl,
-    this.apiStock,
+    required this.apiStock,
   });
 
   factory Product.fromApi(Map<String, dynamic> stock) {
@@ -71,7 +80,7 @@ class Product {
                 stock['product_mn_name'] ??
                 stock['name'] ??
                 stock['mn_name'] ??
-                'Product')
+                'Бараа')
             .toString();
     final categoryName = (stock['category_name'] ?? stock['category'] ?? '')
         .toString();
@@ -86,19 +95,26 @@ class Product {
       unit,
       warehouse,
     ].where((part) => part.trim().isNotEmpty).join(' · ');
+    final quantity = num.tryParse('${stock['quantity']}') ?? 0;
     return Product(
       name,
-      detail.isEmpty ? 'Inventory item' : detail,
+      detail.isEmpty ? 'Бараа' : detail,
       _asInt(stock['unit_price'] ?? stock['base_unit_price'] ?? stock['price']),
-      '📦',
-      const Color(0xFFE9EFE4),
-      reference: (stock['sku'] ?? stock['product_code'] ?? stock['code'] ?? '')
-          .toString(),
-      lotNumber: (stock['lot_number'] ?? stock['expiration_date'] ?? '')
-          .toString(),
+      reference:
+          [
+            stock['sku'],
+            stock['product_code'],
+            stock['code'],
+          ].whereType<String>().where((v) => v.trim().isNotEmpty).firstOrNull ??
+          '',
+      lotNumber:
+          (stock['lot_number'] ??
+                  stock['lot_no'] ??
+                  stock['expiration_date'] ??
+                  '')
+              .toString(),
       barcode: (stock['barcode'] ?? '').toString(),
-      oyudentStock: _asInt(stock['quantity']),
-      centechStock: _asInt(stock['quantity']),
+      quantity: quantity,
       categoryCode: categoryCode,
       categoryName: categoryName,
       imageUrl: _productImageUrl(
@@ -116,23 +132,20 @@ class Product {
         (product['name'] ??
                 product['mn_name'] ??
                 product['product_display_name'] ??
-                'Product')
+                'Бараа')
             .toString();
     final categoryName = (product['category_name'] ?? '').toString();
     final description = (product['description'] ?? '').toString();
     return Product(
       name,
       description.trim().isEmpty
-          ? (categoryName.isEmpty ? 'No stock in this branch' : categoryName)
+          ? (categoryName.isEmpty ? 'Энэ салбарт үлдэгдэлгүй' : categoryName)
           : description,
       0,
-      '📦',
-      const Color(0xFFE9EFE4),
       reference: (product['code'] ?? product['sku'] ?? '').toString(),
       lotNumber: '',
-      barcode: '',
-      oyudentStock: 0,
-      centechStock: 0,
+      barcode: (product['barcode'] ?? '').toString(),
+      quantity: 0,
       categoryCode: (product['category_code'] ?? '').toString(),
       categoryName: categoryName,
       imageUrl: _productImageUrl(
@@ -175,7 +188,10 @@ int _asInt(dynamic value) => value is num
     ? value.toInt()
     : int.tryParse('$value') ?? (double.tryParse('$value')?.round() ?? 0);
 
-List<Map<String, dynamic>> _asMapList(dynamic value) {
+List<Map<String, dynamic>> _asMapList(
+  dynamic value, {
+  bool requiredList = false,
+}) {
   if (value is List) {
     return value
         .whereType<Map>()
@@ -184,9 +200,12 @@ List<Map<String, dynamic>> _asMapList(dynamic value) {
   }
   if (value is Map) {
     for (final key in ['items', 'data', 'rows']) {
-      if (value.containsKey(key)) return _asMapList(value[key]);
+      if (value.containsKey(key))
+        return _asMapList(value[key], requiredList: requiredList);
     }
   }
+  if (requiredList)
+    throw const FormatException('Серверийн жагсаалт дутуу байна.');
   return <Map<String, dynamic>>[];
 }
 
@@ -206,7 +225,7 @@ String _apiMessage(Map<String, dynamic> body, int statusCode) {
   if (errors is List && errors.isNotEmpty) return errors.first.toString();
   return (body['message'] ??
           body['error'] ??
-          'API request failed ($statusCode)')
+          'Системийн хүсэлт амжилтгүй ($statusCode)')
       .toString();
 }
 
@@ -217,10 +236,115 @@ String _refName(Map<String, dynamic> value) =>
             value['title'] ??
             value['code'] ??
             value['id'] ??
-            'Option')
+            'Сонголт')
         .toString();
 
 String _formatInvoiceDate(DateTime date) {
   String two(int value) => value.toString().padLeft(2, '0');
   return '${date.year}-${two(date.month)}-${two(date.day)} ${two(date.hour)}:${two(date.minute)}';
+}
+
+Object? _orderInvoiceId(Map<String, dynamic> stock) =>
+    stock['in_invoice_id'] == '00000000-0000-0000-0000-000000000000'
+    ? ''
+    : stock['in_invoice_id'];
+
+bool _hasOrderIds(Map<String, dynamic> row) => [
+  'product_id',
+  'variant_id',
+  'warehouse_id',
+].every((field) => row[field]?.toString().trim().isNotEmpty == true);
+
+List<String> _searchTerms(String text) => text
+    .toLowerCase()
+    .trim()
+    .split(RegExp(r'\s+'))
+    .where((s) => s.isNotEmpty)
+    .toList();
+
+class _ProductGroup {
+  _ProductGroup(this.lines);
+  final List<Product> lines;
+  Product get product => lines.first;
+  bool get multiple => lines.length > 1;
+  late final branchQuantity = lines.fold<num>(0, (sum, p) => sum + p.quantity);
+  late final _search = {for (final p in lines) p: p.searchText};
+  bool matches(String query) {
+    final terms = _searchTerms(query);
+    return _search.values.any((s) => terms.every(s.contains));
+  }
+
+  List<Product> choices(String query) {
+    final terms = _searchTerms(query);
+    return terms.isEmpty
+        ? lines
+        : lines.where((p) => terms.every(_search[p]!.contains)).toList();
+  }
+
+  static Object variantKey(Product p) {
+    final id = p.apiStock['variant_id']?.toString();
+    return id == null || id.isEmpty ? p : id;
+  }
+
+  static Object warehouseKey(Product p) {
+    final row = p.apiStock;
+    final id = row['warehouse_id'] ?? row['warehouse_name'];
+    return id == null
+        ? p
+        : ((row['branch_id'] ?? row['scope'])?.toString(), id.toString());
+  }
+
+  late final String optionsLabel =
+      '${lines.map(variantKey).toSet().length} хувилбар · ${lines.map(warehouseKey).toSet().length} агуулах';
+
+  static List<_ProductGroup> byProduct(Iterable<Product> rows) =>
+      groupRows(rows, (p) {
+        final id = p.apiStock['product_id'] ?? p.apiStock['id'];
+        return id == null || id.toString().isEmpty ? p : id.toString();
+      }).values.map(_ProductGroup.new).toList();
+
+  static Map<Object, List<Product>> groupRows(
+    Iterable<Product> rows,
+    Object Function(Product) key,
+  ) {
+    final grouped = <Object, List<Product>>{};
+    for (final row in rows) {
+      (grouped[key(row)] ??= []).add(row);
+    }
+    return grouped;
+  }
+}
+
+String _stockLineKey(Map<String, dynamic> stock) => jsonEncode([
+  for (final field in ['product_id', 'variant_id', 'warehouse_id'])
+    stock[field]?.toString(),
+  _orderInvoiceId(stock)?.toString() ?? '',
+  if ((_orderInvoiceId(stock)?.toString() ?? '').isEmpty)
+    (stock['lot_number'] ?? stock['lot_no'] ?? '').toString(),
+]);
+
+List<Product> _mergeWarehouseStock(
+  List<Map<String, dynamic>> apiCatalog,
+  List<Map<String, dynamic>> apiStockRows,
+) {
+  final catalogById = <String, Map<String, dynamic>>{};
+  for (final item in apiCatalog) {
+    final id = (item['id'] ?? item['product_id'] ?? '').toString();
+    if (id.isNotEmpty) catalogById[id] = item;
+  }
+  final productsWithStock = <Product>[];
+  final stockedIds = <String>{};
+  for (final stock in apiStockRows) {
+    final productId = (stock['product_id'] ?? stock['id'] ?? '').toString();
+    final catalog = catalogById[productId];
+    if (productId.isNotEmpty) stockedIds.add(productId);
+    productsWithStock.add(Product.fromApi({...?catalog, ...stock}));
+  }
+  for (final catalog in apiCatalog) {
+    final id = (catalog['id'] ?? catalog['product_id'] ?? '').toString();
+    if (id.isEmpty || !stockedIds.contains(id)) {
+      productsWithStock.add(Product.fromCatalog(catalog));
+    }
+  }
+  return productsWithStock;
 }

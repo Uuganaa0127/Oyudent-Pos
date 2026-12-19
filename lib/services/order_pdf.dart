@@ -1,4 +1,7 @@
 import 'package:flutter/services.dart';
+
+import 'invoice_payment.dart';
+
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
@@ -34,11 +37,7 @@ Future<Uint8List> buildOrderPdf(
         pw.Text('Огноо ${value(order['invoice_date'])}'),
         pw.Text('Салбар ${value(order['branch_name'])}'),
         pw.Text('Харилцагч ${value(order['company_name'])}'),
-        pw.Text(
-          order['is_paid'] == true
-              ? 'Төлбөрийн төлөв: Төлөгдсөн'
-              : 'Төлбөрийн төлөв: Төлөгдөөгүй',
-        ),
+        pw.Text('Төлбөрийн төлөв: ${InvoicePayment.read(order).state.label}'),
         if (account.isNotEmpty) pw.Text('Төлбөр хүлээн авах данс $account'),
         pw.SizedBox(height: 14),
         pw.TableHelper.fromTextArray(
@@ -75,7 +74,7 @@ Future<Uint8List> buildOrderPdf(
               pw.Text('Дүн: ${amount(order['subtotal'])} ₮'),
               pw.Text('НӨАТ: ${amount(order['tax'])} ₮'),
               pw.Text(
-                'Нийт төлөх: ${amount(order['total'])} ₮',
+                'Нийт төлөх: ${amount(order['total_gross'] ?? order['total_amount'] ?? order['total'])} ₮',
                 style: const pw.TextStyle(fontSize: 13),
               ),
             ],

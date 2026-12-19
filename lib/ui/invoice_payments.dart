@@ -1,0 +1,126 @@
+part of '../main.dart';
+
+bool _delivered(LoanRow row) => row['status_code'] == 'ORDER_STATUS_DELIVERED';
+
+class _InvoicePayments {
+  _InvoicePayments(this.rows, String? account, Directory? directory) {
+    if (account != null && account.trim().isNotEmpty) {
+      try {
+        final file = _posFile('payment-notes', [account], directory: directory);
+        if (file.existsSync())
+          notes = jsonDecode(file.readAsStringSync()) as LoanRow;
+        notesFile = file;
+      } catch (_) {
+        notesUnavailable = true;
+      }
+    }
+    for (final row in rows) {
+      server[row] = InvoicePayment.read(row);
+      if (row['is_loan'] == true) loading = true;
+    }
+  }
+
+  final List<LoanRow> rows;
+  final server = <LoanRow, InvoicePayment>{};
+  bool loading = false, notesUnavailable = false, loansUnavailable = false;
+  File? notesFile;
+  LoanRow notes = {};
+
+  Future<void> loadLoans(LoanApi api) async {
+    try {
+      final payments = paymentsByOrder(await api.orderList());
+      for (final row in rows) {
+        if (row['is_loan'] != true) continue;
+        final payment = payments[row['id']?.toString()];
+        if (payment != null) server[row] = payment;
+      }
+    } catch (_) {
+      loansUnavailable = true;
+    } finally {
+      loading = false;
+    }
+  }
+
+  // A changed invoice amount invalidates any previous cashier note.
+  String _key(LoanRow row) => jsonEncode([
+    row['id'].toString(),
+    row['branch_id'],
+    row['invoice_number'],
+    invoiceTotal(row),
+  ]);
+
+  bool canNote(LoanRow row) =>
+      notesFile != null &&
+      (row['id']?.toString() ?? '').isNotEmpty &&
+      row['is_loan'] != true &&
+      server[row]?.state == PaymentState.unknown &&
+      !InvoicePayment.hasEvidence(row);
+
+  InvoicePayment payment(LoanRow row) {
+    if (notes.isNotEmpty && canNote(row)) {
+      final note = notes[_key(row)];
+      if (note is bool) {
+        return InvoicePayment(
+          note ? PaymentState.paid : PaymentState.unpaid,
+          local: true,
+        );
+      }
+    }
+    return server[row] ?? InvoicePayment.unknown;
+  }
+
+  void save(LoanRow row, PaymentState state) {
+    if (!canNote(row)) return;
+    final next = {...notes};
+    if (state == PaymentState.unknown) {
+      next.remove(_key(row));
+    } else {
+      next[_key(row)] = state == PaymentState.paid;
+    }
+    _writeLocal(notesFile!, next.isEmpty ? null : next);
+    notes = next;
+  }
+}
+
+class _PaymentBadge extends StatelessWidget {
+  const _PaymentBadge(this.payment);
+  final InvoicePayment payment;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, background, icon) = switch (payment.state) {
+      PaymentState.paid => (green, activeSurface, Icons.check_circle_outline),
+      PaymentState.unpaid => (errorInk, errorSurface, Icons.pending_outlined),
+      PaymentState.partial => (
+        warningInk,
+        warningSurface,
+        Icons.pie_chart_outline,
+      ),
+      PaymentState.unknown => (muted, deepSpaceMid, Icons.help_outline),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 5),
+          Text(
+            payment.local
+                ? '${payment.state.label} · Энэ төхөөрөмж'
+                : payment.state.label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
