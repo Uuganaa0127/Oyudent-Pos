@@ -30,6 +30,7 @@ class _PosShellState extends State<PosShell> {
   static const lowStockThreshold = 5;
   OyudentApi get _api => OyudentApi(apiToken);
   void _resetSaleSearch() {
+    _searchDebounce?.cancel();
     searchController.clear();
     setState(() => searchQuery = '');
   }
@@ -111,7 +112,33 @@ class _PosShellState extends State<PosShell> {
     }
   }
 
-  final scanFocus = FocusNode();
+  bool _scanning = false;
+  Timer? _searchDebounce;
+  late final scanFocus = FocusNode(
+    onKeyEvent: (_, event) {
+      // A Tab suffix should still navigate normally for ordinary text searches.
+      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
+        final code = searchController.text.trim();
+        if (code.isNotEmpty && products.any((p) => p.barcode.trim() == code)) {
+          _scanSale(code);
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    },
+  );
+
+  void _applySearch(String value) => setState(() => searchQuery = value.trim());
+
+  void _searchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 80), () {
+      if (mounted && searchController.text == value) {
+        _applySearch(value);
+      }
+    });
+  }
+
   late String? activeDraftUser = widget.accountId;
   Map<String, dynamic>? printedOrder;
   bool checkoutBusy = false;
@@ -866,6 +893,7 @@ class _PosShellState extends State<PosShell> {
   @override
   void dispose() {
     scanTimer?.cancel();
+    _searchDebounce?.cancel();
     scanFocus.dispose();
     searchController.dispose();
     noteController.dispose();
@@ -1308,10 +1336,10 @@ class _PosShellState extends State<PosShell> {
                   child: TextField(
                     controller: searchController,
                     focusNode: scanFocus,
+                    onEditingComplete: () {}, // Keep focus between scans.
                     onSubmitted: _scanSale,
                     autofocus: true,
-                    onChanged: (value) =>
-                        setState(() => searchQuery = value.trim()),
+                    onChanged: _searchChanged,
                     decoration: InputDecoration(
                       hintText: _t(
                         'Барааны нэр, код эсвэл баркод',

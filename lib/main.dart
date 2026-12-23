@@ -8,7 +8,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:async' show TimeoutException, Timer;
 
-import 'package:flutter/services.dart' show rootBundle, MethodChannel;
+import 'package:flutter/services.dart'
+    show rootBundle, MethodChannel, KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
 
 import 'package:pdf/pdf.dart' show PdfPageFormat;
@@ -56,6 +57,7 @@ part 'ui/transfer_review.dart';
 part 'ui/invoice_pages.dart';
 part 'ui/invoice_payments.dart';
 part 'ui/payment_workspace.dart';
+part 'ui/collect_payment.dart';
 part 'ui/sales_suggestions.dart';
 part 'ui/invoice_download.dart';
 part 'ui/order_details.dart';

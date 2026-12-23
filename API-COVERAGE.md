@@ -2,7 +2,7 @@
 
 Reviewed 18 December 2026 for the desktop POS and the Warehouse app in this repository. The scope covers the Excel, loan, checkout, catalogue, receiving and delivery workflows. It does not cover unrelated admin modules. Paths below use `https://api.oyudent.com/admin/api/v1` unless another host is shown.
 
-The cashier menu contains Борлуулалт, Зарлага and Зээл. Open Warehouse to manage Бараа, Орлого and Туслах утга. The cashier still reads the catalogue and category filters, checks stock and compares transfer receipts. The separate Oyudent-Warehouse repository has its own release cycle.
+The cashier menu contains Борлуулалт, Зарлага and Зээл. Open Warehouse to manage Бараа, Орлого and Туслах утга. The cashier still reads the catalogue and category filters, checks stock and excludes internal transfers from customer collections. The separate Oyudent-Warehouse repository has its own release cycle.
 
 ## Excel and loans
 
@@ -19,7 +19,7 @@ The cashier menu contains Борлуулалт, Зарлага and Зээл. Ope
 | Order installments | POST `/order-loan/pay`, `/order-loan/schedule/edit` | Record a full payment or edit an unpaid schedule. No automatic payment posting. |
 | Warehouse product Excel | POST `/product/excel` | Multipart file, optional images_zip, dry_run and upsert. Templates come from `admin.oyudent.com/images/product_bulk_template.xlsx` and `/images/product.zip`. |
 | Орлого Excel in Warehouse and Зарлага Excel in POS | GET `/in-invoice/stock-detail/list`, `/order/detail/:id` | Local workbook generation from the saved invoice and item data. The heading uses the saved invoice total. Line amounts use unit prices and quantities. Receiving includes extra per-unit cost. |
-| Transfer review | GET `/order/internal-transfer/list`, `/in-invoice/list`, `/in-invoice/stock-detail/list`, `/order/detail/:id` | Read-only. Uses exact invoice numbers to narrow the report. Check direction, date and warehouse when numbers repeat. The backend controls automatic receiving. |
+| Зарлага → Төлсөн болгох | GET `/order/detail/:id` | Rechecks delivery, identity and amount. Payments including date and receiving account are recorded only in the local or shared POS register. The backend still controls automatic receiving. |
 
 ## Other connections
 

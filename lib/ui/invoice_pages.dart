@@ -265,28 +265,120 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   }
 
   final pending = <String>{};
-  final shipmentInfo = <String, Map<String, dynamic>>{};
   File marker(String id) => _posFile('shipment-check', [id]);
-  Future<void> review(Map<String, dynamic> order) async {
-    final id = order['id'].toString();
-    if (!shipmentInfo.containsKey(id)) {
-      try {
-        final file = _posFile('transfer-links', [id]);
-        if (file.existsSync())
-          shipmentInfo[id] =
-              jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      } on FormatException {
-        /* Use the server record. */
-      } on FileSystemException {
-        /* Use the server record. */
+
+  bool canCollect(RecordRow row) =>
+      widget.accountId?.isNotEmpty == true &&
+      !payments.registerUnavailable &&
+      eligibleInvoice(row) &&
+      _destinationBranch(row, widget.branches) == null &&
+      ((payments.register ?? RegisterSnapshot([])).due(row) ?? 0) > 0 &&
+      payments.payment(row).state != PaymentState.paid;
+
+  Future<void> pay(RecordRow row) async {
+    final id = row['id'].toString();
+    if (busyOrderIds.contains(id) || !canCollect(row)) return;
+    setState(() => busyOrderIds.add(id));
+    try {
+      final source = await _openRegister(widget.accountId!, widget.directory);
+      final snapshot = await source.read();
+      if (!mounted) return;
+      if ((snapshot.due(row) ?? 0) <= 0) {
+        await _loadOrders();
+        if (mounted)
+          _notice(context, 'Үлдэгдэл өөрчлөгдсөн байна. Төлбөрөө шалгана уу.');
+        return;
       }
+      setState(() => busyOrderIds.remove(id));
+      final update = await _collectPayment(
+        context,
+        row,
+        api: api,
+        branches: widget.branches,
+        branchName:
+            (row['branch_name'] ??
+                    widget.branches
+                        .where(
+                          (b) =>
+                              b['id']?.toString() ==
+                              row['branch_id'].toString(),
+                        )
+                        .firstOrNull?['name'] ??
+                    'Зарлага')
+                .toString(),
+        register: source,
+        original: snapshot,
+        onConfirmed: () => setState(() => busyOrderIds.add(id)),
+      );
+      if (!mounted || update == null) return;
+      setState(() {
+        payments.register = update;
+        payments.shared = source.shared;
+      });
+      _notice(context, 'Төлбөр бүртгэгдлээ.');
+    } catch (e) {
+      if (mounted) _notice(context, _paymentError(e), failed: true);
+    } finally {
+      if (mounted) setState(() => busyOrderIds.remove(id));
     }
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _TransferReview(api, {
-        ...order,
-        ...?shipmentInfo[order['id'].toString()],
-      }, widget.branches),
+  }
+
+  Widget payButton(RecordRow row, bool busy) => FilledButton.tonalIcon(
+    onPressed: busy ? null : () => pay(row),
+    icon: const Icon(Icons.payments_outlined, size: 17),
+    label: const Text('Төлсөн болгох'),
+  );
+
+  Widget invoiceGrid(RecordRow row) {
+    final status = payments.payment(row);
+    final records = payments.register?.records(row) ?? const <RecordRow>[];
+    final amount = invoiceTotal(row);
+    final remaining =
+        status.remaining ??
+        (status.state == PaymentState.paid
+            ? 0
+            : status.state == PaymentState.unpaid
+            ? amount
+            : null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _InvoiceGrid(
+          headers: const [
+            'Баримтын огноо',
+            'Төлөх огноо',
+            'Нийт дүн',
+            'Үлдэгдэл',
+          ],
+          widths: const [1.2, 1.2, 1, 1],
+          numericFrom: 2,
+          minWidth: 540,
+          rows: [
+            [
+              _displayApiDate(row['invoice_date']),
+              _displayApiDate(row['due_date']),
+              _mnt(amount),
+              _mnt(remaining),
+            ],
+          ],
+        ),
+        if (records.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          for (final e in records)
+            Text(
+              _paymentDescription(e),
+              style: TextStyle(
+                fontSize: 12,
+                color: e['bankKey'] != null ? green : warningInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+        ] else if (payments.canNote(row) && status.local)
+          const Text(
+            'Гарын тэмдэглэл · Хуулгатай тулгаагүй',
+            style: TextStyle(fontSize: 11, color: warningInk),
+          ),
+      ],
     );
   }
 
@@ -370,41 +462,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     try {
       _writeLocal(marker(id), {'pending': true});
       pending.add(id);
-      final response = await api.post('/order/$id/ship', {
-        'invoiceDate': _isoDateTime(date),
-      });
-      final data = response['data'];
-      final result = {...response, if (data is Map<String, dynamic>) ...data};
-      final link = <String, dynamic>{
-        for (final k in [
-          'receiving_invoice_id',
-          'incoming_invoice_id',
-          'transfer_in_invoice_id',
-          'receivingInvoiceId',
-          'incomingInvoiceId',
-          'receiving_branch_id',
-          'destination_branch_id',
-          'to_branch_id',
-          'receivingBranchId',
-        ])
-          if (result[k] != null) k: result[k],
-      };
-      shipmentInfo[id] = link;
-      if (link.isNotEmpty) _writeLocal(_posFile('transfer-links', [id]), link);
+      await api.post('/order/$id/ship', {'invoiceDate': _isoDateTime(date)});
       _writeLocal(marker(id), null);
       pending.remove(id);
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Зарлагын баримт үүслээ.'),
-            action: SnackBarAction(
-              label: 'Орлого харах',
-              onPressed: () {
-                if (mounted) review(order);
-              },
-            ),
-          ),
-        );
+      if (mounted) _notice(context, 'Зарлагын баримт үүслээ.');
       await _loadOrders();
     } catch (exception) {
       if (mounted) {
@@ -611,7 +672,6 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     final id = row['id']?.toString() ?? '';
     final busy = busyOrderIds.contains(id);
     final payment = payments.payment(row);
-    final total = invoiceTotal(row);
     return Container(
       key: ObjectKey(row),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -638,26 +698,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             ],
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 24,
-            runSpacing: 6,
-            children: [
-              _invoiceDatum(
-                'Нийт дүн',
-                total == null ? '—' : '₮${_money(total / 100)}',
-              ),
-              if (payment.remaining != null)
-                _invoiceDatum(
-                  'Үлдэгдэл',
-                  '₮${_money(payment.remaining! / 100)}',
-                ),
-              _invoiceDatum(
-                'Баримтын огноо',
-                _displayApiDate(row['invoice_date']),
-              ),
-              _invoiceDatum('Төлөх огноо', _displayApiDate(row['due_date'])),
-            ],
-          ),
+          invoiceGrid(row),
           Wrap(
             spacing: 8,
             children: [
@@ -674,6 +715,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                   icon: const Icon(Icons.calendar_today_outlined),
                   label: const Text('Зээлийн хуваарь'),
                 ),
+              if (canCollect(row)) payButton(row, busy),
               if (payments.canNote(row))
                 TextButton.icon(
                   onPressed: () => _note(row),
@@ -692,7 +734,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     final choices = transitions[statusCode] ?? const <String>[];
     final orderId = order['id']?.toString() ?? '';
     final rowBusy = busyOrderIds.contains(orderId);
-    final amount = invoiceTotal(order);
+
     final company = (order['company_name'] ?? 'Байгууллага сонгоогүй')
         .toString();
     final invoiceNumber = (order['invoice_number'] ?? orderId).toString();
@@ -767,36 +809,16 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             ),
           ],
           const SizedBox(height: 12),
-          const Text(
-            'Баримт · Хадгалагдсан',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: green,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 4),
           _DeliveryProgress(statusCode),
-          const Divider(height: 20),
-          Wrap(
-            spacing: 22,
-            runSpacing: 8,
-            children: [
-              if (_delivered(order)) _PaymentBadge(payments.payment(order)),
-              _invoiceDatum(
-                'Дүн',
-                amount == null ? '—' : '₮${_money(amount / 100)}',
-              ),
-              _invoiceDatum(
-                'Баримтын огноо',
-                _displayApiDate(order['invoice_date']),
-              ),
-              _invoiceDatum('Төлөх огноо', _displayApiDate(order['due_date'])),
-            ],
-          ),
+          const SizedBox(height: 10),
+          invoiceGrid(order),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (_delivered(order)) _PaymentBadge(payments.payment(order)),
+              if (canCollect(order)) payButton(order, rowBusy),
               _InvoiceDownload(api, order),
               if (order['is_loan'] == true && orderId.isNotEmpty)
                 TextButton.icon(
@@ -842,11 +864,6 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                   icon: const Icon(Icons.sync),
                   label: const Text('Төлөв шалгах'),
                 ),
-              TextButton.icon(
-                onPressed: rowBusy ? null : () => review(order),
-                icon: const Icon(Icons.compare_arrows),
-                label: const Text('Хүлээн авсан орлогыг харах'),
-              ),
             ],
           ),
           if (statusCode == 'ORDER_STATUS_PROCESSING' &&
@@ -865,21 +882,72 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
       ),
     );
   }
+}
 
-  Widget _invoiceDatum(String label, String value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: const TextStyle(color: muted, fontSize: 9)),
-      const SizedBox(height: 3),
-      Text(
-        value,
-        style: const TextStyle(
-          color: ink,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    ],
+class _InvoiceGrid extends StatelessWidget {
+  const _InvoiceGrid({
+    required this.headers,
+    required this.rows,
+    required this.widths,
+    required this.numericFrom,
+    required this.minWidth,
+  });
+  final List<String> headers;
+  final List<List<String>> rows;
+  final List<double> widths;
+  final int numericFrom;
+  final double minWidth;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final grid = Table(
+        columnWidths: {
+          for (final (i, w) in widths.indexed) i: FlexColumnWidth(w),
+        },
+        border: TableBorder.all(color: lineColor),
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          for (final (i, cells) in [headers, ...rows].indexed)
+            TableRow(
+              decoration: BoxDecoration(
+                color: i == 0
+                    ? deepSpaceMid
+                    : i.isEven
+                    ? inputSurface
+                    : panelColor,
+              ),
+              children: [
+                for (final (j, v) in cells.indexed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      v,
+                      textAlign: j >= numericFrom
+                          ? TextAlign.right
+                          : TextAlign.left,
+                      style: TextStyle(
+                        color: i == 0 ? muted : ink,
+                        fontSize: i == 0 ? 11 : 12,
+                        fontFeatures: const [ui.FontFeature.tabularFigures()],
+                        fontWeight: i == 0 || j == cells.length - 1
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      );
+      if (c.maxWidth >= minWidth) return grid;
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(width: minWidth, child: grid),
+      );
+    },
   );
 }
 

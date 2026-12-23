@@ -1,7 +1,7 @@
 name: oyudent_pos
 description: Oyudent desktop point of sale for sales, invoices and loans.
 publish_to: none
-version: 1.1.1+18
+version: 1.1.2+19
 environment:
   sdk: ^3.13.2
 dependencies:

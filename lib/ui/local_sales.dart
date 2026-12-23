@@ -191,58 +191,110 @@ extension _SalesRecovery on _PosShellState {
 
   Future<void> _scanSale(String input) async {
     final code = input.trim();
-    if (code.isEmpty || apiBusy) return;
-    final matches = products.where((p) => p.barcode.trim() == code).toList();
-    if (matches.isEmpty) {
-      _notice(context, 'Баркод олдсонгүй: $code');
-      searchController.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: searchController.text.length,
-      );
-      scanFocus.requestFocus();
+    if (!mounted ||
+        _scanning ||
+        code.isEmpty ||
+        page != _PosPage.sales ||
+        apiBusy ||
+        checkoutBusy ||
+        printedOrder != null)
       return;
-    }
-    final available = matches
-        .where(
-          (p) =>
-              p.quantity >= (cart[products.indexOf(p)] ?? 0) + 1 &&
-              _hasOrderIds(p.apiStock),
-        )
-        .toList();
-    Product? selected;
-    if (available.length == 1) {
-      selected = available.single;
-    } else if (available.isNotEmpty) {
-      selected = await showDialog<Product>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: const Text('Баркодын бараа сонгох'),
-          children: [
-            for (final p in available)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, p),
-                child: Text(
-                  [
-                    p.name,
-                    p.detail,
-                    p.apiStock['color_name'],
-                    p.lotNumber,
-                    'Үлдэгдэл: ${p.quantity}',
-                  ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
+    _searchDebounce?.cancel();
+    final branch = selectedBranchId;
+    final stock = products;
+    _scanning = true;
+    try {
+      final available = <Product>[];
+      var found = false;
+      for (final (i, product) in stock.indexed) {
+        if (product.barcode.trim() != code) continue;
+        found = true;
+        if (_hasOrderIds(product.apiStock) &&
+            product.quantity >= (cart[i] ?? 0) + 1) {
+          available.add(product);
+        }
+      }
+      if (!found) {
+        _applySearch(code);
+        _notice(context, 'Баркод олдсонгүй: $code');
+        searchController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: searchController.text.length,
+        );
+        return;
+      }
+      _resetSaleSearch();
+      if (available.isEmpty) {
+        _notice(context, 'Энэ баркодын борлуулах үлдэгдэл хүрэлцэхгүй.');
+        return;
+      }
+      final selected = available.length == 1
+          ? available.single
+          : await showDialog<Product>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Баркодын бараа сонгох'),
+                content: SizedBox(
+                  width: 480,
+                  height: math.min(360.0, available.length * 88.0),
+                  child: ListView.builder(
+                    itemCount: available.length,
+                    itemBuilder: (_, i) {
+                      final p = available[i];
+                      return ListTile(
+                        title: Text(p.name),
+                        subtitle: Text(
+                          [
+                                p.detail,
+                                p.apiStock['color_name'],
+                                p.lotNumber,
+                                'Үлдэгдэл: ${p.quantity}',
+                              ]
+                              .whereType<String>()
+                              .where((s) => s.isNotEmpty)
+                              .join(' · '),
+                        ),
+                        onTap: () => Navigator.pop(ctx, p),
+                      );
+                    },
+                  ),
                 ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Болих'),
+                  ),
+                ],
               ),
-          ],
-        ),
-      );
-    } else {
-      _notice(context, 'Энэ баркодын борлуулах үлдэгдэл хүрэлцэхгүй.');
-    }
-    if (!mounted) return;
-    if (selected != null) {
+            );
+      if (!mounted ||
+          selected == null ||
+          page != _PosPage.sales ||
+          selectedBranchId != branch ||
+          !identical(stock, products) ||
+          apiBusy ||
+          checkoutBusy ||
+          printedOrder != null)
+        return;
+      final index = stock.indexOf(selected);
+      if (index < 0 || selected.quantity < (cart[index] ?? 0) + 1) return;
       _addToCart(selected);
       _highlightScan(selected);
+    } catch (error, stack) {
+      debugPrint('Barcode scan failed: $error\n$stack');
+      if (mounted)
+        _notice(
+          context,
+          'Баркод уншиж чадсангүй. Сагсаа шалгана уу.',
+          failed: true,
+        );
+    } finally {
+      _scanning = false;
+      if (mounted &&
+          page == _PosPage.sales &&
+          scanFocus.context != null &&
+          ModalRoute.of(context)?.isCurrent == true)
+        scanFocus.requestFocus();
     }
-    _resetSaleSearch();
-    scanFocus.requestFocus();
   }
 }

@@ -113,8 +113,9 @@ class Product {
                   stock['expiration_date'] ??
                   '')
               .toString(),
-      barcode: (stock['barcode'] ?? '').toString(),
-      quantity: quantity,
+      barcode: (stock['barcode'] ?? stock['barCode'] ?? stock['bar_code'] ?? '')
+          .toString(),
+      quantity: quantity.isFinite ? quantity : 0,
       categoryCode: categoryCode,
       categoryName: categoryName,
       imageUrl: _productImageUrl(

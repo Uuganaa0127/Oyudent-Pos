@@ -37,6 +37,11 @@ bool eligibleInvoice(RecordRow r) =>
 
 const tenders = {'cash': 'Бэлэн', 'bank': 'Шилжүүлэг', 'card': 'Карт'};
 
+String cleanBankNumber(String raw) =>
+    raw.toUpperCase().replaceAll(RegExp(r'[ -]'), '');
+bool validBankNumber(String raw) =>
+    RegExp(r'^(?:MN\d{18}|\d{6,24})$').hasMatch(cleanBankNumber(raw));
+
 class RegisterSnapshot {
   RegisterSnapshot(this.entries) {
     for (final e in entries) {
@@ -98,6 +103,18 @@ class RegisterSnapshot {
       local: !shared,
       shared: shared,
     );
+  }
+
+  Map<String, String> accounts(String branch) {
+    final result = <String, String>{};
+    for (final e in entries) {
+      if (e['branch'] != branch ||
+          e['bankNumber'] == null ||
+          reversed.contains(e['id']))
+        continue;
+      result[e['bankNumber'] as String] = e['bankName'] as String? ?? '';
+    }
+    return result;
   }
 
   List<RecordRow> activeDay(String branch, String date) => entries
@@ -239,6 +256,8 @@ class PaymentRegister {
     required String method,
     String? bankKey,
     String? bankEventKey,
+    String bankNumber = '',
+    String bankName = '',
   }) => _append(order['branch_id']?.toString() ?? '', day, revision, (book) {
     final date = DateTime.tryParse(order['invoice_date']?.toString() ?? '');
     if (date != null && day.compareTo(loanDate(date)) < 0)
@@ -255,6 +274,13 @@ class PaymentRegister {
         'Баримтын төлөв эсвэл үлдэгдлийг шалгана уу.',
       );
     }
+    final number = cleanBankNumber(bankNumber);
+    if ((method == 'bank' && bankKey == null && number.isEmpty) ||
+        (number.isNotEmpty && (method != 'bank' || !validBankNumber(number))) ||
+        (bankName.isNotEmpty && number.isEmpty) ||
+        bankName.trim().length > 64) {
+      throw const FormatException('Хүлээн авсан дансны дугаарыг шалгана уу.');
+    }
     if (bankKey != null &&
         (method != 'bank' ||
             bankKey.isEmpty ||
@@ -267,6 +293,9 @@ class PaymentRegister {
       'number': order['invoice_number'],
       'amount': amount,
       'method': method,
+      if (number.isNotEmpty) 'bankNumber': number,
+      if (number.isNotEmpty && bankName.trim().isNotEmpty)
+        'bankName': bankName.trim(),
       if (bankKey != null) 'bankKey': bankKey,
       if (bankKey != null && bankEventKey != null && bankEventKey != bankKey)
         'bankEventKey': bankEventKey,

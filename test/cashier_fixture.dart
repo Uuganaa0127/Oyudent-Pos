@@ -11,6 +11,7 @@ Future<void> withCashier(
   WidgetTester tester,
   Future<void> Function() check, {
   bool stockUnavailable = false,
+  List<Map<String, dynamic>> extraStock = const [],
   List<Map<String, dynamic>> orders = const [],
 }) async {
   final dir = Directory.systemTemp.createTempSync('oyudent-cashier-test');
@@ -46,6 +47,7 @@ Future<void> withCashier(
         ],
         '/order/get-available-stocks' => {
           'items': [
+            ...extraStock,
             {
               'product_id': 'p',
               'product_name': 'Composite',

@@ -290,133 +290,28 @@ class _FinancePageState extends State<_FinancePage> {
       });
   });
   Future<void> record(RecordRow row, {Deposit? tx}) async {
-    final original = book;
-    final due = original.due(row);
-    if (due == null || due == 0 || busy || offline) return;
-    String method = tx == null ? 'cash' : 'bank';
-    String input = ((tx?.amount ?? due) / 100).toStringAsFixed(2);
-    final date = tx?.day ?? businessDay();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) {
-          final amount = method == 'unpaid' ? 0 : loanMinorUnits(input);
-          final valid =
-              method == 'unpaid' ||
-              (amount != null && amount > 0 && amount <= due);
-          return AlertDialog(
-            title: Text(
-              tx == null ? 'Төлбөр бүртгэх' : 'Банкны гүйлгээ тулгах',
-            ),
-            content: SizedBox(
-              width: 430,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _invoiceLabel(row),
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      '${widget.branchName} · $date\nБаримтын дүн ${_mnt(invoiceTotal(row))}   Үлдэгдэл ${_mnt(due)}',
-                    ),
-                    const SizedBox(height: 14),
-                    if (tx != null)
-                      Text(
-                        '${tx.sourceLabel} · ${tx.dateTime} · ${invoiceVatLabel(row)}\n'
-                        '${tx.payer}  ${tx.memo}\n${tx.reference}  ${_mnt(tx.amount)}',
-                        style: const TextStyle(
-                          color: green,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      )
-                    else ...[
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          for (final e in {
-                            ...tenders,
-                            if (original.records(row).isEmpty)
-                              'unpaid': 'Төлөөгүй',
-                          }.entries)
-                            ChoiceChip(
-                              label: Text(e.value),
-                              selected: method == e.key,
-                              onSelected: (_) => update(() => method = e.key),
-                            ),
-                        ],
-                      ),
-                      if (method != 'unpaid')
-                        TextFormField(
-                          initialValue: input,
-                          onChanged: (v) => update(() => input = v),
-                          decoration: const InputDecoration(
-                            labelText: 'Хүлээн авсан дүн (₮)',
-                          ),
-                        ),
-                    ],
-                    const SizedBox(height: 12),
-                    Text(
-                      valid
-                          ? 'Бүртгэсний дараах үлдэгдэл ${_mnt(due - amount!)}'
-                          : 'Дүнг шалгана уу.',
-                      style: TextStyle(color: valid ? green : errorInk),
-                    ),
-                    Text(
-                      '${register!.shared ? 'Дундын бүртгэл' : 'Зөвхөн энэ төхөөрөмж'} · Админ системд илгээхгүй.',
-                      style: const TextStyle(color: muted),
-                    ),
-                    if (tx != null)
-                      const Text(
-                        'Банкны эх хуулга, данс, дүн, баримтыг тулгаж баталгаажуулна уу.',
-                        style: TextStyle(color: warningInk),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Болих'),
-              ),
-              FilledButton(
-                onPressed: valid ? () => Navigator.pop(ctx, true) : null,
-                child: const Text('Баталгаажуулах'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (ok != true || !mounted) return;
-    await perform(() async {
-      final detail = await widget.api.orderDetails(row['id'].toString());
-      final current = <String, dynamic>{...row, ...detail};
-      if (detail['id']?.toString() != row['id'].toString() ||
-          !_delivered(detail) ||
-          _destinationBranch(current, widget.branches) != null ||
-          (invoiceTotal(detail) != null &&
-              invoiceTotal(detail) != invoiceTotal(row)) ||
-          invoiceStamp(current) != invoiceStamp(row) ||
-          !eligibleInvoice(current))
-        throw const FormatException(
-          'Баримтын дүн эсвэл төлөв өөрчлөгдсөн байна. Дахин ачаална уу.',
-        );
-      if (!mounted) return;
-      book = await register!.record(
-        current,
-        revision: original.entries.length,
-        day: date,
-        amount: method == 'unpaid' ? 0 : loanMinorUnits(input)!,
-        method: method,
-        bankKey: tx?.dayKey,
-        bankEventKey: tx?.key,
+    if (busy || offline || register == null) return;
+    try {
+      final result = await _collectPayment(
+        context,
+        row,
+        api: widget.api,
+        branches: widget.branches,
+        branchName: widget.branchName,
+        register: register!,
+        original: book,
+        tx: tx,
+        onConfirmed: () => setState(() => busy = true),
       );
-      if (mounted) _notice(context, 'Төлбөрийн бүртгэл шинэчлэгдлээ.');
-    });
+      if (mounted && result != null) {
+        book = result;
+        _notice(context, 'Төлбөрийн бүртгэл шинэчлэгдлээ.');
+      }
+    } catch (e) {
+      if (mounted) _notice(context, _paymentError(e), failed: true);
+    } finally {
+      if (mounted && busy) setState(() => busy = false);
+    }
   }
 
   Future<void> reverse(RecordRow e) async {
@@ -708,9 +603,7 @@ class _FinancePageState extends State<_FinancePage> {
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        "${e['day']}  ·  ${tenders[e['method']] ?? 'Төлөөгүй'}  ${_mnt(e['amount'])}  ·  ${e['actor']}",
-                      ),
+                      Text("${_paymentDescription(e)}  ·  ${e['actor']}"),
                       if (!book.closed.containsKey((widget.branch, e['day'])))
                         TextButton(
                           onPressed: busy || offline ? null : () => reverse(e),

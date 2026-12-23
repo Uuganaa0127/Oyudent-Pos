@@ -115,7 +115,7 @@ class _ReturnLine {
         : (vat ? 1 / 11 : 0.0);
     return _ReturnLine(
       row,
-      row['quantity'].toString(),
+      _stockText(_orderNumber(row['quantity'])),
       row['unit_price'].toString(),
       share,
     );
@@ -171,7 +171,9 @@ class _OrderDetailsState extends State<_OrderDetails> {
 
   String get status => order['status_code']?.toString() ?? '';
   double get total {
-    var result = _orderNumber(order['total_gross'] ?? order['total']);
+    var result = _orderNumber(
+      order['total_gross'] ?? order['total_amount'] ?? order['total'],
+    );
     for (final row in original) {
       result -= _orderNumber(row['quantity']) * _orderNumber(row['unit_price']);
     }
@@ -383,31 +385,70 @@ class _OrderDetailsState extends State<_OrderDetails> {
                 ),
               if (loadingStock) const LinearProgressIndicator(),
               if (lines.isEmpty) const Text('Захиалгад бараа байхгүй.'),
-              for (var i = 0; i < lines.length; i++) ...[
-                const Divider(height: 24),
-                Text(
-                  (lines[i].stock['product_name'] ??
-                          lines[i].stock['name'] ??
-                          'Бараа')
-                      .toString(),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+              if (!editing && lines.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: _InvoiceGrid(
+                    headers: const [
+                      '№',
+                      'Бараа · Хувилбар',
+                      'Тоо',
+                      'Нэгж үнэ',
+                      'Нийт дүн',
+                    ],
+                    widths: const [0.43, 3.1, 0.8, 1.25, 1.4],
+                    numericFrom: 2,
+                    minWidth: 630,
+                    rows: [
+                      for (final (i, l) in lines.indexed)
+                        [
+                          '${i + 1}',
+                          [
+                                l.stock['product_name'] ??
+                                    l.stock['name'] ??
+                                    'Бараа',
+                                l.stock['variant_name'],
+                                l.stock['variant_code'],
+                                l.stock['warehouse_name'],
+                                if ((l.fields.lot ?? _stockLot(l.stock))
+                                    .isNotEmpty)
+                                  'Лот: ${l.fields.lot ?? _stockLot(l.stock)}',
+                                if ((l.fields.expiry ?? _lotExpiry(l.stock))
+                                    .isNotEmpty)
+                                  'Дуусах: ${l.fields.expiry ?? _lotExpiry(l.stock)}',
+                              ]
+                              .where(
+                                (v) =>
+                                    v != null && v.toString().trim().isNotEmpty,
+                              )
+                              .join(' · '),
+                          _stockText(_orderNumber(l.quantity)),
+                          '₮${_receiptMoney(_orderNumber(l.price))}',
+                          '₮${_receiptMoney(_orderNumber(l.stock['gross_line_after'] ?? l.stock['gross_line_total'] ?? l.gross))}',
+                        ],
+                    ],
+                  ),
                 ),
-                Text(
-                  [
-                    lines[i].stock['variant_name'],
-                    lines[i].stock['variant_code'],
-                    lines[i].stock['warehouse_name'],
-                    if (!editing &&
-                        (lines[i].fields.lot ?? _stockLot(lines[i].stock))
-                            .isNotEmpty)
-                      'Лот: ${lines[i].fields.lot ?? _stockLot(lines[i].stock)}',
-                    if (!editing &&
-                        (lines[i].fields.expiry ?? _lotExpiry(lines[i].stock))
-                            .isNotEmpty)
-                      'Дуусах: ${lines[i].fields.expiry ?? _lotExpiry(lines[i].stock)}',
-                  ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
-                ),
-                if (editing)
+              if (editing)
+                for (var i = 0; i < lines.length; i++) ...[
+                  const Divider(height: 24),
+                  Text(
+                    (lines[i].stock['product_name'] ??
+                            lines[i].stock['name'] ??
+                            'Бараа')
+                        .toString(),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    [
+                          lines[i].stock['variant_name'],
+                          lines[i].stock['variant_code'],
+                          lines[i].stock['warehouse_name'],
+                        ]
+                        .whereType<String>()
+                        .where((s) => s.isNotEmpty)
+                        .join(' · '),
+                  ),
                   Wrap(
                     spacing: 12,
                     runSpacing: 8,
@@ -432,12 +473,8 @@ class _OrderDetailsState extends State<_OrderDetails> {
                         label: const Text('Мөр хасах'),
                       ),
                     ],
-                  )
-                else
-                  Text(
-                    '${lines[i].quantity} × ${_orderMoney(_orderNumber(lines[i].price))}',
                   ),
-              ],
+                ],
               const Divider(height: 24),
               if (editing)
                 TextFormField(

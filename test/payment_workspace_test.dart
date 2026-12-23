@@ -276,4 +276,98 @@ void main() {
       );
     },
   );
+  test('Manual bank receipts validate account and preserve branch, date and source', () async {
+    final dir = await Directory.systemTemp.createTemp('oyudent-bank-');
+    addTearDown(() => dir.delete(recursive: true));
+    final register = PaymentRegister(dir, 'one', shared: true);
+    await register.initialize();
+    final row = sale('101');
+    Future<RegisterSnapshot> record(
+      String account, {
+      String day = '2025-02-01',
+    }) => register.record(
+      row,
+      revision: 0,
+      day: day,
+      amount: 123450,
+      method: 'bank',
+      bankName: 'Example',
+      bankNumber: account,
+    );
+    for (final invalid in ['', '123', '000ABC000', 'MN12']) {
+      await expectLater(record(invalid), throwsFormatException);
+    }
+    await expectLater(
+      record('0012345678', day: '2024-12-31'),
+      throwsFormatException,
+    );
+    await record('00 1234-5678');
+    final book = await PaymentRegister(dir, 'two', shared: true).read();
+    expect(book.accounts('b'), {'0012345678': 'Example'});
+    expect(book.accounts('other'), isEmpty);
+    expect(book.due(row), 0);
+    expect(book.entries.single['day'], '2025-02-01');
+    expect(book.entries.single.containsKey('bankKey'), isFalse);
+    expect(validBankNumber('MN12 3456 7890 1234 5678'), isTrue);
+    expect(
+      (await register.reverse(
+        book.entries.single,
+        1,
+        'Correction',
+      )).accounts('b'),
+      isEmpty,
+    );
+  });
+
+  testWidgets(
+    'Zarlaga grid offers manual payment, masks bank account and shows provenance',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1366, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Future<void> waitFor(String text) async {
+        for (
+          var i = 0;
+          i < 60 && find.textContaining(text).evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        await tester.pumpAndSettle();
+        expect(find.textContaining(text), findsWidgets);
+      }
+
+      await withCashier(tester, () async {
+        await tester.tap(find.text('Зарлага').first);
+        await waitFor('Төлсөн болгох');
+        expect(find.text('Хүлээн авсан орлогыг харах'), findsNothing);
+        expect(find.byType(Table), findsWidgets);
+        await tester.tap(find.text('Төлсөн болгох').first);
+        await waitFor('Төлсөн огноо');
+        await tester.tap(find.text('Шилжүүлэг').last);
+        await tester.pumpAndSettle();
+        final button = find.widgetWithText(FilledButton, 'Баталгаажуулах');
+        expect(tester.widget<FilledButton>(button).onPressed, isNull);
+        await tester.enterText(
+          find.byKey(const ValueKey('bank-name')),
+          'Example',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('bank-number')),
+          '0012345678',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await waitFor('Гараар · Автоматаар тулгаагүй');
+        expect(find.textContaining('•••• 5678'), findsWidgets);
+        expect(find.textContaining('0012345678'), findsNothing);
+        expect(find.text('Төлсөн болгох'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }, orders: [sale('101')]);
+    },
+  );
 }
