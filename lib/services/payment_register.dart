@@ -54,12 +54,24 @@ class RegisterSnapshot {
         continue;
       final key = e['order'] as String;
       byOrder.putIfAbsent(key, () => []).add(e);
-      if (e['bankKey'] != null) bankKeys.add(e['bankKey'] as String);
+      if (e['bankKey'] != null) {
+        final dayKey = e['bankKey'] as String;
+        bankKeys.add(dayKey);
+        if (e['bankEventKey'] == null) {
+          _withoutTime.add(dayKey);
+        } else {
+          bankKeys.add(e['bankEventKey'] as String);
+        }
+      }
     }
   }
   final List<RecordRow> entries;
   final byOrder = <String, List<RecordRow>>{};
   final reversed = <String>{}, bankKeys = <String>{};
+  final _withoutTime = <String>{};
+  bool hasBankPayment(String dayKey, String? eventKey) =>
+      _withoutTime.contains(dayKey) || bankKeys.contains(eventKey ?? dayKey);
+
   final closed = <(String, String), RecordRow>{};
   List<RecordRow> records(RecordRow row) => byOrder[orderKey(row)] ?? const [];
   int received(RecordRow row) =>
@@ -226,6 +238,7 @@ class PaymentRegister {
     required int amount,
     required String method,
     String? bankKey,
+    String? bankEventKey,
   }) => _append(order['branch_id']?.toString() ?? '', day, revision, (book) {
     final date = DateTime.tryParse(order['invoice_date']?.toString() ?? '');
     if (date != null && day.compareTo(loanDate(date)) < 0)
@@ -245,7 +258,7 @@ class PaymentRegister {
     if (bankKey != null &&
         (method != 'bank' ||
             bankKey.isEmpty ||
-            book.bankKeys.contains(bankKey)))
+            book.hasBankPayment(bankKey, bankEventKey)))
       throw const FormatException('Банкны гүйлгээ өмнө бүртгэгдсэн.');
     return {
       'kind': method == 'unpaid' ? 'unpaid' : 'payment',
@@ -255,6 +268,8 @@ class PaymentRegister {
       'amount': amount,
       'method': method,
       if (bankKey != null) 'bankKey': bankKey,
+      if (bankKey != null && bankEventKey != null && bankEventKey != bankKey)
+        'bankEventKey': bankEventKey,
     };
   });
   Future<RegisterSnapshot> reverse(

@@ -45,6 +45,7 @@ class _FinancePage extends StatefulWidget {
     required this.branch,
     required this.branchName,
     required this.branches,
+    required this.companies,
     required this.actor,
     required this.directory,
     required this.tab,
@@ -52,7 +53,7 @@ class _FinancePage extends StatefulWidget {
   });
   final OyudentApi api;
   final String branch, branchName, actor;
-  final List<RecordRow> branches;
+  final List<RecordRow> branches, companies;
   final Directory? directory;
   final _FinanceTab tab;
   final void Function(String) onCustomer;
@@ -70,6 +71,17 @@ class _FinancePageState extends State<_FinancePage> {
   String query = '', day = businessDay();
   final search = TextEditingController();
   Statement? statement;
+  bool hideRecorded = false;
+  BankMatcher? _matcher;
+  RegisterSnapshot? _indexedBook;
+  BankMatcher get matcher {
+    if (_matcher == null || _indexedBook != book) {
+      _matcher = BankMatcher(orders, book);
+      _indexedBook = book;
+    }
+    return _matcher!;
+  }
+
   bool busy = false, offline = false, loansFailed = false;
   Timer? poll;
   @override
@@ -121,7 +133,24 @@ class _FinancePageState extends State<_FinancePage> {
     final response = await widget.api.get(
       '/order/list?no_paginate=1&sort=-created_at,-id',
     );
+    final companies = {
+      for (final c in widget.companies)
+        if (c['id'] != null) c['id'].toString(): c,
+    };
     return _asMapList(response, requiredList: true)
+        .map((r) {
+          final c = companies[r['company_id']?.toString()];
+          if (c == null) return r;
+          return <String, dynamic>{
+            ...r,
+            if (_field(r, ['company_name']) == null) 'company_name': c['name'],
+            if (_field(r, ['company_register_number']) == null)
+              'company_register_number':
+                  c['register_number'] ?? c['registerNumber'],
+            if (_field(r, ['contact_name']) == null)
+              'contact_name': c['contact_name'],
+          };
+        })
         .where(
           (r) =>
               r['branch_id']?.toString() == widget.branch &&
@@ -225,24 +254,37 @@ class _FinancePageState extends State<_FinancePage> {
     'invoice_number',
     'company_register_number',
     'company_phone',
+    'buyer_name',
+    'customer_name',
+    'contact_name',
   ].any((k) => '${r[k] ?? ''}'.toLowerCase().contains(q));
   Future<void> importFile() => perform(() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['xlsx', 'csv', 'pdf'],
+      allowMultiple: true,
     );
-    if (result == null || !mounted) return;
-    final file = result.files.single;
-    if (file.size > 12 * 1024 * 1024)
-      throw const FormatException('Файлын дээд хэмжээ 12 МБ.');
-    final bytes = file.bytes ?? await File(file.path!).readAsBytes();
-    final ext = file.extension?.toLowerCase() ?? '';
-    final data = ext == 'pdf'
-        ? await statementPdf(bytes)
-        : await compute(readStatement, (bytes, ext));
+    if (result == null || result.files.isEmpty) return;
+    final imports = <Statement>[];
+    for (final (index, file) in result.files.indexed) {
+      if (file.size > 12 * 1024 * 1024)
+        throw const FormatException('Нэг файлын дээд хэмжээ 12 МБ.');
+      final bytes = file.bytes ?? await File(file.path!).readAsBytes();
+      final ext = file.extension?.toLowerCase() ?? '';
+      try {
+        imports.add(
+          ext == 'pdf'
+              ? await statementPdf(bytes)
+              : await compute(readStatement, (bytes, ext)),
+        );
+      } on FormatException catch (e) {
+        throw FormatException('${index + 1}-р файл · ${e.message}');
+      }
+    }
     if (mounted)
       setState(() {
-        statement = data;
+        statement = Statement.combine(imports);
+        hideRecorded = false;
         query = '';
         search.clear();
       });
@@ -283,7 +325,8 @@ class _FinancePageState extends State<_FinancePage> {
                     const SizedBox(height: 14),
                     if (tx != null)
                       Text(
-                        '${tx.payer}  ${tx.memo}\n№ ${tx.reference}  ·  ${_mnt(tx.amount)}',
+                        '${tx.sourceLabel} · ${tx.dateTime} · ${invoiceVatLabel(row)}\n'
+                        '${tx.payer}  ${tx.memo}\n${tx.reference}  ${_mnt(tx.amount)}',
                         style: const TextStyle(
                           color: green,
                           fontWeight: FontWeight.bold,
@@ -369,7 +412,8 @@ class _FinancePageState extends State<_FinancePage> {
         day: date,
         amount: method == 'unpaid' ? 0 : loanMinorUnits(input)!,
         method: method,
-        bankKey: tx?.key,
+        bankKey: tx?.dayKey,
+        bankEventKey: tx?.key,
       );
       if (mounted) _notice(context, 'Төлбөрийн бүртгэл шинэчлэгдлээ.');
     });
@@ -405,12 +449,8 @@ class _FinancePageState extends State<_FinancePage> {
   }
 
   Future<void> chooseInvoice(Deposit tx) async {
-    final options = orders.where((r) {
-      final date = DateTime.tryParse(r['invoice_date']?.toString() ?? '');
-      return (book.due(r) ?? 0) >= tx.amount &&
-          (date == null || loanDate(date).compareTo(tx.day) <= 0);
-    }).toList();
-    final ranked = candidates(tx, options, book);
+    final options = matcher.options(tx);
+    final ranked = matcher.rank(tx);
     final reasons = {for (final c in ranked) c.row: c.reason};
     final list = [
       ...reasons.keys,
@@ -423,12 +463,16 @@ class _FinancePageState extends State<_FinancePage> {
         builder: (ctx, update) {
           final visible = list.where((r) => matches(r, q)).toList();
           return AlertDialog(
-            title: Text('${_mnt(tx.amount)} · ${tx.day}'),
+            title: Text('${_mnt(tx.amount)} · ${tx.dateTime}'),
             content: SizedBox(
               width: 600,
               height: 440,
               child: Column(
                 children: [
+                  Text(
+                    '${tx.sourceLabel} · ${widget.branchName}',
+                    style: const TextStyle(color: muted),
+                  ),
                   Text(
                     '${tx.payer}  ${tx.memo}',
                     maxLines: 3,
@@ -453,7 +497,8 @@ class _FinancePageState extends State<_FinancePage> {
                               return ListTile(
                                 title: Text(_invoiceLabel(r)),
                                 subtitle: Text(
-                                  "${reasons[r] ?? 'Гараар сонгох'} · ${_mnt(book.due(r))}",
+                                  "${reasons[r] ?? 'Гараар сонгох'} · Үлдэгдэл ${_mnt(book.due(r))} · ${invoiceVatLabel(r)}"
+                                  "${r['company_register_number'] == null ? '' : ' · РД ${r['company_register_number']}'}",
                                 ),
                                 onTap: () => Navigator.pop(ctx, r),
                               );
@@ -481,9 +526,13 @@ class _FinancePageState extends State<_FinancePage> {
     final rows =
         data?.deposits
             .where(
-              (t) => '${t.memo} ${t.payer} ${t.reference}'
-                  .toLowerCase()
-                  .contains(query),
+              (t) =>
+                  (!hideRecorded ||
+                      !t.recorded(book) ||
+                      t.legacyOverlap(book)) &&
+                  '${t.memo} ${t.payer} ${t.reference} ${t.sourceLabel} ${t.dateTime}'
+                      .toLowerCase()
+                      .contains(query),
             )
             .toList() ??
         <Deposit>[];
@@ -506,20 +555,31 @@ class _FinancePageState extends State<_FinancePage> {
             ),
             if (data != null) ...[
               Text(
-                'Орлого ${data.deposits.length} · Алгассан мөр ${data.skipped}',
+                '${data.fileCount} файл · Орлого ${data.deposits.length} · Алгассан мөр ${data.skipped}',
+              ),
+              FilterChip(
+                label: const Text('Бүртгээгүй'),
+                selected: hideRecorded,
+                onSelected: (v) => setState(() => hideRecorded = v),
               ),
               TextButton(
-                onPressed: () => setState(() => statement = null),
+                onPressed: () => setState(() {
+                  statement = null;
+                  search.clear();
+                  query = '';
+                }),
                 child: const Text('Хуулга хаах'),
               ),
             ],
           ],
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 10),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Text(
-            'XLSX (эхний хуудас), UTF-8 CSV эсвэл текстэн PDF · Огноо, Орлого, Гүйлгээний утга, Шилжүүлэгч, Гүйлгээний дугаар. Зөвхөн ₮. Эх файлыг илгээхгүй.',
-            style: TextStyle(color: muted),
+            data == null
+                ? 'Нэг эсвэл хэд хэдэн хуулгыг зэрэг сонгоно уу. XLSX (эхний хуудас), UTF-8 CSV, текстэн PDF · Зөвхөн ₮. Эх файлыг илгээхгүй.'
+                : 'НӨАТ-тай болон НӨАТ-гүй зарлага · Утга дахь баримтын №, регистр, нэр, дүнг шалгана уу. Баталгаажуулсны дараа бүртгэнэ.',
+            style: const TextStyle(color: muted),
           ),
         ),
         Expanded(
@@ -529,28 +589,30 @@ class _FinancePageState extends State<_FinancePage> {
                     'Хуулга оруулсны дараа тохирох баримтыг санал болгоно.',
                   ),
                 )
+              : rows.isEmpty
+              ? const Center(child: Text('Шүүлтэд тохирох гүйлгээ алга.'))
               : ListView.builder(
                   itemCount: rows.length,
                   itemBuilder: (ctx, i) {
                     final t = rows[i];
-                    final saved = book.bankKeys.contains(t.key);
-                    final best = saved
-                        ? <Suggestion>[]
-                        : candidates(t, orders, book);
-                    final uncertain =
-                        best.isEmpty ||
-                        best.first.score <= 10 ||
-                        (best.length > 1 && best.first.score == best[1].score);
+                    final saved = t.recorded(book);
+                    final best = saved ? <Suggestion>[] : matcher.rank(t);
+                    final uncertain = needsReview(best);
                     return panel([
                       Text(
-                        '${t.day}   ·   ${_mnt(t.amount)}   ·   ${t.payer}',
+                        '${t.dateTime}   ·   ${_mnt(t.amount)}   ·   ${t.sourceLabel}',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           color: ink,
                         ),
                       ),
-                      Text('${t.memo}  ${t.reference}'),
-                      if (saved)
+                      Text('${t.payer}  ${t.memo}  ${t.reference}'.trim()),
+                      if (t.legacyOverlap(book))
+                        const Text(
+                          'Өмнөх бүртгэлд ижил дүн, утгатай гүйлгээ байна. Цагийг эх хуулгатай тулгана уу.',
+                          style: TextStyle(color: warningInk),
+                        )
+                      else if (saved)
                         const Text(
                           'Бүртгэгдсэн',
                           style: TextStyle(color: green),
@@ -563,8 +625,10 @@ class _FinancePageState extends State<_FinancePage> {
                           ),
                         Text(
                           uncertain
-                              ? 'Гараар тулгах · ${best.length} боломжит баримт'
-                              : '${_invoiceLabel(best.first.row)} • ${best.first.reason}',
+                              ? best.isEmpty
+                                    ? 'Гараар тулгах · Шууд тохирол алга'
+                                    : 'Шалгах · ${best.length} боломжит баримт · ${best.first.reason}'
+                              : '${_invoiceLabel(best.first.row)} • ${best.first.reason} · ${invoiceVatLabel(best.first.row)}',
                           style: TextStyle(
                             color: uncertain ? warningInk : green,
                           ),

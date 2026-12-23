@@ -1125,6 +1125,7 @@ class _PosShellState extends State<PosShell> {
                         branch: selectedBranchId ?? '',
                         branchName: currentWarehouse,
                         branches: apiBranches,
+                        companies: apiCompanies,
                         actor: activeDraftUser ?? '',
                         directory: widget.draftDirectory,
                         tab: financeTab,

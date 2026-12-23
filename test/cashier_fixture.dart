@@ -76,6 +76,7 @@ Future<void> withCashier(
       return http.Response(
         jsonEncode({'status': 'success', 'data': rows}),
         200,
+        headers: {"content-type": "application/json; charset=utf-8"},
       );
     }),
   );
