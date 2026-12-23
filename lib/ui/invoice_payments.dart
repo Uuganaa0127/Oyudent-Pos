@@ -23,6 +23,22 @@ class _InvoicePayments {
   final List<LoanRow> rows;
   final server = <LoanRow, InvoicePayment>{};
   bool loading = false, notesUnavailable = false, loansUnavailable = false;
+  RegisterSnapshot? register;
+  bool shared = false, registerUnavailable = false;
+  Future<void> readRegister(String? actor, Directory? directory) async {
+    if (actor == null || actor.isEmpty) return;
+    final config = _registerConfig(actor, directory);
+    if (!config.existsSync() && !Directory('${config.path}.local').existsSync())
+      return;
+    try {
+      final source = await _openRegister(actor, directory);
+      register = await source.read();
+      shared = source.shared;
+    } catch (_) {
+      registerUnavailable = true;
+    }
+  }
+
   File? notesFile;
   LoanRow notes = {};
 
@@ -51,12 +67,17 @@ class _InvoicePayments {
 
   bool canNote(LoanRow row) =>
       notesFile != null &&
+      !shared &&
+      !registerUnavailable &&
+      (register?.records(row).isEmpty ?? true) &&
       (row['id']?.toString() ?? '').isNotEmpty &&
       row['is_loan'] != true &&
       server[row]?.state == PaymentState.unknown &&
       !InvoicePayment.hasEvidence(row);
 
   InvoicePayment payment(LoanRow row) {
+    final recorded = register?.payment(row, shared: shared);
+    if (recorded != null) return recorded;
     if (notes.isNotEmpty && canNote(row)) {
       final note = notes[_key(row)];
       if (note is bool) {
@@ -112,6 +133,8 @@ class _PaymentBadge extends StatelessWidget {
           Text(
             payment.local
                 ? '${payment.state.label} · Энэ төхөөрөмж'
+                : payment.shared
+                ? '${payment.state.label} · Дундын'
                 : payment.state.label,
             style: TextStyle(
               fontSize: 12,

@@ -38,10 +38,10 @@ The cashier menu contains Борлуулалт, Зарлага and Зээл. Ope
 
 The reviewed admin screens did not expose a dedicated route for the following functions. Only the backend team can confirm whether additional private routes exist.
 
-- Recording payment for an ordinary invoice. Cashier notes for these invoices are local to the POS account and device. No payment is posted or synced.
+- Recording payment for an ordinary invoice. The POS register can sync confirmed receipts through a shared network folder. It checks the current order detail before each payment. The register does not post ordinary payments to admin. Legacy notes stay on the original device.
 - Matching an imported agreement to a company and sharing that link or its checkout alert across devices. Local links belong to the signed-in POS account on one computer.
 - Replacing existing tracker contracts on re-import, restoring the original workbook and syncing the excluded or review sheets.
-- Importing agreements automatically from Drive, matching bank deposits or verifying payment from a due date.
+- Importing agreements automatically from Drive, matching bank deposits through an admin endpoint or verifying payment from a due date. Bank statement matching runs on the POS device with manual confirmation.
 - Server-side conversion of supplier workbooks. The Invoice and Items reader runs locally. Optional Kimi processing uses a separate provider. Reviewed stock entries use the receiving API.
 - Cross-device cart drafts and shipment retry markers. The client also suggests invoice numbers from the order list. No atomic reservation route was verified.
 - PDF layout, Excel rendering, printer control, barcode input and camera capture run on the device. The POS uses server data for lookups and reports.

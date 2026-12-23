@@ -110,6 +110,8 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           widget.accountId,
           widget.directory,
         );
+        await next.readRegister(widget.accountId, widget.directory);
+        if (!mounted) return;
         setState(() {
           orders = rows;
           payments = next;
@@ -527,6 +529,11 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             const Text(
               'Зээлийн мэдээллийг авч чадсангүй. Баримтуудыг шинэчилнэ үү.',
               style: TextStyle(color: warningInk),
+            ),
+          if (payments.registerUnavailable)
+            const Text(
+              'ПОС төлбөрийн бүртгэл холбогдоогүй байна.',
+              style: TextStyle(color: errorInk),
             ),
           if (payments.notesUnavailable)
             const Text(

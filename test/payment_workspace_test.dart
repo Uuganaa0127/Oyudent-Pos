@@ -1,0 +1,279 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import 'cashier_fixture.dart';
+
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:archive/archive.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:oyudent_pos/main.dart';
+import 'package:oyudent_pos/services/bank_match.dart';
+import 'package:oyudent_pos/services/payment_register.dart';
+import 'package:oyudent_pos/services/invoice_payment.dart';
+import 'package:oyudent_pos/services/statement_pdf.dart';
+
+RecordRow sale(String id) => {
+  'id': id,
+  'invoice_number': 'POS-$id',
+  'branch_id': 'b',
+  'company_id': 'c',
+  'company_name': 'Dental Art',
+  'total_gross': '1234.50',
+  'invoice_date': '2025-01-01',
+  'status_code': 'ORDER_STATUS_DELIVERED',
+};
+void main() {
+  test('Two cashiers synchronize, reject duplicate credits, stale edits and overpayment, reverse and close separately by branch', () async {
+    final dir = await Directory.systemTemp.createTemp('oyudent-sync-');
+    addTearDown(() => dir.delete(recursive: true));
+    final a = PaymentRegister(dir, 'one', shared: true);
+    await a.initialize();
+    final b = PaymentRegister(dir, 'two', shared: true);
+    final row = sale('101');
+    const day = '2025-02-01';
+    await a.record(
+      row,
+      revision: 0,
+      day: day,
+      amount: 23450,
+      method: 'bank',
+      bankKey: 'txn1',
+    );
+    final snapshot = await b.read();
+    expect(snapshot.payment(row, shared: true)?.state, PaymentState.partial);
+    expect(snapshot.due(row), 100000);
+    expect(snapshot.due({...row, 'total_gross': 9999}), isNull);
+    expect(snapshot.due({...row, 'is_loan': true}), isNull);
+    expect(
+      snapshot.due({...row, 'status_code': 'ORDER_STATUS_RETURNED'}),
+      isNull,
+    );
+    expect(snapshot.due({...row, 'is_paid': true}), isNull);
+    expect(snapshot.due({...row, 'branch_id': 'other'}), 123450);
+    await expectLater(
+      b.record(row, revision: 0, day: day, amount: 100000, method: 'cash'),
+      throwsFormatException,
+    );
+    await expectLater(
+      b.record(row, revision: 1, day: day, amount: 100001, method: 'cash'),
+      throwsFormatException,
+    );
+    await expectLater(
+      b.record(
+        sale('102'),
+        revision: 1,
+        day: day,
+        amount: 23450,
+        method: 'bank',
+        bankKey: 'txn1',
+      ),
+      throwsFormatException,
+    );
+    final full = await b.record(
+      row,
+      revision: 1,
+      day: day,
+      amount: 100000,
+      method: 'cash',
+    );
+    expect(full.payment(row, shared: true)?.state, PaymentState.paid);
+    final reversed = await a.reverse(full.entries.last, 2, 'Wrong method');
+    expect(reversed.due(row), 100000);
+    final updated = await b.record(
+      row,
+      revision: 3,
+      day: day,
+      amount: 100000,
+      method: 'card',
+    );
+    expect(updated.totals('b', day), {
+      'bank': 23450,
+      'card': 100000,
+      'cash': 0,
+    });
+    await expectLater(
+      a.closeDay('b', day, 4, {'cash': 1, 'card': 100000, 'bank': 23450}, ''),
+      throwsFormatException,
+    );
+    await a.closeDay('b', day, 4, updated.totals('b', day), '');
+    await expectLater(
+      b.reverse(updated.entries.last, 5, 'x'),
+      throwsFormatException,
+    );
+    await expectLater(
+      b.record(sale('102'), revision: 5, day: day, amount: 500, method: 'cash'),
+      throwsFormatException,
+    );
+    expect((await b.read()).closed, hasLength(1));
+    await a.file.writeAsString('bad', mode: FileMode.append);
+    await expectLater(b.read(), throwsFormatException);
+  });
+  test('Only incoming MNT, exact invoice ahead of amount, missing and duplicate headers fail safely', () {
+    final statement = readStatement((
+      utf8.encode(
+        'Банкны хуулга\nОгноо,Орлого,Зарлага,Шилжүүлэгч,Гүйлгээний утга,Гүйлгээний дугаар,Валют\n2025-01-02,"1,234.50",0,Dental Art,POS-101,TXN1,MNT\n2025-01-02,,100,,out,D1,MNT\n2025-01-03,100,0,,USD,U1,USD\n2025-01-02,100,40,,x,x,MNT',
+      ),
+      'csv',
+    ));
+    final deposit = statement.deposits.single;
+    expect(statement.skipped, 3);
+    expect(deposit.amount, 123450);
+    final ranked = candidates(deposit, [
+      sale('1011'),
+      sale('101'),
+      {...sale('102'), 'is_paid': true},
+    ], RegisterSnapshot([]));
+    expect(ranked.length, 2);
+    expect(ranked.first.row['id'], '101');
+    expect(ranked.last.reason, isNot(contains('Баримтын №')));
+    expect(
+      () => parseRows([
+        ['date', 'amount', 'payer'],
+        ['2025-01-01', '99', 'X'],
+      ]),
+      throwsFormatException,
+    );
+    expect(
+      () => parseRows([
+        ['date', 'credit', 'credit'],
+        ['2025-01-01', '99', '99'],
+      ]),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'Spreadsheet import detects headers below title, normalizes Excel dates',
+    () {
+      final archive = Archive();
+      void put(String path, String xml) =>
+          archive.addFile(ArchiveFile.string(path, xml));
+      put(
+        'xl/workbook.xml',
+        '<workbook xmlns:r="r"><sheets><sheet name="Account" r:id="s"/></sheets></workbook>',
+      );
+      put(
+        'xl/_rels/workbook.xml.rels',
+        '<Relationships><Relationship Id="s" Target="worksheets/sheet1.xml"/></Relationships>',
+      );
+      put(
+        'xl/worksheets/sheet1.xml',
+        '<worksheet><sheetData><row r="1"><c r="A1"><v>Title</v></c></row><row r="3"><c r="A3"><v>Date</v></c><c r="C3"><v>Credit</v></c><c r="D3"><v>Memo</v></c></row><row r="4"><c r="A4"><v>45658</v></c><c r="C4"><v>1000.50</v></c><c r="D4"><v>POS-101</v></c></row></sheetData></worksheet>',
+      );
+      final deposit = readStatement((
+        Uint8List.fromList(ZipEncoder().encode(archive)),
+        'xlsx',
+      )).deposits.single;
+      expect(deposit.amount, 100050);
+      expect(deposit.day, '2025-01-01');
+    },
+  );
+  test('Text PDF table reads credit separately from debit', () async {
+    final doc = pw.Document();
+    doc.addPage(
+      pw.Page(
+        build: (_) => pw.TableHelper.fromTextArray(
+          headers: ['Date', 'Credit', 'Debit', 'Memo'],
+          data: [
+            ['2025-01-02', '1234.50', '0', 'POS-101'],
+            ['2025-01-03', '0', '1234.50', 'OUT'],
+          ],
+        ),
+      ),
+    );
+    final data = await statementPdf(await doc.save());
+    expect(data.deposits.single.amount, 123450);
+    expect(data.skipped, 1);
+  });
+  test('Suggestions use confirmed baskets, ignore zero stock, expired and in-cart products', () {
+    Product item(String id, String name, {int qty = 1, String? expiry}) =>
+        Product.fromApi({
+          'product_id': id,
+          'product_name': name,
+          'quantity': qty,
+          'variant_id': id,
+          'warehouse_id': 'w',
+          'expiration_date': expiry,
+        });
+    final saleItem = item('1', 'Composite');
+    final picks = suggestedProducts(
+      [saleItem],
+      [
+        saleItem,
+        item('2', 'Bond'),
+        item('3', 'Etch', qty: 0),
+        item('4', 'Bond', expiry: '2020-01-01'),
+        item('5', 'Tool'),
+      ],
+      [
+        ['1', '5'],
+        ['5', '1'],
+      ],
+      DateTime.utc(2025),
+    );
+    expect(picks.map((p) => p.choices.first.name), ['Tool', 'Bond']);
+  });
+
+  testWidgets(
+    'Finance navigation, payment confirmation, customer and day totals stay on the active branch',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1366, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Future<void> waitIO() async {
+        for (int i = 0; i < 50; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 8)),
+          );
+          await tester.pump(const Duration(milliseconds: 30));
+          if (find.byType(LinearProgressIndicator).evaluate().isEmpty) break;
+        }
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> openTab(String title) async {
+        await tester.tap(find.text(title).first);
+        await tester.pump();
+        await waitIO();
+      }
+
+      await withCashier(
+        tester,
+        () async {
+          await openTab('Төлбөр');
+          expect(find.textContaining('POS-101'), findsOneWidget);
+          expect(find.textContaining('POS-102'), findsNothing);
+          expect(find.textContaining('POS-103'), findsNothing);
+          await tester.tap(find.text('Төлбөр бүртгэх'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Баталгаажуулах'));
+          await tester.pump();
+          await waitIO();
+          expect(find.text('Төлсөн · Энэ төхөөрөмж'), findsOneWidget);
+          await openTab('Харилцагч');
+          expect(find.textContaining('1 харилцагч'), findsOneWidget);
+          expect(find.textContaining('Үлдэгдэл ₮0'), findsOneWidget);
+          await openTab('Банк тулгах');
+          expect(find.text('Хуулга оруулах'), findsOneWidget);
+          await openTab('Өдөр хаах');
+          expect(find.textContaining('1 төлөлт'), findsOneWidget);
+          await openTab('Зарлага');
+          await tester.tap(find.text('Хүргэгдсэн · Төлбөр'));
+          await tester.pumpAndSettle();
+          expect(find.text('Төлсөн (1)'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+        orders: [
+          sale('101'),
+          {...sale('102'), 'branch_id': 'other'},
+          {...sale('103'), 'destination_branch_id': 'other'},
+        ],
+      );
+    },
+  );
+}

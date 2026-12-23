@@ -1,7 +1,7 @@
 name: Windows installer
 on:
   push:
-    branches: ['build/windows-*']
+    branches: ['main']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,6 +46,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Oyudent-POS-1.0.15-Windows-x64
+          name: Oyudent-POS-1.1.0-Windows-x64
           path: build/installers/*-windows-x64.exe
           if-no-files-found: error

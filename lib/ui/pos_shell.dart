@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-enum _PosPage { sales, invoices, loans }
+enum _PosPage { sales, invoices, loans, finance }
 
 class PosShell extends StatefulWidget {
   final String initialToken;
@@ -36,6 +36,25 @@ class _PosShellState extends State<PosShell> {
 
   _PosRelease? availableUpdate;
   _PosPage page = _PosPage.sales;
+  _FinanceTab financeTab = _FinanceTab.receipts;
+  void _sellTo(String buyer) {
+    if (cart.isNotEmpty ||
+        printedOrder != null ||
+        !apiCompanies.any((c) => c['id']?.toString() == buyer)) {
+      _notice(
+        context,
+        'Сагс болон харилцагчийн мэдээллийг шалгана уу.',
+        failed: true,
+      );
+      return;
+    }
+    _editCart(() {
+      selectedApiCompanyId = buyer;
+      resetTerms();
+      page = _PosPage.sales;
+    });
+  }
+
   late LoanAccess? access = widget.loanAccess;
   int orderMonths = 0;
   String orderStart = '';
@@ -602,6 +621,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<void> _completeSale(String number) async {
+    _rememberBasket();
     final printedNumber = printedOrder?['invoiceNumber']?.toString();
     printedOrder = null;
     recoveredDraft = false;
@@ -978,6 +998,21 @@ class _PosShellState extends State<PosShell> {
                   selected: page == _PosPage.loans,
                   onTap: () => selectPage(_PosPage.loans),
                 ),
+                for (final tab in _FinanceTab.values)
+                  _NavItem(
+                    icon: tab.icon,
+                    label: _t(tab.label, switch (tab) {
+                      _FinanceTab.receipts => 'Payments',
+                      _FinanceTab.bank => 'Bank matching',
+                      _FinanceTab.customers => 'Customers',
+                      _FinanceTab.closing => 'Daily closing',
+                    }),
+                    selected: page == _PosPage.finance && financeTab == tab,
+                    onTap: () {
+                      financeTab = tab;
+                      selectPage(_PosPage.finance);
+                    },
+                  ),
               ],
             ),
           ),
@@ -1068,7 +1103,9 @@ class _PosShellState extends State<PosShell> {
             Expanded(
               child: Column(
                 children: [
-                  if (page != _PosPage.loans && lowStock.isNotEmpty)
+                  if (page != _PosPage.loans &&
+                      page != _PosPage.finance &&
+                      lowStock.isNotEmpty)
                     _GlobalStockWarning(
                       company: currentBusinessName,
                       warehouse: currentWarehouse,
@@ -1078,6 +1115,21 @@ class _PosShellState extends State<PosShell> {
                   Expanded(
                     child: switch (page) {
                       _PosPage.sales => _salesPage(),
+                      _PosPage.finance => _FinancePage(
+                        key: ValueKey((
+                          selectedBranchId,
+                          activeDraftUser,
+                          financeTab,
+                        )),
+                        api: _api,
+                        branch: selectedBranchId ?? '',
+                        branchName: currentWarehouse,
+                        branches: apiBranches,
+                        actor: activeDraftUser ?? '',
+                        directory: widget.draftDirectory,
+                        tab: financeTab,
+                        onCustomer: _sellTo,
+                      ),
                       _PosPage.invoices => ZarlagaInvoicePage(
                         key: ValueKey(activeDraftUser),
                         accountId: activeDraftUser,
@@ -1412,6 +1464,14 @@ class _PosShellState extends State<PosShell> {
           child: CustomScrollView(
             slivers: [
               _cartContents(),
+              if (cart.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: TextButton.icon(
+                    onPressed: apiBusy ? null : _suggest,
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                    label: Text(_t('Хамт санал болгох', 'Suggest products')),
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: Material(color: panelColor, child: _orderTotals()),
               ),

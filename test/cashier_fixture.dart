@@ -11,6 +11,7 @@ Future<void> withCashier(
   WidgetTester tester,
   Future<void> Function() check, {
   bool stockUnavailable = false,
+  List<Map<String, dynamic>> orders = const [],
 }) async {
   final dir = Directory.systemTemp.createTempSync('oyudent-cashier-test');
   addTearDown(() => dir.deleteSync(recursive: true));
@@ -67,7 +68,9 @@ Future<void> withCashier(
             },
           ],
         },
-        '/product/list' || '/ref-data/PRODUCT_CATEGORY' || '/order/list' => [],
+        '/product/list' || '/ref-data/PRODUCT_CATEGORY' => [],
+        '/order/list' => orders,
+        '/order/detail/101' => {...orders.first, 'items': []},
         _ => throw StateError(path),
       };
       return http.Response(

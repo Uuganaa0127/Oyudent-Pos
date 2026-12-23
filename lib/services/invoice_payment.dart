@@ -15,11 +15,16 @@ int? invoiceTotal(Map<String, dynamic> order) => loanMinorUnits(
 );
 
 class InvoicePayment {
-  const InvoicePayment(this.state, {this.remaining, this.local = false});
+  const InvoicePayment(
+    this.state, {
+    this.remaining,
+    this.local = false,
+    this.shared = false,
+  });
   static const unknown = InvoicePayment(PaymentState.unknown);
   final PaymentState state;
   final int? remaining;
-  final bool local;
+  final bool local, shared;
 
   static const fields = ['paid_amount', 'balance', 'payment_status', 'is_paid'];
   static bool hasEvidence(Map<String, dynamic> row) =>

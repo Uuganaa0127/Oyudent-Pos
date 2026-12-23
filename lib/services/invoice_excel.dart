@@ -47,6 +47,7 @@ List<Map<String, String>> excelRows(
   String name, {
   int headerRow = 1,
   bool optional = false,
+  bool rawColumns = false,
   Set<String> requiredHeaders = const {},
 }) {
   final archive = ZipDecoder().decodeBytes(bytes);
@@ -61,7 +62,7 @@ List<Map<String, String>> excelRows(
   }
 
   final workbook = document('xl/workbook.xml');
-  if (requiredHeaders.isNotEmpty &&
+  if ((rawColumns || requiredHeaders.isNotEmpty) &&
       workbook
           .findAllElements('workbookPr', namespaceUri: '*')
           .any(
@@ -89,7 +90,9 @@ List<Map<String, String>> excelRows(
   ];
   final tag = workbook
       .findAllElements('sheet', namespaceUri: '*')
-      .where((s) => s.getAttribute('name') == name)
+      .where(
+        (s) => (rawColumns && name.isEmpty) || s.getAttribute('name') == name,
+      )
       .firstOrNull;
   if (tag == null && optional) return [];
   final target = relations[tag?.getAttribute('r:id')];
@@ -119,7 +122,9 @@ List<Map<String, String>> excelRows(
               .join(),
         _ => value,
       };
-      if (first) {
+      if (rawColumns) {
+        record[col] = text.trim();
+      } else if (first) {
         if (requiredHeaders.contains(text) && headers.containsValue(text)) {
           throw FormatException('$name • $text багана давхардсан.');
         }
@@ -128,7 +133,7 @@ List<Map<String, String>> excelRows(
         record[headers[col]!] = text.trim();
       }
     }
-    if (!first && record.isNotEmpty) rows.add(record);
+    if ((rawColumns || !first) && record.isNotEmpty) rows.add(record);
     first = false;
   }
   if (!headers.values.toSet().containsAll(requiredHeaders)) {
