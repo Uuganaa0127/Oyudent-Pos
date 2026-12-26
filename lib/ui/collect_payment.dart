@@ -30,7 +30,7 @@ Future<RegisterSnapshot?> _collectPayment(
   Deposit? tx,
   VoidCallback? onConfirmed,
 }) async {
-  final due = original.due(row);
+  final due = tx == null ? original.due(row) : original.bankDue(row);
   if (due == null || due == 0) return null;
   String method = tx == null ? 'cash' : 'bank';
   String input = ((tx?.amount ?? due) / 100).toStringAsFixed(2);
@@ -88,6 +88,12 @@ Future<RegisterSnapshot?> _collectPayment(
                     '${branchName} · $date\nБаримтын дүн ${_mnt(invoiceTotal(row))}   Үлдэгдэл ${_mnt(due)}',
                   ),
                   const SizedBox(height: 14),
+                  if (tx != null && !_delivered(row))
+                    Text(
+                      '${_ZarlagaInvoicePageState.labels[row["status_code"]]} · '
+                      '${tx.amount == due ? "Бүрэн төлсний дараа хүргэлтийг тусад нь баталгаажуулна." : "Хэсэгчилсэн төлөлт. Хүргэлтийн төлөв хэвээр үлдэнэ."}',
+                      style: const TextStyle(color: warningInk),
+                    ),
                   if (tx != null)
                     Text(
                       '${tx.sourceLabel} · ${tx.dateTime} · ${invoiceVatLabel(row)}\n'
@@ -238,18 +244,12 @@ Future<RegisterSnapshot?> _collectPayment(
   );
   if (ok != true || !context.mounted) return null;
   onConfirmed?.call();
-  final detail = await api.orderDetails(row['id'].toString());
-  final current = <String, dynamic>{...row, ...detail};
-  if (detail['id']?.toString() != row['id'].toString() ||
-      !_delivered(detail) ||
-      _destinationBranch(current, branches) != null ||
-      (invoiceTotal(detail) != null &&
-          invoiceTotal(detail) != invoiceTotal(row)) ||
-      invoiceStamp(current) != invoiceStamp(row) ||
-      !eligibleInvoice(current))
-    throw const FormatException(
-      'Баримтын дүн эсвэл төлөв өөрчлөгдсөн байна. Дахин ачаална уу.',
-    );
+  final current = await _verifiedInvoice(
+    api,
+    row,
+    branches,
+    statement: tx != null,
+  );
   if (!context.mounted) return null;
   return register.record(
     current,
@@ -262,4 +262,26 @@ Future<RegisterSnapshot?> _collectPayment(
     bankKey: tx?.dayKey,
     bankEventKey: tx?.key,
   );
+}
+
+Future<RecordRow> _verifiedInvoice(
+  OyudentApi api,
+  RecordRow row,
+  List<RecordRow> branches, {
+  required bool statement,
+}) async {
+  final detail = await api.orderDetails(row['id'].toString());
+  final current = <String, dynamic>{...row, ...detail};
+  if (detail['id']?.toString() != row['id'].toString() ||
+      detail['status_code'] != row['status_code'] ||
+      _destinationBranch(current, branches) != null ||
+      (invoiceTotal(detail) != null &&
+          invoiceTotal(detail) != invoiceTotal(row)) ||
+      invoiceStamp(current) != invoiceStamp(row) ||
+      !(statement ? eligibleBankInvoice(current) : eligibleInvoice(current))) {
+    throw const FormatException(
+      'Баримтын дүн эсвэл төлөв өөрчлөгдсөн байна. Дахин ачаална уу.',
+    );
+  }
+  return current;
 }

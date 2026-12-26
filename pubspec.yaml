@@ -1,7 +1,7 @@
 name: oyudent_pos
 description: Oyudent desktop point of sale for sales, invoices and loans.
 publish_to: none
-version: 1.1.2+19
+version: 1.1.6+23
 environment:
   sdk: ^3.13.2
 dependencies:
@@ -22,9 +22,11 @@ dev_dependencies:
     sdk: flutter
 flutter:
   assets:
-    - assets/oyudent-excel.html
+    - assets/invoice_converter_vendor.zip
+    - tools/invoice_converter/page.html
+    - tools/invoice_converter/documents.js
+    - tools/invoice_converter/converter.js
     - assets/invoice_template.xlsx
-    - assets/loan_template.xlsx
     - assets/fonts/Inter.ttf
     - assets/fonts/Inter-OFL.txt
     - pubspec.yaml

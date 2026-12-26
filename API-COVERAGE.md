@@ -4,15 +4,13 @@ Reviewed 18 December 2026 for the desktop POS and the Warehouse app in this repo
 
 The cashier menu contains Борлуулалт, Зарлага and Зээл. Open Warehouse to manage Бараа, Орлого and Туслах утга. The cashier still reads the catalogue and category filters, checks stock and excludes internal transfers from customer collections. The separate Oyudent-Warehouse repository has its own release cycle.
 
-## Excel and loans
+## Loans and reports
 
 | Function | Connected routes | Behavior |
 | --- | --- | --- |
-| Зээл → Excel гэрээ | GET `/loan-tracker/summary`, `/loan-tracker/loans`, `/loan-tracker/loans/:id` | Search, date and status filters, summary, schedules and change history |
-| Excel серверт шалгах | POST `/loan-tracker/import/preview` | Sends the selected .xlsx to the admin server for review, up to 10 MB. Shows new, existing and excluded counts, errors and warnings. |
-| Серверт хадгалах | POST `/loan-tracker/import/commit` | Sends the preview token after confirmation. Existing contracts are skipped. Blanks remain unverified. Zero means confirmed unpaid. |
+| Зээл → Зээлийн гэрээ | GET `/loan-tracker/summary`, `/loan-tracker/loans`, `/loan-tracker/loans/:id` | Search, date and status filters, summary, schedules and change history |
 | Төлөлт | GET `/loan-tracker/payments`, POST `/loan-tracker/payments/mark` | Paged tracker, individual amounts and bulk status changes using row IDs and versions. Refresh after a conflict. |
-| Бүх төлөлт татах | GET `/loan-tracker/payments` | All pages, independent of the visible filters. Creates an Excel snapshot of active schedules. The original review sheets and audit trail are outside this export. |
+| Loan charts and local copy | GET `/loan-tracker/payments` | Reads all pages of active schedules, including known receipt dates. |
 | Зээлээр борлуулах | GET `/company/ref`, POST `/order/` | Eligible buyers only. Sends isLoan, loanMonths and loanStart at checkout. |
 | Захиалгын зээл and Өнөөдөр төлөх | GET `/order-loan/list`, `/order-loan/due-today`, `/order-loan/detail/:id`, `/order-loan/by-order/:orderId` | Lists and schedules for financed orders, separate from imported contracts |
 | Delivered invoices in Зарлага | GET `/order/list`, `/order/detail/:id`, `/order-loan/list`, `/order-loan/by-order/:orderId` | Uses explicit payment data when present. Loan rows match by order ID. Missing or conflicting data needs review. |
@@ -20,6 +18,7 @@ The cashier menu contains Борлуулалт, Зарлага and Зээл. Ope
 | Warehouse product Excel | POST `/product/excel` | Multipart file, optional images_zip, dry_run and upsert. Templates come from `admin.oyudent.com/images/product_bulk_template.xlsx` and `/images/product.zip`. |
 | Орлого Excel in Warehouse and Зарлага Excel in POS | GET `/in-invoice/stock-detail/list`, `/order/detail/:id` | Local workbook generation from the saved invoice and item data. The heading uses the saved invoice total. Line amounts use unit prices and quantities. Receiving includes extra per-unit cost. |
 | Зарлага → Төлсөн болгох | GET `/order/detail/:id` | Rechecks delivery, identity and amount. Payments including date and receiving account are recorded only in the local or shared POS register. The backend still controls automatic receiving. |
+| Банк тулгах | GET `/order/list`, `/order/detail/:id`, POST `/order/change-status` | Every credit requires review. The POS records payment in the local or shared register. A separate confirmation can advance a fully paid order to delivered. The demo uses in-memory data only. |
 
 ## Other connections
 
@@ -40,7 +39,6 @@ The reviewed admin screens did not expose a dedicated route for the following fu
 
 - Recording payment for an ordinary invoice. The POS register can sync confirmed receipts through a shared network folder. It checks the current order detail before each payment. The register does not post ordinary payments to admin. Legacy notes stay on the original device.
 - Matching an imported agreement to a company and sharing that link or its checkout alert across devices. Local links belong to the signed-in POS account on one computer.
-- Replacing existing tracker contracts on re-import, restoring the original workbook and syncing the excluded or review sheets.
 - Importing agreements automatically from Drive, matching bank deposits through an admin endpoint or verifying payment from a due date. Bank statement matching runs on the POS device with manual confirmation.
 - Server-side conversion of supplier workbooks. The Invoice and Items reader runs locally. Optional Kimi processing uses a separate provider. Reviewed stock entries use the receiving API.
 - Cross-device cart drafts and shipment retry markers. The client also suggests invoice numbers from the order list. No atomic reservation route was verified.

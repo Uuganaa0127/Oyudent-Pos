@@ -20,17 +20,27 @@ String invoiceStamp(RecordRow row) => fingerprint([
   invoiceTotal(row),
 ]);
 bool eligibleInvoice(RecordRow r) =>
-    r['status_code'] == 'ORDER_STATUS_DELIVERED' &&
+    r['status_code'] == 'ORDER_STATUS_DELIVERED' && eligibleBankInvoice(r);
+
+// A bank statement can document a prepayment before goods are delivered.
+// A manual cash, bank or card entry still requires a delivered invoice.
+bool eligibleBankInvoice(RecordRow r) =>
+    const {
+      'ORDER_STATUS_PENDING',
+      'ORDER_STATUS_PROCESSING',
+      'ORDER_STATUS_SHIPPING',
+      'ORDER_STATUS_FAILED_DELIVERY',
+      'ORDER_STATUS_DELIVERED',
+    }.contains(r['status_code']) &&
     [
       r['branch_id'],
       r['id'],
       r['invoice_number'],
     ].every((x) => x != null && x.toString().trim().isNotEmpty) &&
-    !['true', '1'].contains(r['is_loan']?.toString().toLowerCase()) &&
-    ![
-      'true',
-      '1',
-    ].contains(r['is_internal_transfer']?.toString().toLowerCase()) &&
+    !['is_loan', 'isLoan', 'is_internal_transfer', 'isInternalTransfer'].any(
+      (field) =>
+          const {'true', '1'}.contains(r[field]?.toString().toLowerCase()),
+    ) &&
     (invoiceTotal(r) ?? 0) > 0 &&
     (!InvoicePayment.hasEvidence(r) ||
         InvoicePayment.read(r).state == PaymentState.unpaid);
@@ -81,8 +91,9 @@ class RegisterSnapshot {
   List<RecordRow> records(RecordRow row) => byOrder[orderKey(row)] ?? const [];
   int received(RecordRow row) =>
       records(row).fold(0, (s, e) => s + (e['amount'] as int));
-  int? due(RecordRow row) {
-    if (!eligibleInvoice(row) ||
+  int? due(RecordRow row) => eligibleInvoice(row) ? bankDue(row) : null;
+  int? bankDue(RecordRow row) {
+    if (!eligibleBankInvoice(row) ||
         records(row).any((e) => e['stamp'] != invoiceStamp(row)))
       return null;
     final balance = invoiceTotal(row)! - received(row);
@@ -90,8 +101,8 @@ class RegisterSnapshot {
   }
 
   InvoicePayment? payment(RecordRow row, {required bool shared}) {
-    if (records(row).isEmpty || !eligibleInvoice(row)) return null;
-    final balance = due(row);
+    if (records(row).isEmpty || !eligibleBankInvoice(row)) return null;
+    final balance = bankDue(row);
     if (balance == null) return InvoicePayment.unknown;
     return InvoicePayment(
       balance == 0
@@ -262,7 +273,9 @@ class PaymentRegister {
     final date = DateTime.tryParse(order['invoice_date']?.toString() ?? '');
     if (date != null && day.compareTo(loanDate(date)) < 0)
       throw const FormatException('Төлөлтийн өдөр баримтын өдрөөс өмнө байна.');
-    final due = book.due(order);
+    final due = method == 'bank' && bankKey != null
+        ? book.bankDue(order)
+        : book.due(order);
     if (due == null ||
         due <= 0 ||
         amount < 0 ||

@@ -219,17 +219,26 @@ class _SaveConverterButtonState extends State<_SaveConverterButton> {
   Future<void> save() async {
     setState(() => saving = true);
     try {
-      final data = await rootBundle.load(
-        kIsWeb
-            ? 'packages/oyudent_pos/assets/oyudent-excel.html'
-            : 'assets/oyudent-excel.html',
+      final prefix = kIsWeb ? 'packages/oyudent_pos/' : '';
+      final vendor = await rootBundle.load(
+        '${prefix}assets/invoice_converter_vendor.zip',
       );
+      Future<String> source(String name) =>
+          rootBundle.loadString('${prefix}tools/invoice_converter/$name');
+      final ConverterParts parts = (
+        vendor: Uint8List.sublistView(vendor),
+        page: await source('page.html'),
+        documents: await source('documents.js'),
+        converter: await source('converter.js'),
+      );
+      final data = await compute(assembleOfflineConverter, parts);
+      if (!mounted) return;
       final path = await FilePicker.platform.saveFile(
         dialogTitle: 'Excel хөрвүүлэгч хадгалах',
         fileName: 'Oyudent-Excel.html',
         type: FileType.custom,
         allowedExtensions: ['html'],
-        bytes: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        bytes: data,
       );
       if (mounted && path != null)
         _notice(

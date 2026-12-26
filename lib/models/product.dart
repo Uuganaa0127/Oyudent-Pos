@@ -8,6 +8,14 @@ class Product {
   final int price;
   final num quantity;
   final Map<String, dynamic> apiStock;
+  // A missing flag leaves the register's VAT selection in control.
+  bool get vatExempt {
+    final exempt = apiStock['vat_exempt'] ?? apiStock['vatExempt'];
+    final applies = apiStock['is_vat'] ?? apiStock['isVat'];
+    return const {'true', '1'}.contains('$exempt'.trim().toLowerCase()) ||
+        const {'false', '0'}.contains('$applies'.trim().toLowerCase());
+  }
+
   String get searchText {
     final source = apiStock;
     return [
@@ -54,6 +62,13 @@ class Product {
       source['unitOfMeasure'],
       source['unit_of_measure'],
       source['variant_size'],
+      source['variant_name'],
+      source['variantName'],
+      source['variant_code'],
+      source['variantCode'],
+      source['lot_number'],
+      source['serial_number'],
+      source['serialNumber'],
       source['variant_color'],
       source['variant_unit'],
     ].whereType<Object>().join(' ').toLowerCase();
@@ -326,8 +341,9 @@ String _stockLineKey(Map<String, dynamic> stock) => jsonEncode([
 
 List<Product> _mergeWarehouseStock(
   List<Map<String, dynamic>> apiCatalog,
-  List<Map<String, dynamic>> apiStockRows,
-) {
+  List<Map<String, dynamic>> apiStockRows, {
+  bool includeCatalogOnly = true,
+}) {
   final catalogById = <String, Map<String, dynamic>>{};
   for (final item in apiCatalog) {
     final id = (item['id'] ?? item['product_id'] ?? '').toString();
@@ -341,6 +357,7 @@ List<Product> _mergeWarehouseStock(
     if (productId.isNotEmpty) stockedIds.add(productId);
     productsWithStock.add(Product.fromApi({...?catalog, ...stock}));
   }
+  if (!includeCatalogOnly) return productsWithStock;
   for (final catalog in apiCatalog) {
     final id = (catalog['id'] ?? catalog['product_id'] ?? '').toString();
     if (id.isEmpty || !stockedIds.contains(id)) {

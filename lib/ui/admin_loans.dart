@@ -100,38 +100,35 @@ class _LoanWorkspace extends StatefulWidget {
     required this.api,
     required this.access,
     required this.local,
-    required this.showLocal,
   });
   final OyudentApi api;
   final LoanAccess? access;
   final Widget local;
-  final bool showLocal;
   @override
   State<_LoanWorkspace> createState() => _LoanWorkspaceState();
 }
 
 class _LoanWorkspaceState extends State<_LoanWorkspace> {
-  late int tab = widget.showLocal || widget.access == null
-      ? 4
-      : widget.access!.loans
-      ? 0
-      : 2;
+  int tab = 4;
   @override
   Widget build(BuildContext context) {
     final rights = widget.access;
     if (widget.api.token.isEmpty) return widget.local;
     final tabs = {
-      if (rights?.loans == true) 0: 'Excel гэрээ',
+      4: 'Энэ компьютер',
+      if (rights?.loans == true) 0: 'Серверийн гэрээ',
       if (rights?.loans == true && rights?.payments == true) 1: 'Төлөлт',
       2: 'Захиалгын зээл',
       3: 'Өнөөдөр төлөх',
-      4: 'Энэ компьютер',
     };
     return Column(
       children: [
         Container(
           width: double.infinity,
-          color: panelColor,
+          decoration: const BoxDecoration(
+            color: Color(0xFFF2F0FC),
+            border: Border(bottom: BorderSide(color: Color(0xFFDBD6ED))),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           child: Wrap(
             spacing: 8,
@@ -139,6 +136,23 @@ class _LoanWorkspaceState extends State<_LoanWorkspace> {
             children: [
               for (final e in tabs.entries)
                 ChoiceChip(
+                  showCheckmark: false,
+                  avatar: Icon(
+                    switch (e.key) {
+                      0 => Icons.cloud_outlined,
+                      1 => Icons.payments_outlined,
+                      2 => Icons.receipt_long_outlined,
+                      3 => Icons.today_outlined,
+                      _ => Icons.computer_outlined,
+                    },
+                    size: 17,
+                    color: tab == e.key ? Colors.white : violet,
+                  ),
+                  selectedColor: violet,
+                  labelStyle: TextStyle(
+                    color: tab == e.key ? Colors.white : ink,
+                    fontWeight: FontWeight.w600,
+                  ),
                   label: Text(e.value),
                   selected: tab == e.key,
                   onSelected: (_) => setState(() => tab = e.key),
@@ -240,98 +254,24 @@ class _ServerLoansState extends State<_ServerLoans> {
     }
   }
 
-  Future<void> exportAll() async {
+  Future<void> chart() async {
     setState(() => sending = true);
+    late final LoanBook book;
     try {
-      final book = await widget.api.exportBook();
-      if (mounted) await _saveLoanExcel(context, book, server: true);
+      book = await widget.api.fetchBook();
     } catch (e) {
       if (mounted) _notice(context, '$e', failed: true);
+      return;
     } finally {
       if (mounted) setState(() => sending = false);
     }
-  }
-
-  Future<void> upload() async {
-    setState(() => sending = true);
-    try {
-      final pick = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['xlsx'],
-        withData: true,
-        dialogTitle: 'Админ серверт шалгах Excel файл',
-      );
-      if (pick == null || !mounted) return;
-      final file = pick.files.single;
-      final preview = await widget.api.preview(file);
-      if (!mounted) return;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Серверийн урьдчилсан шалгалт'),
-          scrollable: true,
-          content: SizedBox(
-            width: 560,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  file.name,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  'Шинэ ${preview.fresh}   ·   Давхардсан ${preview.loans.length - preview.fresh}   ·   Мөр ${preview.data['rowCount'] ?? '—'}',
-                ),
-                Text(
-                  'Хасагдсан ${preview.data['excludedCount'] ?? 0}   ·   Давхардсан гэрээг сервер алгасна.',
-                ),
-                const Text(
-                  'Төлсөн дүн хоосон бол баталгаажаагүй, 0 бол төлөөгүй гэж хадгална.',
-                ),
-                for (final e in preview.errors)
-                  Text(e, style: const TextStyle(color: errorInk)),
-                for (final w in preview.warnings)
-                  Text(w, style: const TextStyle(color: warningInk)),
-                const Divider(),
-                for (final loan in preview.loans)
-                  ListTile(
-                    dense: true,
-                    title: Text('${loan['name']}'),
-                    subtitle: Text(
-                      "${(loan['schedules'] as List?)?.length ?? 0} төлөлт   ·   ${_apiMoney(_asMapList(loan['schedules']).fold<num>(0, (s, r) => s + _orderNumber(r['amount'])))}",
-                    ),
-                    trailing: Text(
-                      loan['exists'] == false ? 'Шинэ' : 'Алгасна',
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Болих'),
-            ),
-            FilledButton(
-              onPressed: preview.ready ? () => Navigator.pop(ctx, true) : null,
-              child: const Text('Серверт хадгалах'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-      final result = await widget.api.commit(preview);
-      if (!mounted) return;
-      _notice(
+    if (mounted)
+      await _showLoanChart(
         context,
-        'Импортолсон ${result['created']} • Алгассан ${result['skipped']}',
+        book.loans,
+        title: 'Серверийн зээлийн тойм',
+        note: 'Бүх хуудасны төлөлт · Хайлтын шүүлтүүрээс үл хамаарна.',
       );
-      await load(reset: true);
-    } catch (e) {
-      if (mounted) _notice(context, '$e', failed: true);
-    } finally {
-      if (mounted) setState(() => sending = false);
-    }
   }
 
   Future<void> detail(String id) async {
@@ -445,15 +385,9 @@ class _ServerLoansState extends State<_ServerLoans> {
               ),
               if (!orders && widget.access?.payments == true)
                 TextButton.icon(
-                  onPressed: sending ? null : exportAll,
-                  icon: const Icon(Icons.download_outlined),
-                  label: const Text('Бүх төлөлт татах'),
-                ),
-              if (!orders && widget.access?.upload == true)
-                FilledButton.icon(
-                  onPressed: sending ? null : upload,
-                  icon: const Icon(Icons.cloud_upload_outlined),
-                  label: const Text('Excel серверт шалгах'),
+                  onPressed: sending ? null : chart,
+                  icon: const Icon(Icons.bar_chart_rounded),
+                  label: const Text('График'),
                 ),
             ],
           ),
@@ -583,39 +517,80 @@ Widget _paymentTile(
   LoanRow row, {
   VoidCallback? edit,
   VoidCallback? open,
+  VoidCallback? markPaid,
   bool selected = false,
   ValueChanged<bool?>? toggle,
+  bool order = false,
+  Installment? next,
+  Widget? actions,
 }) {
-  final editable = edit != null && row['id'] != null && row['version'] != null;
-  return ListTile(
-    leading: !editable || toggle == null
-        ? null
-        : Checkbox(value: selected, onChanged: toggle),
-    title: Text(
-      [
-        if (row['name'] != null) row['name'],
-        _day(row['dueDate']),
-        _apiMoney(row['amount']),
-      ].join('    '),
-    ),
-    subtitle: Text(
-      [
-        _loanStatuses[row['status']] ?? row['status'] ?? '—',
-        if (row['paidAmount'] != null)
-          'Төлсөн ${_apiMoney(row['paidAmount'])}'
-        else
-          'Баталгаажаагүй',
-        if (row['note'] != null) row['note'],
-      ].join('  ·  '),
-    ),
-    onTap: open,
-    trailing: editable
-        ? IconButton(
-            tooltip: 'Төлөлт засах',
-            onPressed: edit,
-            icon: const Icon(Icons.edit_outlined),
+  final item = serverInstallment(row, order: order);
+  final editable =
+      edit != null && row['id'] != null && (order || row['version'] != null);
+  final trailing =
+      actions ??
+      (editable
+          ? IconButton(
+              tooltip: 'Төлөлт засах',
+              onPressed: edit,
+              icon: const Icon(Icons.edit_outlined),
+            )
+          : null);
+  if (item == null) {
+    final paid = row[order ? 'paid_amount' : 'paidAmount'];
+    final date = row['paidDate'] ?? row['paid_date'];
+    return ListTile(
+      title: Text(
+        [
+          if (row['name'] != null) row['name'],
+          _day(row[order ? 'due_date' : 'dueDate']),
+          _apiMoney(row['amount']),
+        ].join('    '),
+      ),
+      subtitle: Text(
+        [
+          'Төлөлтийн мэдээллийг шалгана уу.',
+          if (paid != null) 'Төлсөн ${_apiMoney(paid)}',
+          if (date != null && (loanMinorUnits('$paid') ?? 0) > 0)
+            'Төлсөн огноо ${_day(date)}',
+          _loanStatuses[row['status']] ?? row['status'] ?? '',
+          if (row['note'] != null) row['note'],
+        ].join('  '),
+        style: const TextStyle(color: warningInk),
+      ),
+      onTap: open,
+      trailing: trailing,
+    );
+  }
+  final paid = item.open == 0;
+  final partial = !paid && (item.received ?? 0) > 0;
+  return _LoanInstallmentTile(
+    item,
+    loanToday(),
+    next,
+    name: row['name']?.toString(),
+    leading: editable && toggle != null
+        ? Tooltip(
+            message: 'Бөөнөөр засахаар сонгох',
+            child: Checkbox(value: selected, onChanged: toggle),
           )
-        : null,
+        : editable && markPaid != null
+        ? Tooltip(
+            message: paid ? 'Төлөлт засах' : 'Бүтэн төлснөөр тэмдэглэх',
+            child: Checkbox(
+              tristate: true,
+              value: partial ? null : paid,
+              activeColor: _checkoutGreen,
+              onChanged: (_) => paid ? edit() : markPaid(),
+            ),
+          )
+        : Icon(
+            paid ? Icons.check_circle : Icons.radio_button_unchecked,
+            size: 20,
+            color: paid ? _checkoutGreen : muted,
+          ),
+    onTap: open,
+    trailing: trailing,
   );
 }
 
@@ -625,13 +600,26 @@ Future<bool> _editServerPayment(
   List<LoanRow> rows, {
   bool order = false,
   bool edit = false,
+  bool markPaid = false,
 }) async {
   final first = rows.first;
   final single = rows.length == 1;
-  var action = order || !single ? 'PAID' : 'AMOUNT';
-  var amount = '${first['paidAmount'] ?? first['amount']}';
-  var date = edit ? _day(first['due_date']) : loanDate(loanToday());
-  var note = edit ? first['note']?.toString() ?? '' : '';
+  final current = single ? serverInstallment(first, order: order) : null;
+  final existing = (current?.received ?? 0) > 0;
+  var action = order || !single || markPaid
+      ? 'PAID'
+      : current?.received == 0
+      ? 'UNPAID'
+      : 'AMOUNT';
+  var amount = '${!order && existing ? first['paidAmount'] : first['amount']}';
+  var date = loanDate(loanToday());
+  if (edit) {
+    date = _day(first['due_date']);
+  } else if (!markPaid && existing) {
+    final previous = current?.paidDate;
+    date = previous == null ? '' : loanDate(previous);
+  }
+  var note = single && (!order || edit) ? first['note']?.toString() ?? '' : '';
   String? error;
   bool busy = false;
   final result = await showDialog<bool>(
@@ -642,11 +630,14 @@ Future<bool> _editServerPayment(
         final needsDate = action == 'PAID' || action == 'AMOUNT';
         final valid = loanMinorUnits(amount);
         final max = loanMinorUnits('${first['amount']}');
-        final invalid =
+        final invalidAmount =
             (order || action == 'AMOUNT') &&
             (valid == null ||
                 max == null ||
-                (order ? (valid <= 0 || (!edit && valid < max)) : valid > max));
+                (order
+                    ? (valid <= 0 || (!edit && valid < max))
+                    : (valid <= 0 || valid > max)));
+        final invalid = invalidAmount || (needsDate && date.isEmpty);
         Future<void> submit() async {
           if (busy || invalid) return;
           update(() {
@@ -716,14 +707,16 @@ Future<bool> _editServerPayment(
                         labelText: edit
                             ? 'Хуваарийн дүн'
                             : 'Төлсөн нийт дүн (₮)',
-                        errorText: invalid ? 'Дүнг шалгана уу.' : null,
+                        errorText: invalidAmount ? 'Дүнг шалгана уу.' : null,
                       ),
                       onChanged: (v) => update(() => amount = v.trim()),
                     ),
                   if (needsDate)
                     TextButton.icon(
                       icon: const Icon(Icons.calendar_today, size: 16),
-                      label: Text('${edit ? "Төлөх" : "Төлсөн"} огноо  $date'),
+                      label: Text(
+                        '${edit ? "Төлөх" : "Төлсөн"} огноо  ${date.isEmpty ? 'Сонгох' : date}',
+                      ),
                       onPressed: busy
                           ? null
                           : () async {
@@ -789,13 +782,18 @@ Future<LoanRow?> _openLoanDetail(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, update) {
-        Future<void> change(LoanRow row, {bool edit = false}) async {
+        Future<void> change(
+          LoanRow row, {
+          bool edit = false,
+          bool markPaid = false,
+        }) async {
           if (await _editServerPayment(
                 ctx,
                 api,
                 [row],
                 order: order,
                 edit: edit,
+                markPaid: markPaid,
               ) &&
               ctx.mounted)
             update(() => future = fetch());
@@ -822,6 +820,18 @@ Future<LoanRow?> _openLoanDetail(
                 final loan = order ? data : data['loan'];
                 if (loan is! Map || data['schedules'] is! List)
                   return const Text('Хуваарь олдсонгүй.');
+                final schedules = _asMapList(data['schedules']);
+                final items = schedules
+                    .map((r) => serverInstallment(r, order: order))
+                    .whereType<Installment>()
+                    .toList();
+                // A partial response would understate the outstanding balance.
+                final complete =
+                    schedules.isNotEmpty &&
+                    items.length == (data['schedules'] as List).length;
+                final book = complete ? Loan(id, items) : null;
+                final today = loanToday();
+                final next = book?.next(today);
                 return ListView(
                   children: [
                     Text(
@@ -838,21 +848,30 @@ Future<LoanRow?> _openLoanDetail(
                         '${loan['note']}',
                         style: const TextStyle(color: warningInk),
                       ),
+                    if (book != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: _LoanCheckpoints(book, today),
+                      ),
                     const Divider(),
-                    for (final r in _asMapList(data['schedules']))
+                    for (final r in schedules)
                       if (!order)
-                        _paymentTile(r, edit: canMark ? () => change(r) : null)
+                        _paymentTile(
+                          r,
+                          next: next,
+                          edit: canMark ? () => change(r) : null,
+                          markPaid: canMark
+                              ? () => change(r, markPaid: true)
+                              : null,
+                        )
                       else
-                        ListTile(
-                          title: Text(
-                            '${_day(r['due_date'])}     ${_apiMoney(r['amount'])}',
-                          ),
-                          subtitle: Text(
-                            r['is_paid'] == true
-                                ? 'Төлсөн ${_apiMoney(r['paid_amount'])}   ${_day(r['paid_date'])}'
-                                : 'Төлөөгүй',
-                          ),
-                          trailing: r['is_paid'] == true
+                        _paymentTile(
+                          r,
+                          order: true,
+                          next: next,
+                          edit: r['is_paid'] == true ? null : () => change(r),
+                          markPaid: () => change(r),
+                          actions: r['is_paid'] == true
                               ? null
                               : Wrap(
                                   children: [

@@ -457,7 +457,7 @@ class _InvoiceLookup {
 class BankMatcher {
   BankMatcher(Iterable<RecordRow> orders, RegisterSnapshot book) {
     for (final order in orders) {
-      final due = book.due(order);
+      final due = book.bankDue(order);
       if (due != null && due > 0) _open.add(_InvoiceLookup(order, due));
     }
   }

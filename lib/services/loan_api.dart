@@ -1,5 +1,3 @@
-import 'package:file_picker/file_picker.dart';
-
 import 'loans.dart';
 import 'oyudent_api.dart';
 
@@ -35,20 +33,42 @@ class LoanAccess {
       can('POST_API_V1_LOAN_TRACKER_IMPORT_COMMIT');
 }
 
-class TrackerPreview {
-  TrackerPreview(this.data)
-    : loans = loanRows(data['loans']),
-      errors = (data['errors'] as List).map((v) => v.toString()).toList(),
-      warnings = (data['warnings'] as List).map((v) => v.toString()).toList();
-  final LoanRow data;
-  final List<LoanRow> loans;
-  final List<String> errors, warnings;
-  int get fresh => loans.where((r) => r['exists'] == false).length;
-  bool get ready =>
-      errors.isEmpty &&
-      fresh > 0 &&
-      data['token'] is String &&
-      data['token'].trim().isNotEmpty;
+/// The tracker distinguishes a blank payment (unconfirmed) from confirmed
+/// zero. Order schedules expose a separate settlement flag instead.
+Installment? serverInstallment(LoanRow row, {bool order = false}) {
+  DateTime? day(dynamic value) =>
+      parseLoanDate('$value'.split(RegExp('[T ]')).first);
+  final due = day(row[order ? 'due_date' : 'dueDate']);
+  final amount = loanMinorUnits('${row['amount']}');
+  if (due == null || amount == null || amount <= 0) return null;
+  final raw = row[order ? 'paid_amount' : 'paidAmount'];
+  var received = loanMinorUnits('$raw');
+  if (raw != null && received == null) return null;
+  if (order) {
+    if (row['is_paid'] == true) {
+      // Older order schedules may only expose a full settlement flag.
+      received ??= amount;
+      if (received != amount) return null;
+    } else if (row['is_paid'] == false) {
+      received ??= 0;
+      if (received >= amount) return null;
+    }
+  } else if (!row.containsKey('paidAmount')) {
+    return null;
+  }
+  if ((received ?? 0) > amount) return null;
+  final date = day(
+    row['paidDate'] ?? row['paid_date'] ?? row['paidAt'] ?? row['paid_at'],
+  );
+  return Installment(
+    due,
+    amount,
+    received: received,
+    paidDate: (received ?? 0) > 0 && date != null && !date.isAfter(loanToday())
+        ? date
+        : null,
+    note: row['note']?.toString() ?? '',
+  );
 }
 
 class LoanApi {
@@ -94,7 +114,7 @@ class LoanApi {
   }
 
   // Use payment IDs for consistency checks. Two installments can share a date.
-  Future<LoanBook> exportBook() async {
+  Future<LoanBook> fetchBook() async {
     final groups = <String, List<Installment>>{};
     final names = <String, String>{};
     final seen = <String>{};
@@ -116,30 +136,15 @@ class LoanApi {
       for (final r in items) {
         final key = r['loanId']?.toString() ?? '';
         final name = r['name']?.toString().trim() ?? '';
-        final due = parseLoanDate('${r['dueDate']}'.split('T').first);
-        final amount = loanMinorUnits('${r['amount']}');
-        final paid = loanMinorUnits('${r['paidAmount']}');
+        final installment = serverInstallment(r);
         if (key.isEmpty ||
             name.isEmpty ||
             r['id'] == null ||
             !seen.add('${r['id']}') ||
             names.putIfAbsent(key, () => name) != name ||
-            due == null ||
-            amount == null ||
-            amount == 0 ||
-            !r.containsKey('paidAmount') ||
-            (r['paidAmount'] != null && (paid == null || paid > amount)))
+            installment == null)
           throw inconsistent;
-        groups
-            .putIfAbsent(key, () => [])
-            .add(
-              Installment(
-                due,
-                amount,
-                received: paid,
-                note: r['note']?.toString() ?? '',
-              ),
-            );
+        groups.putIfAbsent(key, () => []).add(installment);
       }
       if (seen.length == count) break;
     }
@@ -160,25 +165,6 @@ class LoanApi {
 
   Future<LoanRow> detail(String id) =>
       _map(api.get('$root/loans/${Uri.encodeComponent(id)}'));
-  Future<TrackerPreview> preview(PlatformFile file) async {
-    if (!file.name.toLowerCase().endsWith('.xlsx') ||
-        file.bytes == null ||
-        file.size > 10 * 1024 * 1024 ||
-        file.bytes!.length > 10 * 1024 * 1024) {
-      throw const FormatException('10 МБ хүртэлх .xlsx файл сонгоно уу.');
-    }
-    return TrackerPreview(
-      await _map(api.upload('$root/import/preview', files: {'file': file})),
-    );
-  }
-
-  Future<LoanRow> commit(TrackerPreview preview) {
-    if (!preview.ready)
-      throw const FormatException('Урьдчилан шалгалт амжилтгүй байна.');
-    return _map(
-      api.post('$root/import/commit', {'token': preview.data['token']}),
-    );
-  }
 
   Future<void> mark(
     List<LoanRow> rows,

@@ -62,7 +62,10 @@ class OyudentPosApp extends StatelessWidget {
           backgroundColor: green,
           foregroundColor: deepSpace,
           minimumSize: const Size(44, 42),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontFamily: 'Segoe UI',
+            fontWeight: FontWeight.w600,
+          ),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
         ),
       ),

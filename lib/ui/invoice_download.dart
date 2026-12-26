@@ -46,9 +46,8 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
         lines: lines,
       ));
       if (!mounted) return;
-      final number = (invoice['invoice_number'] ?? id).toString().replaceAll(
-        RegExp(r'[\\/:*?"<>|\x00-\x1f]'),
-        '-',
+      final number = invoiceFileNumber(
+        invoice['invoice_number'] ?? invoice['invoiceNumber'] ?? id,
       );
       final path = await FilePicker.platform.saveFile(
         fileName: "${incoming ? 'Orlogo' : 'Zarlaga'}-$number.xlsx",

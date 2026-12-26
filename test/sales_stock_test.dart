@@ -56,6 +56,7 @@ void main() {
           'warehouse_id': 'w-annex',
           'warehouse_name': 'Annex',
           'lot_number': lot,
+          'expiration_date': '2028-05-01',
           'quantity': 1,
           'in_invoice_id': 'receipt-$lot',
         });
@@ -88,7 +89,7 @@ void main() {
             },
           ],
           '/branch/ref' => [
-            {'id': 'b', 'name': 'Centech', 'company_name': 'Oyudent'},
+            {'id': 'b', 'name': 'Test branch'},
           ],
           '/ref-data/PRODUCT_CATEGORY' ||
           '/product/list' ||
@@ -122,14 +123,18 @@ void main() {
           'SCAN-0-REF',
         );
         await tester.pumpAndSettle();
+        // A line for each lot and one for the zero-stock warehouse.
         expect(
-          find.widgetWithText(ExpansionTile, 'SCAN-0-REF'),
-          findsOneWidget,
+          find.byWidgetPredicate((w) => w is Text && w.data == 'SCAN-0-REF'),
+          findsNWidgets(3),
         );
-        if (find.text('Warehouse 0').evaluate().isEmpty) {
-          await tester.tap(find.widgetWithText(ListTile, 'SCAN-0-REF'));
-          await tester.pumpAndSettle();
-        }
+        expect(find.textContaining('Дуусах: 2028-05-01'), findsNWidgets(2));
+        await tester.tap(find.text('Үлдэгдэлтэй'));
+        await tester.pumpAndSettle();
+        expect(find.text('Warehouse 0'), findsNothing);
+        expect(find.text('Annex'), findsNWidgets(2));
+        await tester.tap(find.text('Үлдэгдэлтэй'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Warehouse 0'));
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.add_circle_outline));
@@ -190,9 +195,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Ceramic Disc').first);
         await tester.pumpAndSettle();
-        expect(find.text('Annex'), findsOneWidget);
-        await tester.tap(find.text('Annex'));
-        await tester.pumpAndSettle();
+        expect(find.text('Annex'), findsNWidgets(2));
         await tester.tap(find.textContaining('Лот: B ·'));
         await tester.pumpAndSettle();
         await tester.enterText(search, 'SCAN-1-REF');
@@ -216,7 +219,7 @@ void main() {
         expect(
           find.bySemanticsLabel(
             RegExp(
-              r'^Centech\n[^\n]+\nХудалдан авагч: Customer\nУтас: 99000001$',
+              r'^Test branch\n[^\n]+\nХудалдан авагч: Customer\nУтас: 99000001$',
             ),
           ),
           findsOneWidget,
@@ -252,6 +255,10 @@ void main() {
         acceptPrint = true;
         await printAndWait('Захиалга хадгалагдлаа');
         expect(posted, hasLength(1));
+        expect(
+          posted.single['invoiceNumber'],
+          '${DateTime.now().toUtc().add(const Duration(hours: 8)).year}-001/001/01',
+        );
         expect(
           posted.single['requestId'],
           isA<String>().having((v) => v.length, 'UUID length', 36),
@@ -359,6 +366,28 @@ void main() {
           await tester.pump();
           expect(
             find.bySemanticsLabel(RegExp(r'Утас: 99000003$')),
+            findsOneWidget,
+          );
+          await tester.tap(find.text('Хаах'));
+          await tester.pumpAndSettle();
+          order.addAll({
+            'is_vat': false,
+            'tax': 0,
+            'company_id': 'c',
+            'company_register_number': '7771001',
+            'no_vat_bank_account_number': '500777000',
+            'invoice_date': '2026-12-08',
+          });
+          await tester.tap(find.text('Хэвлэх / PDF'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.text('Тооцооны хуудас'), findsOneWidget);
+          expect(
+            find.bySemanticsLabel(
+              RegExp(
+                r'^Тооцооны хуудас № OUT-01\nОгноо: 2026-12-08\nХудалдан авагч: Customer\nРегистрийн №: 7771001\nУтас: 99000002$',
+              ),
+            ),
             findsOneWidget,
           );
           await tester.tap(find.text('Хаах'));
@@ -483,7 +512,7 @@ void main() {
         await tester.tap(find.text('Replacement'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('RETURN-BARCODE'), findsOneWidget);
+        expect(find.text('RETURN-BARCODE'), findsNWidgets(2));
         await tester.tap(find.text('Warehouse w'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));

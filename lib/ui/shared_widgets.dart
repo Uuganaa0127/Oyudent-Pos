@@ -53,36 +53,42 @@ class _GlobalStockWarning extends StatelessWidget {
 }
 
 class _Brand extends StatelessWidget {
-  const _Brand({this.label = "POS"});
+  const _Brand({this.label = "POS", this.onDark = false});
   final String label;
+  final bool onDark;
   @override
   Widget build(BuildContext context) => FittedBox(
     fit: BoxFit.scaleDown,
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox.square(
-          dimension: 36,
-          child: CustomPaint(painter: _MolarMark()),
+        Container(
+          width: 37,
+          height: 37,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: _mint,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: const CustomPaint(painter: _MolarMark()),
         ),
-        SizedBox(width: 8),
+        const SizedBox(width: 9),
         Text(
-          'OYUDENT',
+          'Oyudent',
           style: TextStyle(
-            color: ink,
-            fontSize: 18,
+            fontSize: 21,
             fontWeight: FontWeight.w800,
-            letterSpacing: 1.2,
+            letterSpacing: -.5,
+            color: onDark ? Colors.white : ink,
           ),
         ),
-        SizedBox(width: 5),
+        const SizedBox(width: 5),
         Text(
           label,
           style: TextStyle(
-            color: aquaGlow,
-            fontFamily: 'monospace',
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
+            color: onDark ? _mint : green,
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
           ),
         ),
       ],
@@ -104,12 +110,40 @@ class _FieldLabel extends StatelessWidget {
   );
 }
 
+class _NavSection extends StatelessWidget {
+  const _NavSection(this.label, this.tint);
+  final String label;
+  final Color tint;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 13, 16, 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 1, color: Color(0xFF324664)),
+        const SizedBox(height: 11),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: tint,
+            letterSpacing: 1.1,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _NavItem extends StatelessWidget {
+  final Color tint;
   final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
   const _NavItem({
+    this.tint = _salesTint,
     required this.icon,
     required this.label,
     required this.selected,
@@ -117,42 +151,42 @@ class _NavItem extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 3, 12, 3),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 160),
-        height: 42,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: selected ? activeSurface : Colors.transparent,
-          border: Border(
-            left: BorderSide(
-              width: 3,
-              color: selected ? green : Colors.transparent,
-            ),
-          ),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: selected ? green : muted),
-            const SizedBox(width: 11),
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selected ? green : ink,
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    padding: const EdgeInsets.fromLTRB(9, 2, 9, 2),
+    child: Material(
+      color: selected ? tint.withValues(alpha: .19) : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            children: [
+              Container(
+                height: 23,
+                width: 3,
+                decoration: BoxDecoration(
+                  color: selected ? tint : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Icon(icon, size: 20, color: tint),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? Colors.white : const Color(0xFFE0E8F0),
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -166,57 +200,54 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: const BoxDecoration(
-      gradient: LinearGradient(colors: [panelColor, deepSpaceMid, panelColor]),
+      color: panelColor,
       border: Border(bottom: BorderSide(color: lineColor)),
     ),
-    child: CustomPaint(
-      painter: const _HeaderTraces(),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final heading = Column(
-              mainAxisSize: MainAxisSize.min,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final heading = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: ink,
+                  fontSize: 23,
+                  height: 1.12,
+                  letterSpacing: -.7,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: const TextStyle(color: muted, fontSize: 12),
+              ),
+            ],
+          );
+          if (bounds.maxWidth < 630 && trailing != null) {
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: ink,
-                    fontSize: 23,
-                    height: 1.12,
-                    letterSpacing: -.7,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  subtitle,
-                  style: const TextStyle(color: muted, fontSize: 12),
+                heading,
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: trailing!,
                 ),
               ],
             );
-            if (bounds.maxWidth < 630 && trailing != null) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  heading,
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: trailing!,
-                  ),
-                ],
-              );
-            }
-            return Row(
-              children: [
-                Expanded(child: heading),
-                if (trailing != null) trailing!,
-              ],
-            );
-          },
-        ),
+          }
+          return Row(
+            children: [
+              Expanded(child: heading),
+              if (trailing != null) trailing!,
+            ],
+          );
+        },
       ),
     ),
   );
@@ -284,17 +315,17 @@ class _CategoryChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: active ? green : panelColor,
-    borderRadius: BorderRadius.circular(20),
+    borderRadius: BorderRadius.circular(7),
     child: InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(7),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         child: Text(
           label,
           style: TextStyle(
             color: active ? deepSpace : muted,
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -314,7 +345,7 @@ class _VatChoice extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Material(
-    color: selected ? activeSurface : Colors.transparent,
+    color: selected ? _checkoutGreen : Colors.transparent,
     borderRadius: BorderRadius.circular(7),
     child: InkWell(
       onTap: onTap,
@@ -324,8 +355,8 @@ class _VatChoice extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? green : muted,
-            fontSize: 9,
+            color: selected ? Colors.white : muted,
+            fontSize: 12,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),

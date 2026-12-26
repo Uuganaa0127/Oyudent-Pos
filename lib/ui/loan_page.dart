@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-String _loanMoney(int amount) => '₮${_money(amount / 100)}';
+String _loanMoney(int amount) => '₮${loanAmountText(amount)}';
 
 class _BuyerLoans extends StatelessWidget {
   const _BuyerLoans({required this.loans, required this.onTap});
@@ -34,6 +34,10 @@ class _BuyerLoans extends StatelessWidget {
 
 class _PosLoans extends StatefulWidget {
   const _PosLoans({
+    this.seller = '',
+    required this.products,
+    required this.settingsFile,
+    required this.server,
     required this.book,
     required this.available,
     required this.readError,
@@ -43,6 +47,10 @@ class _PosLoans extends StatefulWidget {
     required this.save,
   });
   final LoanBook book;
+  final String seller;
+  final List<Product> products;
+  final File? settingsFile;
+  final LoanApi? server;
   final bool available, readError;
   final List<Map<String, dynamic>> companies;
   final Future<String?> Function(String?) chooseCompany;
@@ -54,6 +62,19 @@ class _PosLoans extends StatefulWidget {
 
 class _PosLoansState extends State<_PosLoans> {
   bool busy = false;
+  bool aiEnabled = false;
+  void setAi(bool value) {
+    final file = widget.settingsFile;
+    if (file == null) return;
+    try {
+      _writeLocal(file, {'localAi': value});
+      setState(() => aiEnabled = value);
+    } on FileSystemException {
+      if (!value) setState(() => aiEnabled = false);
+      _notice(context, 'AI тохиргоог хадгалж чадсангүй.', failed: true);
+    }
+  }
+
   String query = '';
   late String? company = widget.initialCompany;
   LoanBook get book => widget.book;
@@ -63,6 +84,14 @@ class _PosLoansState extends State<_PosLoans> {
   @override
   void initState() {
     super.initState();
+    try {
+      final file = widget.settingsFile;
+      if (file != null && file.existsSync()) {
+        aiEnabled = jsonDecode(file.readAsStringSync())['localAi'] == true;
+      }
+    } catch (_) {
+      aiEnabled = false;
+    }
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
       final now = loanToday();
       if (now != today) setState(() => today = now);
@@ -93,7 +122,7 @@ class _PosLoansState extends State<_PosLoans> {
       if (mounted)
         _notice(
           context,
-          'Excel файлыг унших эсвэл хадгалах боломжгүй байна.',
+          'Зээлийн хуваарийг серверээс авч чадсангүй.',
           failed: true,
         );
     } finally {
@@ -101,20 +130,19 @@ class _PosLoansState extends State<_PosLoans> {
     }
   }
 
-  Future<void> importTracker() async {
-    final files = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Зээлийн хуваарь оруулах',
-      type: FileType.custom,
-      allowedExtensions: ['xlsx'],
-      withData: true,
+  Future<void> readServer() async {
+    if (widget.server == null || book.loans.isNotEmpty) return;
+    final copy = await widget.server!.fetchBook();
+    if (!mounted || book.loans.isNotEmpty) return;
+    await previewImport(
+      copy,
+      'Серверийн төлөлтийн хуулбар · Автоматаар шинэчлэгдэхгүй',
     );
-    if (!mounted || files == null) return;
-    final file = files.files.single;
-    final bytes = file.bytes;
-    if (bytes == null) throw const FormatException('Файл хоосон байна.');
-    final next = await compute(readLoanTracker, bytes);
+  }
+
+  Future<void> previewImport(LoanBook next, String source) async {
     if (!mounted) return;
-    final updates = next.reconcile(book);
+    next.reconcile(book);
     final suggestions = suggestLoanCompanies(next, {
       for (final row in widget.companies)
         if (row['id'] != null) row['id'].toString(): _refName(row),
@@ -129,7 +157,7 @@ class _PosLoansState extends State<_PosLoans> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(file.name, style: const TextStyle(color: muted)),
+              Text(source, style: const TextStyle(color: muted)),
               const SizedBox(height: 14),
               Text(
                 '${next.loans.length} гэрээ   ·   ${next.rowCount} төлөлт',
@@ -138,23 +166,15 @@ class _PosLoansState extends State<_PosLoans> {
               Text('Ойрын 7 хоногт   ${_loanMoney(next.week(today))}'),
               Text('Нийтэд ороогүй хуваарь   ${next.heldCount}'),
               const SizedBox(height: 12),
+              if (aiEnabled)
+                _LoanAiCheck.ledger(
+                  LoanOverview(next.loans, today),
+                  next.heldCount,
+                ),
               const Text(
                 'Мэдээлэл энэ компьютерт таны бүртгэлээр хадгалагдана. Борлуулалт, барааны үлдэгдэл өөрчлөгдөхгүй.',
               ),
-              if (book.loans.isNotEmpty)
-                const Text('Өмнөх хуваарийг энэ файлаар солино.'),
-              if (updates.kept > 0)
-                Text('Өмнө оруулсан ${updates.kept} төлөлтийг хадгална.'),
-              if (updates.conflicts > 0)
-                Text(
-                  '${updates.conflicts} төлөлтийн дүн зөрсөн. Excel дэх дүнг ашиглана.',
-                  style: const TextStyle(color: errorInk),
-                ),
-              if (updates.replaced > 0)
-                Text(
-                  '${updates.replaced} гэрээ өөрчлөгдсөн эсвэл байхгүй байна. Тэдгээрийн хуучин төлөлт, байгууллагын холбоос арилна. Эхлээд Excel хуулбар хадгална уу.',
-                  style: const TextStyle(color: errorInk),
-                ),
+
               if (suggestions.isNotEmpty)
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
@@ -178,11 +198,6 @@ class _PosLoansState extends State<_PosLoans> {
                       ),
                   ],
                 ),
-              if (widget.readError)
-                const Text(
-                  'Уншиж чадаагүй өмнөх файлыг солино.',
-                  style: TextStyle(color: errorInk),
-                ),
             ],
           ),
         ),
@@ -193,9 +208,7 @@ class _PosLoansState extends State<_PosLoans> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(
-              book.loans.isEmpty && !widget.readError ? 'Оруулах' : 'Солих',
-            ),
+            child: const Text('Оруулах'),
           ),
         ],
       ),
@@ -211,7 +224,37 @@ class _PosLoansState extends State<_PosLoans> {
     }
   }
 
-  Future<void> exportTracker() => _saveLoanExcel(context, book);
+  Future<void> editDraft([LoanDraft? draft]) async {
+    if (!widget.available || widget.readError) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _LoanDraftEditor(
+        draft: draft,
+        products: widget.products,
+        seller: widget.seller == '—' ? '' : widget.seller,
+        companies: widget.companies,
+        initialCompany: company,
+        chooseCompany: widget.chooseCompany,
+        save: (value, confirm) {
+          final next = book.saveDraft(value);
+          return widget.save(confirm ? next.confirmDraft(value.id) : next);
+        },
+      ),
+    );
+    if (!mounted || confirmed == null) return;
+    setState(() {
+      company = null;
+      filter = 'Бүгд';
+      query = '';
+    });
+    _notice(
+      context,
+      confirmed
+          ? 'Зээлийг энэ компьютерийн төлөлтөд бүртгэлээ.'
+          : 'Нооргийг энэ компьютер дээр хадгаллаа.',
+    );
+  }
 
   Future<void> link(Loan loan, {bool unlink = false}) async {
     final id = unlink ? null : await widget.chooseCompany(loan.companyId);
@@ -221,94 +264,46 @@ class _PosLoansState extends State<_PosLoans> {
     if (!widget.save(book)) loan.companyId = old;
   }
 
-  Future<void> payment(Installment row) async {
-    final form = GlobalKey<FormState>();
-    var value = row.received == null ? '' : _money(row.received! / 100);
-    final accepted = await showDialog<bool>(
+  Future<void> payment(Installment row, {bool markPaid = false}) async {
+    final result = await showDialog<(int?, DateTime?)>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: Text(loanDate(row.due)),
-        content: Form(
-          key: form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Төлөх дүн  ${_loanMoney(row.amount)}'),
-              const SizedBox(height: 16),
-              TextFormField(
-                initialValue: value,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Нийт төлсөн дүн (₮)',
-                ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                onChanged: (s) => value = s.trim(),
-                validator: (s) {
-                  if (s == null || s.trim().isEmpty) return null;
-                  final amount = loanMinorUnits(s);
-                  return amount == null || amount > row.amount
-                      ? 'Төлөх дүнг шалгана уу.'
-                      : null;
-                },
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'Төлөөгүй бол 0 оруулна. Баталгаажаагүй бол хоосон үлдээнэ.',
-                style: TextStyle(fontSize: 13, color: muted),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Болих'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(ctx, true);
-            },
-            child: const Text('Хадгалах'),
-          ),
-        ],
-      ),
+      builder: (_) => _LoanReceiptDialog(row, markPaid: markPaid),
     );
-    if (mounted && accepted == true) {
-      final old = row.received;
-      row.received = loanMinorUnits(value);
-      if (!widget.save(book)) row.received = old;
+    if (!mounted || result == null) return;
+    final previous = (row.received, row.paidDate);
+    try {
+      row.recordPayment(result.$1, result.$2, loanToday());
+      if (!widget.save(book)) {
+        row.received = previous.$1;
+        row.paidDate = previous.$2;
+      }
+    } on FormatException catch (e) {
+      _notice(context, e.message, failed: true);
     }
   }
 
-  Widget metric(String title, String value, Color color) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-    decoration: BoxDecoration(
-      color: panelColor,
-      border: Border.all(color: lineColor),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: const TextStyle(color: muted, fontSize: 12)),
-        Text(
-          value,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.w700,
-            fontSize: 18,
-          ),
+  Widget installment(Installment row, Installment? next) {
+    final paid = row.open == 0;
+    final partial = !paid && (row.received ?? 0) > 0;
+    return _LoanInstallmentTile(
+      row,
+      today,
+      next,
+      leading: Tooltip(
+        message: paid ? 'Төлөлт засах' : 'Бүтэн төлснөөр тэмдэглэх',
+        child: Checkbox(
+          tristate: true,
+          value: partial ? null : paid,
+          activeColor: partial ? warningInk : _checkoutGreen,
+          onChanged: busy ? null : (_) => payment(row, markPaid: !paid),
         ),
-      ],
-    ),
-  );
+      ),
+      trailing: const Icon(Icons.edit_outlined, size: 18),
+      onTap: busy ? null : () => payment(row),
+    );
+  }
 
   Widget contract(Loan loan, Installment? next) {
-    final unknown = loan.unverified(today);
-    final late = loan.overdue(today);
     final source = book.review.where((r) => r.first == loan.source).firstOrNull;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -332,28 +327,7 @@ class _PosLoansState extends State<_PosLoans> {
             spacing: 20,
             runSpacing: 5,
             children: [
-              Text(
-                next == null
-                    ? 'Дараагийн тов байхгүй'
-                    : '${loanDate(next.due)}   ${_loanMoney(next.open)}',
-                style: const TextStyle(
-                  color: green,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Text('Хуваарийн үлдэгдэл   ${_loanMoney(loan.scheduled(today))}'),
-              if (unknown == 0 && loan.rows.any((r) => r.received != null))
-                Text('Бүртгэлээр үлдсэн   ${_loanMoney(loan.recordedBalance)}'),
-              if (unknown > 0)
-                Text(
-                  'Тулгах $unknown',
-                  style: const TextStyle(color: warningInk),
-                ),
-              if (late > 0)
-                Text(
-                  'Хэтэрсэн ${_loanMoney(late)}',
-                  style: const TextStyle(color: errorInk),
-                ),
+              _LoanCheckpoints(loan, today),
               if (loan.companyId != null)
                 Text(
                   companyName(loan.companyId!),
@@ -365,6 +339,24 @@ class _PosLoansState extends State<_PosLoans> {
           ),
         ),
         children: [
+          if (loan.agreement case final agreement?) ...[
+            ListTile(
+              title: Text(
+                [
+                  if (agreement.seller.isNotEmpty) agreement.seller,
+                  loanDate(agreement.agreementDate),
+                ].join('  ·  '),
+              ),
+              subtitle: Text(
+                [
+                  if (agreement.phone.isNotEmpty) agreement.phone,
+                  if (agreement.description.isNotEmpty) agreement.description,
+                  if (agreement.productText.isNotEmpty) agreement.productText,
+                  'Нийт үнэ ${_loanMoney(agreement.total)}   ·   Урьдчилгаа ${_loanMoney(agreement.downPayment)}',
+                ].join('\n'),
+              ),
+            ),
+          ],
           if (source?.last != null)
             ListTile(
               leading: const Icon(Icons.info_outline, color: warningInk),
@@ -375,6 +367,14 @@ class _PosLoansState extends State<_PosLoans> {
             spacing: 14,
             children: [
               Text('Хуваарийн нийт   ${_loanMoney(loan.total)}'),
+              if (loan.agreement case final agreement?)
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _printLoanDraft(context, agreement),
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Ноорог хэвлэх'),
+                ),
               OutlinedButton.icon(
                 onPressed: busy || widget.companies.isEmpty
                     ? null
@@ -394,20 +394,7 @@ class _PosLoansState extends State<_PosLoans> {
             ],
           ),
           const Divider(),
-          for (final row in loan.rows)
-            ListTile(
-              title: Text('${loanDate(row.due)}     ${_loanMoney(row.amount)}'),
-              subtitle: Text(
-                [
-                  row.status(today),
-                  if (row.received != null)
-                    'Төлсөн ${_loanMoney(row.received!)}',
-                  if (row.note.isNotEmpty) row.note,
-                ].join('  ·  '),
-              ),
-              trailing: const Icon(Icons.edit_outlined, size: 18),
-              onTap: busy ? null : () => payment(row),
-            ),
+          for (final row in loan.rows) installment(row, next),
         ],
       ),
     );
@@ -417,16 +404,24 @@ class _PosLoansState extends State<_PosLoans> {
   Widget build(BuildContext context) {
     final next = {for (final loan in book.loans) loan: loan.next(today)};
     final last = DateTime.utc(2200);
+    final scoped = book.loans.where((l) {
+      if (company != null && l.companyId != company) return false;
+      final linked = l.companyId == null ? '' : companyName(l.companyId!);
+      final number =
+          book.review.where((r) => r.first == l.source).firstOrNull?[1] ?? '';
+      return '${l.name} $linked $number ${l.agreement?.productText ?? ''}'
+          .toLowerCase()
+          .contains(query);
+    }).toList();
+    final data = LoanOverview(scoped, today);
     final visible =
-        book.loans.where((l) {
-          if (company != null && l.companyId != company) return false;
-          final linked = l.companyId == null ? '' : companyName(l.companyId!);
-          final number =
-              book.review.where((r) => r.first == l.source).firstOrNull?[1] ??
-              '';
-          if (!'${l.name} $linked $number'.toLowerCase().contains(query))
-            return false;
+        scoped.where((l) {
           return switch (filter) {
+            'Төлсөн' => l.paid > 0,
+            'Төлөөгүй' => l.rows.any((r) => r.received != null && r.open > 0),
+            'Хүлээгдэж буй' => l.rows.any(
+              (r) => r.received == null && !r.due.isBefore(today),
+            ),
             '7 хоног' => (next[l]?.due ?? last).difference(today).inDays < 7,
             'Тулгах' => l.unverified(today) > 0,
             'Хэтэрсэн' => l.overdue(today) > 0,
@@ -451,11 +446,11 @@ class _PosLoansState extends State<_PosLoans> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Зээлийн төлөлт',
+                  'Зээлийн гэрээ',
                   style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
                 ),
                 Text(
-                  '${loanDate(today)}   ·   Энэ компьютер дээр хадгална',
+                  '${loanDate(today)}   ·   Зээлийн төлөлт',
                   style: const TextStyle(color: muted, fontSize: 12),
                 ),
               ],
@@ -463,19 +458,57 @@ class _PosLoansState extends State<_PosLoans> {
             Wrap(
               spacing: 10,
               runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (book.loans.isNotEmpty)
-                  OutlinedButton.icon(
-                    onPressed: busy ? null : () => run(exportTracker),
-                    icon: const Icon(Icons.file_download_outlined),
-                    label: const Text('Excel татах'),
+                Tooltip(
+                  message:
+                      'Зөвхөн энэ компьютер дээр гэрээний хуваарийг шалгана',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Local AI',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Switch(
+                        key: const ValueKey('local-loan-ai'),
+                        value: aiEnabled,
+                        activeThumbColor: Colors.white,
+                        activeTrackColor: violet,
+                        inactiveTrackColor: const Color(0xFF9AACBF),
+                        inactiveThumbColor: Colors.white,
+                        onChanged: widget.settingsFile == null ? null : setAi,
+                      ),
+                    ],
                   ),
+                ),
+
                 FilledButton.icon(
-                  onPressed: busy || !widget.available
+                  onPressed: busy || !widget.available || widget.readError
                       ? null
-                      : () => run(importTracker),
-                  icon: const Icon(Icons.upload_file_outlined),
-                  label: const Text('Excel оруулах'),
+                      : () => editDraft(),
+                  icon: const Icon(Icons.add),
+                  label: const Text(
+                    'Шинэ зээл',
+                    style: TextStyle(fontFamily: 'Segoe UI'),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy || !widget.available || widget.readError
+                      ? null
+                      : () => _reviewDriveLoans(
+                          context,
+                          widget.book,
+                          editDraft,
+                          widget.seller,
+                          aiEnabled,
+                        ),
+                  icon: const Icon(Icons.folder_open_outlined),
+                  label: const Text('Гэрээ шалгах'),
                 ),
               ],
             ),
@@ -483,14 +516,41 @@ class _PosLoansState extends State<_PosLoans> {
         ),
         const SizedBox(height: 18),
         if (busy) const LinearProgressIndicator(),
+        if (aiEnabled && book.loans.isNotEmpty)
+          _LoanAiCheck.ledger(data, book.heldCount),
+        if (aiEnabled && book.loans.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Local AI асаалттай. “Гэрээ шалгах” хэсгээс AI шалгалт хийнэ үү.',
+              style: TextStyle(color: violet, fontSize: 13),
+            ),
+          ),
         if (widget.readError)
           const Text(
-            'Хадгалсан тайланг уншиж чадсангүй. Excel хуулбараа шалгана уу.',
+            'Энэ компьютерт хадгалсан зээлийн мэдээллийг уншиж чадсангүй.',
             style: TextStyle(color: errorInk),
           ),
         if (!widget.available)
           const Text('Хуваарь оруулахын тулд POS бүртгэлээрээ нэвтэрнэ үү.'),
-        if (book.loans.isEmpty)
+        if (book.drafts.isNotEmpty)
+          _LoanDraftList(
+            drafts: book.drafts,
+            enabled: !busy && widget.available && !widget.readError,
+            onOpen: editDraft,
+          ),
+        if (book.loans.isEmpty && book.drafts.isEmpty) ...[
+          _LoanDashboard(data),
+          const SizedBox(height: 12),
+          if (widget.server != null && !widget.readError && widget.available)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : () => run(readServer),
+                icon: const Icon(Icons.cloud_download_outlined),
+                label: const Text('Серверийн хуваарийг энэ компьютерт авах'),
+              ),
+            ),
           const Card(
             child: Padding(
               padding: EdgeInsets.all(30),
@@ -499,12 +559,12 @@ class _PosLoansState extends State<_PosLoans> {
                   Icon(Icons.calendar_month_outlined, size: 44, color: green),
                   SizedBox(height: 16),
                   Text(
-                    'Oyudent-Loan-Tracker.xlsx',
+                    'Зээлийн гэрээ үүсгэх',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
                   ),
                   SizedBox(height: 12),
                   Text(
-                    'Excel оруулах товчоор файлаа сонгоно уу. POS нь Төлөлт хуудаснаас дараагийн огноо, төлөх дүн, хуваарийн үлдэгдлийг тооцно.',
+                    '“Шинэ зээл” товчоор гэрээний ноорог үүсгэж төлөлтийн хуваарийг бүртгэнэ үү.',
                     textAlign: TextAlign.center,
                   ),
                   SizedBox(height: 8),
@@ -516,33 +576,14 @@ class _PosLoansState extends State<_PosLoans> {
                 ],
               ),
             ),
-          )
-        else ...[
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              metric('Нийт гэрээ', '${book.loans.length}', ink),
-              metric('Ойрын 7 хоногт', _loanMoney(book.week(today)), green),
-              metric(
-                'Хуваарийн үлдэгдэл',
-                _loanMoney(
-                  book.loans.fold(0, (n, l) => n + l.scheduled(today)),
-                ),
-                aquaGlow,
-              ),
-              metric(
-                'Тулгах төлөлт',
-                '${book.loans.fold<int>(0, (n, l) => n + l.unverified(today))}',
-                warningInk,
-              ),
-            ],
+          ),
+        ] else if (book.loans.isNotEmpty) ...[
+          _LoanDashboard(
+            data,
+            filter: filter,
+            onSelect: (v) => setState(() => filter = v),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Хуваарийн үлдэгдэлд өнөөдрөөс эхлэх төлбөрүүд орно. Хоосон төлөлтийг тулгана. Мөр дээр дарж төлсөн дүнг оруулна уу.',
-            style: TextStyle(color: muted, fontSize: 13),
-          ),
           if (held.isNotEmpty)
             ExpansionTile(
               title: Text(
@@ -570,7 +611,7 @@ class _PosLoansState extends State<_PosLoans> {
             onChanged: (s) => setState(() => query = s.toLowerCase().trim()),
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
-              hintText: 'Нэр, гэрээний дугаар эсвэл байгууллага',
+              hintText: 'Нэр, гэрээ, байгууллага, бараа, серийн дугаар',
             ),
           ),
           const SizedBox(height: 10),
@@ -585,6 +626,9 @@ class _PosLoansState extends State<_PosLoans> {
                 ),
               for (final value in [
                 'Бүгд',
+                'Төлсөн',
+                'Төлөөгүй',
+                'Хүлээгдэж буй',
                 '7 хоног',
                 'Тулгах',
                 'Хэтэрсэн',
@@ -606,39 +650,259 @@ class _PosLoansState extends State<_PosLoans> {
   }
 }
 
-Uint8List _exportLoans((Uint8List, LoanBook, DateTime) args) {
-  final (template, book, today) = args;
-  return loanExcel(
-    template,
-    book.loans,
-    today,
-    review: book.review,
-    excluded: book.excluded,
-  );
+class _LoanReceiptDialog extends StatefulWidget {
+  const _LoanReceiptDialog(this.row, {required this.markPaid});
+  final Installment row;
+  final bool markPaid;
+
+  @override
+  State<_LoanReceiptDialog> createState() => _LoanReceiptDialogState();
 }
 
-Future<void> _saveLoanExcel(
-  BuildContext context,
-  LoanBook book, {
-  bool server = false,
-}) async {
-  final today = loanToday();
-  final template = await rootBundle.load('assets/loan_template.xlsx');
-  if (!context.mounted) return;
-  final data = template.buffer.asUint8List(
-    template.offsetInBytes,
-    template.lengthInBytes,
+class _LoanReceiptDialogState extends State<_LoanReceiptDialog> {
+  Installment get row => widget.row;
+  late final amount = TextEditingController(
+    text: widget.markPaid
+        ? loanAmountText(row.amount)
+        : row.received == null
+        ? ''
+        : loanAmountText(row.received!),
   );
-  final payload = (data, book, loanToday());
-  final bytes = await compute(_exportLoans, payload);
-  if (!context.mounted) return;
-  final path = await FilePicker.platform.saveFile(
-    dialogTitle: 'Зээлийн тайлан хадгалах',
-    fileName: 'Oyudent-${server ? 'Server' : 'Loans'}-${loanDate(today)}.xlsx',
-    type: FileType.custom,
-    allowedExtensions: ['xlsx'],
-    bytes: bytes,
-  );
-  if (context.mounted && path != null)
-    _notice(context, 'Excel тайлан хадгалагдлаа.');
+  DateTime? picked;
+
+  @override
+  void dispose() {
+    amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blank = amount.text.trim().isEmpty;
+    final value = loanMinorUnits(amount.text);
+    final invalid = !blank && (value == null || value > row.amount);
+    final positive = !invalid && (value ?? 0) > 0;
+    // Preserve the original date when opening an existing payment. The
+    // cashier must choose a date explicitly for an undated legacy payment.
+    final date = !positive
+        ? null
+        : picked ?? (value == row.received ? row.paidDate : loanToday());
+    Widget shortcut(String label, int? total) => ChoiceChip(
+      label: Text(label),
+      selected: !invalid && total == value,
+      onSelected: (_) => setState(() {
+        amount.text = total == null ? '' : loanAmountText(total);
+        if ((total ?? 0) == 0) picked = null;
+      }),
+    );
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Төлөлт бүртгэх'),
+      content: SizedBox(
+        width: 455,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Төлөх огноо  ${loanDate(row.due)}    ·    ${_loanMoney(row.amount)}',
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                shortcut('Бүтэн төлсөн', row.amount),
+                shortcut('Төлөөгүй (0 ₮)', 0),
+                shortcut('Баталгаажаагүй', null),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: amount,
+              autofocus: !widget.markPaid,
+              decoration: InputDecoration(
+                labelText: 'Нийт төлсөн дүн (₮)',
+                errorText: invalid ? 'Төлөх дүнг шалгана уу.' : null,
+                helperText: positive && value != row.amount
+                    ? 'Хэсэгчлэн төлсөн  ·  Үлдэгдэл ${_loanMoney(row.amount - value!)}'
+                    : 'Хэсэгчлэн төлсөн бол нийт авсан дүнг оруулна уу.',
+                helperMaxLines: 2,
+              ),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (positive) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.calendar_today_outlined, size: 17),
+                label: Text(
+                  'Төлсөн огноо   ${date == null ? "Сонгох" : loanDate(date)}',
+                ),
+                onPressed: () async {
+                  final chosen = await _chooseLoanDate(
+                    context,
+                    date == null ? '' : loanDate(date),
+                    past: true,
+                  );
+                  if (mounted && chosen != null)
+                    setState(() => picked = parseLoanDate(chosen));
+                },
+              ),
+            ],
+            if ((row.received ?? 0) > 0 && row.received != value) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Өмнө бүртгэсэн ${_loanMoney(row.received!)} дүнг солино.',
+                style: const TextStyle(color: warningInk),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Болих'),
+        ),
+        FilledButton(
+          onPressed: invalid || (positive && date == null)
+              ? null
+              : () => Navigator.pop(context, (value, date)),
+          child: const Text('Хадгалах'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LoanCheckpoints extends StatelessWidget {
+  const _LoanCheckpoints(this.loan, this.today);
+  final Loan loan;
+  final DateTime today;
+  @override
+  Widget build(BuildContext context) {
+    final next = loan.next(today);
+    final unknown = loan.unverified(today);
+    final late = loan.overdue(today);
+    final since = loan.overdueSince(today);
+    final paidDate = loan.lastPaidDate;
+    return Wrap(
+      spacing: 18,
+      runSpacing: 6,
+      children: [
+        Text(
+          next == null
+              ? 'Дараагийн тов байхгүй'
+              : 'Дараагийн   ${loanDate(next.due)}   ${_loanMoney(next.open)}',
+          style: const TextStyle(color: green, fontWeight: FontWeight.w700),
+        ),
+        Text('Хуваарийн үлдэгдэл   ${_loanMoney(loan.recordedBalance)}'),
+        if (loan.rows.any((r) => r.received != null))
+          Text(
+            'Төлсөн   ${_loanMoney(loan.paid)}',
+            style: const TextStyle(color: _checkoutGreen),
+          ),
+        if (loan.paid > 0)
+          Text(
+            paidDate == null
+                ? 'Төлсөн огноо тодорхойгүй'
+                : 'Сүүлийн төлөлт   ${loanDate(paidDate)}',
+          ),
+        if (unknown > 0)
+          Text('Тулгах $unknown', style: const TextStyle(color: warningInk)),
+        if (since != null)
+          Text(
+            'Хэтэрсэн   ${_loanMoney(late)}  ·  Эхний тов ${loanDate(since)}',
+            style: const TextStyle(color: errorInk),
+          ),
+      ],
+    );
+  }
+}
+
+class _LoanInstallmentTile extends StatelessWidget {
+  const _LoanInstallmentTile(
+    this.row,
+    this.today,
+    this.next, {
+    this.leading,
+    this.trailing,
+    this.onTap,
+    this.name,
+  });
+  final Installment row;
+  final DateTime today;
+  final Installment? next;
+  final Widget? leading, trailing;
+  final VoidCallback? onTap;
+  final String? name;
+
+  @override
+  Widget build(BuildContext context) {
+    final received = row.received;
+    final paid = row.open == 0;
+    final partial = !paid && (received ?? 0) > 0;
+    final late = !paid && row.due.isBefore(today) && received != null;
+    final upcoming = !paid && row.due == next?.due;
+    final date = row.paidDate;
+    final color = paid
+        ? _checkoutGreen
+        : late || received == 0
+        ? errorInk
+        : partial || row.due.isBefore(today)
+        ? warningInk
+        : upcoming
+        ? green
+        : muted;
+    return ListTile(
+      leading: leading,
+      title: Wrap(
+        spacing: 16,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (name != null)
+            Text(name!, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(loanDate(row.due)),
+          Text(
+            _loanMoney(row.amount),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Text(
+            [
+              if (upcoming) 'Дараагийн',
+              if (late) ...[
+                partial ? 'Хэсэгчлэн төлсөн' : 'Төлөөгүй',
+                '${today.difference(row.due).inDays} хоног хэтэрсэн',
+              ] else
+                row.status(today),
+            ].join('  ·  '),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+      subtitle: Text(
+        [
+          if ((received ?? 0) > 0) ...[
+            'Төлсөн ${_loanMoney(received!)}',
+            date == null
+                ? 'Огноо тодорхойгүй'
+                : 'Төлсөн огноо ${loanDate(date)}',
+          ],
+          if (!paid && received != null) 'Үлдэгдэл ${_loanMoney(row.open)}',
+          if (received == null) 'Төлөлт баталгаажаагүй',
+          if (row.note.isNotEmpty) row.note,
+        ].join('  ·  '),
+      ),
+
+      trailing: trailing,
+      onTap: onTap,
+    );
+  }
 }

@@ -20,16 +20,6 @@ String _receiptSeller(Map? branch) {
   ]);
 }
 
-String _contactPhone(Map? company) => _receiptText([
-  company?['company_contact_phone_number'],
-  company?['company_phone_number'],
-  company?['contact_phone_number'],
-  company?['contactPhoneNumber'],
-  company?['phone_number'],
-  company?['phoneNumber'],
-  company?['phone'],
-]);
-
 Future<String> _buyerPhone(
   OyudentApi api, {
   Map? company,
@@ -39,10 +29,10 @@ Future<String> _buyerPhone(
 }) async {
   final embedded = order?['company'];
   final phone = _receiptText([
-    _contactPhone(order),
-    if (embedded is Map) _contactPhone(embedded),
-    _contactPhone(summary),
-    _contactPhone(company),
+    receiptPhone(order),
+    if (embedded is Map) receiptPhone(embedded),
+    receiptPhone(summary),
+    receiptPhone(company),
   ]);
   if (phone.isNotEmpty) return phone;
   final id = _receiptText([
@@ -79,7 +69,7 @@ Future<String> _buyerPhone(
                     register,
         )
         .toList();
-    if (matches.length == 1) return _contactPhone(matches.single);
+    if (matches.length == 1) return receiptPhone(matches.single);
   } on Exception {
     // The phone can also be entered in the receipt preview.
   }
@@ -88,20 +78,24 @@ Future<String> _buyerPhone(
 
 class _Receipt {
   const _Receipt({
-    required this.title,
+    required this.includeVat,
+    required String title,
     required this.number,
-    required this.seller,
+    required String seller,
     required this.buyer,
     required this.date,
     required this.lines,
     required this.tax,
     required this.total,
-    this.account = '',
+    String account = '',
     this.register = '',
     this.phone = '',
     this.note = '',
     this.discount = 0,
-  });
+  }) : title = includeVat ? title : settlementSheetTitle,
+       seller = includeVat ? seller : '',
+       account = includeVat ? account : '';
+  final bool includeVat;
   final String title,
       number,
       seller,
@@ -113,7 +107,9 @@ class _Receipt {
       note;
   final List<Map<String, dynamic>> lines;
   final double tax, total, discount;
-  String get sellerBlock => [seller, date].join('\n');
+  String get heading =>
+      '${includeVat ? 'ЗАРЛАГЫН БАРИМТ' : settlementSheetTitle} № $number';
+  String get sellerBlock => includeVat ? '$seller\n$date' : 'Огноо: $date';
   String buyerBlock(String? override) => [
     'Худалдан авагч: $buyer',
     if (register.isNotEmpty) 'Регистрийн №: $register',
@@ -126,23 +122,16 @@ class _Receipt {
   }) {
     final tax = _orderNumber(order['tax']);
     return _Receipt(
+      includeVat: receiptIncludesVat(order),
       title: 'Зарлагын баримт',
-      number: (order['invoice_number'] ?? order['id']).toString(),
+      number: (order['invoice_number'] ?? order['invoiceNumber'] ?? order['id'])
+          .toString(),
       seller: seller,
-      buyer: _receiptText([
-        order['company_name'],
-        if (order['company'] is Map) order['company']['name'],
-        '—',
-      ]),
-      date: _displayApiDate(order['invoice_date']),
+      buyer: receiptBuyerName(order),
+      date: _displayApiDate(order['invoice_date'] ?? order['invoiceDate']),
       phone: buyerPhone,
-      register: (order['company_register_number'] ?? '').toString(),
-      account:
-          ((order['is_vat'] == true || tax > 0)
-                  ? order['vat_bank_account_number']
-                  : order['no_vat_bank_account_number'])
-              ?.toString() ??
-          '',
+      register: receiptBuyerRegister(order),
+      account: (order['vat_bank_account_number'] ?? '').toString(),
       note: (order['note'] ?? '').toString(),
       lines: [
         for (final r in _asMapList(order['items']))
@@ -341,7 +330,7 @@ Future<List<_ReceiptPage>> _renderReceipt(
       Paint()..color = Colors.white,
     );
     y = margin;
-    if (first)
+    if (first && doc.includeVat)
       y +=
           write(
             'Сангийн сайдын 2017 оны 12 дугаар сарын 05-ны өдрийн 347 тоот тушаалын хавсралт',
@@ -355,7 +344,7 @@ Future<List<_ReceiptPage>> _renderReceipt(
           6;
     y +=
         write(
-          'ЗАРЛАГЫН БАРИМТ № ${doc.number}',
+          doc.heading,
           margin,
           y,
           width,
@@ -365,7 +354,7 @@ Future<List<_ReceiptPage>> _renderReceipt(
         ) +
         4;
     if (first) {
-      if (doc.title != 'Зарлагын баримт')
+      if (doc.includeVat && doc.title != 'Зарлагын баримт')
         y += write(doc.title, margin, y, width, 8, align: TextAlign.center) + 3;
       final half = (width - 14) / 2;
       final a = write(doc.sellerBlock, margin, y, half, 9, bold: true);
@@ -504,9 +493,9 @@ Future<List<_ReceiptPage>> _renderReceipt(
       p.dispose();
     }
   }
-  final totalsHeight =
-      17.0 + (doc.tax != 0 ? 24 : 0) + (doc.discount != 0 ? 12 : 0);
-  const signaturesHeight = 52.0;
+  final showTax = doc.includeVat && doc.tax != 0;
+  final totalsHeight = 17.0 + (showTax ? 24 : 0) + (doc.discount != 0 ? 12 : 0);
+  final signaturesHeight = doc.includeVat ? 52.0 : 26.0;
   if (pages.isEmpty) {
     while (rowsOnPage < 10 &&
         y + 14 + totalsHeight + signaturesHeight <= bottom) {
@@ -533,17 +522,16 @@ Future<List<_ReceiptPage>> _renderReceipt(
     y += h;
   }
 
-  if (doc.tax != 0)
-    totalLine('Завсрын дүн', doc.total - doc.tax + doc.discount);
+  if (showTax) totalLine('Завсрын дүн', doc.total - doc.tax + doc.discount);
   if (doc.discount != 0) totalLine('Хөнгөлөлт', -doc.discount);
-  if (doc.tax != 0) totalLine('НӨАТ', doc.tax);
+  if (showTax) totalLine('НӨАТ', doc.tax);
   totalLine('Нийт төлөх (₮)', doc.total, grand: true);
   if (y + signaturesHeight > bottom) await nextPage();
   y += 7;
   for (final label in [
-    'Хүлээлгэн өгсөн эд хариуцагч',
+    if (doc.includeVat) 'Хүлээлгэн өгсөн эд хариуцагч',
     'Хүлээн авагч',
-    'Шалгасан нягтлан бодогч',
+    if (doc.includeVat) 'Шалгасан нягтлан бодогч',
   ]) {
     write(label, margin, y, width * .53, 8, align: TextAlign.right);
     line(margin + width * .55, y + 9, margin + width * .83, y + 9);
@@ -622,9 +610,10 @@ Uint8List _receiptPdf(List<_ReceiptPage> pages) {
 }
 
 class _ReceiptPreview extends StatefulWidget {
-  const _ReceiptPreview(this.doc, {this.checkout = false});
+  const _ReceiptPreview(this.doc, {this.checkout = false, this.beforeOutput});
   final _Receipt doc;
   final bool checkout;
+  final Future<void> Function()? beforeOutput;
   @override
   State<_ReceiptPreview> createState() => _ReceiptPreviewState();
 }
@@ -644,6 +633,9 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
     bool accepted = false;
     try {
       final rendered = await pages;
+      if (!mounted) return;
+      await widget.beforeOutput?.call();
+      if (!mounted) return;
       if (print) {
         accepted =
             await const MethodChannel('oyudent/printing')
@@ -659,10 +651,12 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
             false;
         if (!accepted) feedback = 'Хэвлэхийг цуцаллаа.';
       } else {
-        final name = widget.doc.number.replaceAll(RegExp(r'[^\w.-]'), '_');
+        final name = invoiceFileNumber(widget.doc.number);
         final path = await FilePicker.platform.saveFile(
           dialogTitle: 'PDF хадгалах',
-          fileName: 'Zarlaga-$name.pdf',
+          fileName: widget.doc.includeVat
+              ? 'Zarlaga-$name.pdf'
+              : '$settlementSheetTitle-$name.pdf',
           type: FileType.custom,
           allowedExtensions: ['pdf'],
           bytes: _receiptPdf(rendered),
@@ -690,7 +684,11 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  widget.checkout ? 'Баримтын ноорог' : 'Зарлагын баримт',
+                  !widget.doc.includeVat
+                      ? settlementSheetTitle
+                      : widget.checkout
+                      ? 'Баримтын ноорог'
+                      : 'Зарлагын баримт',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 if (widget.doc.phone.isEmpty)
@@ -712,8 +710,11 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
           ),
           Expanded(
             child: Semantics(
-              label:
-                  '${widget.doc.sellerBlock}\n${widget.doc.buyerBlock(phoneOverride)}',
+              label: [
+                if (!widget.doc.includeVat) widget.doc.heading,
+                widget.doc.sellerBlock,
+                widget.doc.buyerBlock(phoneOverride),
+              ].join('\n'),
               child: FutureBuilder<List<_ReceiptPage>>(
                 future: pages,
                 builder: (_, s) {

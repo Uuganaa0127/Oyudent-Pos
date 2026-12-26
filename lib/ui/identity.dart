@@ -88,30 +88,3 @@ class _MolarMark extends CustomPainter {
   bool shouldRepaint(_MolarMark oldDelegate) =>
       detailed != oldDelegate.detailed;
 }
-
-class _HeaderTraces extends CustomPainter {
-  const _HeaderTraces();
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.clipRect(Offset.zero & size);
-    final pen = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final x = size.width * .46;
-    for (var i = 0; i < 5; i++) {
-      final y = size.height - 3.0 - i * 5;
-      pen.color = i == 0 ? const Color(0x665AD6EA) : const Color(0x334D7699);
-      canvas.drawPath(
-        Path()
-          ..moveTo(x + i * 8, y)
-          ..relativeLineTo(38, 0)
-          ..relativeLineTo(20, -20)
-          ..relativeLineTo(size.width, 0),
-        pen,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_HeaderTraces oldDelegate) => false;
-}

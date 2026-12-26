@@ -10,7 +10,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:archive/archive.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:oyudent_pos/main.dart';
 import 'package:oyudent_pos/services/bank_match.dart';
 import 'package:oyudent_pos/services/payment_register.dart';
 import 'package:oyudent_pos/services/invoice_payment.dart';
@@ -189,34 +188,6 @@ void main() {
     expect(data.deposits.single.amount, 123450);
     expect(data.skipped, 1);
   });
-  test('Suggestions use confirmed baskets, ignore zero stock, expired and in-cart products', () {
-    Product item(String id, String name, {int qty = 1, String? expiry}) =>
-        Product.fromApi({
-          'product_id': id,
-          'product_name': name,
-          'quantity': qty,
-          'variant_id': id,
-          'warehouse_id': 'w',
-          'expiration_date': expiry,
-        });
-    final saleItem = item('1', 'Composite');
-    final picks = suggestedProducts(
-      [saleItem],
-      [
-        saleItem,
-        item('2', 'Bond'),
-        item('3', 'Etch', qty: 0),
-        item('4', 'Bond', expiry: '2020-01-01'),
-        item('5', 'Tool'),
-      ],
-      [
-        ['1', '5'],
-        ['5', '1'],
-      ],
-      DateTime.utc(2025),
-    );
-    expect(picks.map((p) => p.choices.first.name), ['Tool', 'Bond']);
-  });
 
   testWidgets(
     'Finance navigation, payment confirmation, customer and day totals stay on the active branch',
@@ -248,7 +219,8 @@ void main() {
           await openTab('Төлбөр');
           expect(find.textContaining('POS-101'), findsOneWidget);
           expect(find.textContaining('POS-102'), findsNothing);
-          expect(find.textContaining('POS-103'), findsNothing);
+          expect(find.textContaining('POS-103'), findsOneWidget);
+          expect(find.text('Төлбөр бүртгэх'), findsOneWidget);
           await tester.tap(find.text('Төлбөр бүртгэх'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Баталгаажуулах'));
@@ -276,6 +248,103 @@ void main() {
       );
     },
   );
+  testWidgets(
+    'Payments separate fulfillment from confirmed debt, partial and unknown payments',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Finder metric(String group) =>
+          find.byKey(ValueKey('payment-filter-$group'));
+      void count(String group, int value) {
+        expect(
+          find.descendant(of: metric(group), matching: find.text('$value')),
+          findsOneWidget,
+        );
+      }
+
+      Future<void> choose(String group) async {
+        await tester.tap(metric(group));
+        await tester.pumpAndSettle();
+      }
+
+      await withCashier(
+        tester,
+        () async {
+          await tester.tap(find.text('Төлбөр').first);
+          for (var i = 0; i < 60 && metric('all').evaluate().isEmpty; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump(const Duration(milliseconds: 40));
+          }
+          await tester.pumpAndSettle();
+          count('all', 9);
+          count('pending', 3);
+          count('delivered', 4);
+          count('voided', 2);
+          count('unpaid', 2);
+          count('paid', 1);
+          count('unknown', 2);
+          count('partial', 1);
+          await choose('pending');
+          expect(find.textContaining('POS-101'), findsOneWidget);
+          expect(find.textContaining('POS-102'), findsOneWidget);
+          expect(find.textContaining('POS-103'), findsOneWidget);
+          expect(find.text('Төлбөр бүртгэх'), findsNothing);
+          await choose('unpaid');
+          expect(find.textContaining('POS-102'), findsOneWidget);
+          expect(find.textContaining('POS-104'), findsOneWidget);
+          expect(find.textContaining('POS-108'), findsNothing);
+          expect(find.text('Төлбөр бүртгэх'), findsOneWidget);
+          await choose('partial');
+          expect(find.textContaining('POS-105'), findsOneWidget);
+          await choose('voided');
+          expect(find.textContaining('POS-107'), findsOneWidget);
+          expect(find.textContaining('POS-108'), findsOneWidget);
+          expect(find.text('Төлбөр бүртгэх'), findsNothing);
+          await choose('all');
+          await tester.enterText(find.byType(TextField).first, 'POS-109');
+          await tester.pumpAndSettle();
+          count('all', 1);
+          count('unpaid', 0);
+          expect(find.text('POS-109 · Dental Art'), findsOneWidget);
+          expect(find.text('Төлбөр бүртгэх'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+        orders: [
+          {
+            ...sale('101'),
+            'status_code': 'ORDER_STATUS_PENDING',
+            'is_paid': true,
+          },
+          {
+            ...sale('102'),
+            'status_code': 'ORDER_STATUS_PROCESSING',
+            'is_paid': false,
+          },
+          {...sale('103'), 'status_code': 'ORDER_STATUS_FAILED_DELIVERY'},
+          {...sale('104'), 'is_paid': false},
+          {...sale('105'), 'paid_amount': 100},
+          sale('106'),
+          {
+            ...sale('107'),
+            'status_code': 'ORDER_STATUS_CANCELLED',
+            'is_paid': true,
+          },
+          {
+            ...sale('108'),
+            'status_code': 'ORDER_STATUS_RETURNED',
+            'is_paid': false,
+          },
+          {...sale('109'), 'destination_branch_id': 'other', 'is_paid': false},
+          {...sale('110'), 'branch_id': 'other', 'is_paid': false},
+        ],
+      );
+    },
+  );
+
   test('Manual bank receipts validate account and preserve branch, date and source', () async {
     final dir = await Directory.systemTemp.createTemp('oyudent-bank-');
     addTearDown(() => dir.delete(recursive: true));

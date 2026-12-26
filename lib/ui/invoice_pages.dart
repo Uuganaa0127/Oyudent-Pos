@@ -38,10 +38,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
       'ORDER_STATUS_CANCELLED',
     ],
     'ORDER_STATUS_SHIPPING': [
-      'ORDER_STATUS_CANCELLED',
       'ORDER_STATUS_DELIVERED',
       'ORDER_STATUS_FAILED_DELIVERY',
       'ORDER_STATUS_RETURNED',
+      'ORDER_STATUS_CANCELLED',
     ],
     'ORDER_STATUS_FAILED_DELIVERY': [
       'ORDER_STATUS_SHIPPING',
@@ -158,6 +158,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           api: api,
           id: id,
           order: data,
+          printSummary: order,
           startEditing: edit && data['status_code'] == 'ORDER_STATUS_RETURNED',
         ),
       );
@@ -180,7 +181,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     setState(() => busyOrderIds.add(id));
     try {
       final detail = await api.orderDetails(id);
-      final saved = {...order, ...detail};
+      final saved = receiptOrder(order, detail);
       final branchId = _receiptText([
         detail['branch_id'],
         order['branch_id'],
@@ -729,15 +730,199 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     );
   }
 
+  Widget _stageAction(
+    Map<String, dynamic> order,
+    String status, {
+    required bool busy,
+  }) {
+    final choices = transitions[status] ?? const <String>[];
+    if (choices.isEmpty) return const SizedBox.shrink();
+    final id = order['id']?.toString() ?? '';
+    final enabled = !busy && !pending.contains(id) && id.isNotEmpty;
+    final next = choices.first;
+    final style = _dispatchStyle(next);
+    final createsShipment = status == 'ORDER_STATUS_PROCESSING';
+    final action = switch (status) {
+      'ORDER_STATUS_PENDING' => 'Бэлтгэж эхлэх',
+      'ORDER_STATUS_PROCESSING' => 'Зарлагын баримт үүсгэх',
+      'ORDER_STATUS_SHIPPING' => 'Хүргэлт дуусгах',
+      'ORDER_STATUS_FAILED_DELIVERY' => 'Дахин хүргэх',
+      _ => 'Бэлтгэлд буцаах',
+    };
+    final fill = enabled ? style.color : muted;
+    final popup = PopupMenuButton<String>(
+      enabled: enabled,
+      tooltip: 'Хүргэлтийн төлөв солих',
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 5),
+      color: panelColor,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: lineColor),
+      ),
+      constraints: const BoxConstraints(minWidth: 245, maxWidth: 355),
+      onSelected: (next) => _changeStatus(order, next),
+      itemBuilder: (context) => [
+        for (final code in choices) ...[
+          if (code == 'ORDER_STATUS_CANCELLED') const PopupMenuDivider(),
+          PopupMenuItem<String>(
+            value: code,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Builder(
+              builder: (_) {
+                final target = _dispatchStyle(code);
+                final first = code == next;
+                return Container(
+                  decoration: BoxDecoration(
+                    color: first
+                        ? target.color.withAlpha(21)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 10,
+                    horizontal: 9,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(target.icon, size: 19, color: target.color),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          switch (code) {
+                            'ORDER_STATUS_CANCELLED' => 'Захиалга цуцлах',
+                            'ORDER_STATUS_PROCESSING'
+                                when status != 'ORDER_STATUS_PENDING' =>
+                              'Бэлтгэлд буцаах',
+                            'ORDER_STATUS_SHIPPING' when createsShipment => 'Хүргэлтэд гарсан гэж тэмдэглэх (баримт үүсгэхгүй)',
+                            _ => '${labels[code] ?? code} төлөвт шилжүүлэх',
+                          },
+                          style: TextStyle(
+                            color: target.color,
+                            fontSize: 13,
+                            fontWeight: first
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+      child: Container(
+        height: 39,
+        padding: EdgeInsets.symmetric(horizontal: createsShipment ? 8 : 12),
+        decoration: BoxDecoration(
+          color: createsShipment ? inputSurface : fill,
+          borderRadius: BorderRadius.circular(8),
+          border: createsShipment ? Border.all(color: lineColor) : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!createsShipment) ...[
+              if (busy)
+                const SizedBox.square(
+                  dimension: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              else
+                Icon(style.icon, size: 17, color: Colors.white),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  action,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 7),
+            ],
+            Icon(
+              createsShipment
+                  ? Icons.more_horiz_rounded
+                  : Icons.expand_more_rounded,
+              color: createsShipment ? muted : Colors.white,
+              size: 18,
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!createsShipment) return popup;
+    // Creating a dispatch records a stock movement. Keep its date picker
+    // and confirmation separate from updating a delivery status only.
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: FilledButton.icon(
+            onPressed: enabled ? () => _shipOrder(order) : null,
+            icon: Icon(style.icon, size: 17),
+            style: FilledButton.styleFrom(
+              backgroundColor: fill,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 39),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            label: Text(
+              action,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        popup,
+      ],
+    );
+  }
+
   Widget _invoiceCard(Map<String, dynamic> order) {
     final statusCode = (order['status_code'] ?? 'Тодорхойгүй').toString();
-    final choices = transitions[statusCode] ?? const <String>[];
     final orderId = order['id']?.toString() ?? '';
     final rowBusy = busyOrderIds.contains(orderId);
-
     final company = (order['company_name'] ?? 'Байгууллага сонгоогүй')
         .toString();
     final invoiceNumber = (order['invoice_number'] ?? orderId).toString();
+    final register = order['company_register_number']?.toString() ?? '';
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          invoiceNumber,
+          style: const TextStyle(
+            color: ink,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            fontFeatures: _figures,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          [
+            company,
+            if (register.isNotEmpty) 'Регистр $register',
+          ].join('   ·   '),
+          style: const TextStyle(color: muted, fontSize: 13),
+        ),
+      ],
+    );
+    final action = _stageAction(order, statusCode, busy: rowBusy);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -748,66 +933,26 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  invoiceNumber,
-                  style: const TextStyle(
-                    color: ink,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+          LayoutBuilder(
+            builder: (_, c) {
+              if (c.maxWidth < 520) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [heading, const SizedBox(height: 8), action],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: heading),
+                  const SizedBox(width: 12),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: c.maxWidth * 0.60),
+                    child: action,
                   ),
-                ),
-              ),
-              PopupMenuButton<String>(
-                enabled:
-                    choices.isNotEmpty &&
-                    !rowBusy &&
-                    !pending.contains(orderId),
-                tooltip: 'Хүргэлтийн төлөв солих',
-                onSelected: (next) => _changeStatus(order, next),
-                itemBuilder: (context) => choices
-                    .map(
-                      (code) => PopupMenuItem<String>(
-                        value: code,
-                        child: Text(
-                          code == 'ORDER_STATUS_PROCESSING' &&
-                                  statusCode == 'ORDER_STATUS_RETURNED'
-                              ? 'Бэлтгэлд буцаах'
-                              : '${labels[code] ?? code} төлөвт шилжүүлэх',
-                        ),
-                      ),
-                    )
-                    .toList(),
-                child: Chip(
-                  avatar: rowBusy
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.local_shipping_outlined, size: 16),
-                  label: Text(
-                    '${labels[statusCode] ?? statusCode}${choices.isEmpty ? '' : ' ▾'}',
-                  ),
-
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
-          const SizedBox(height: 7),
-          Text(company, style: const TextStyle(color: ink, fontSize: 12)),
-          if ((order['company_register_number'] ?? '')
-              .toString()
-              .isNotEmpty) ...[
-            const SizedBox(height: 3),
-            Text(
-              'Регистр: ${order['company_register_number']}',
-              style: const TextStyle(color: muted, fontSize: 10),
-            ),
-          ],
           const SizedBox(height: 12),
           _DeliveryProgress(statusCode),
           const SizedBox(height: 10),
@@ -840,6 +985,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
               ),
               if (statusCode == 'ORDER_STATUS_SHIPPING')
                 TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: errorInk),
                   onPressed: rowBusy || pending.contains(orderId)
                       ? null
                       : () => _changeStatus(order, 'ORDER_STATUS_CANCELLED'),
@@ -866,18 +1012,6 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                 ),
             ],
           ),
-          if (statusCode == 'ORDER_STATUS_PROCESSING' &&
-              !pending.contains(orderId)) ...[
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                onPressed: rowBusy ? null : () => _shipOrder(order),
-                icon: const Icon(Icons.local_shipping_outlined, size: 16),
-                label: const Text('Зарлагын баримт үүсгэх'),
-              ),
-            ),
-          ],
         ],
       ),
     );

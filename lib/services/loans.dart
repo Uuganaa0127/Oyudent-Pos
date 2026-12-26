@@ -1,7 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
-
-import 'invoice_excel.dart';
 
 DateTime loanToday() {
   final now = DateTime.now().toUtc().add(const Duration(hours: 8));
@@ -45,30 +42,377 @@ int? loanMinorUnits(String text) {
       (parts.length == 1 ? 0 : int.parse(parts.last.padRight(2, '0')));
 }
 
+/// Format the stored hundredths without a floating-point round trip.
+String loanAmountText(int minor) {
+  final whole = (minor.abs() ~/ 100).toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+  final cents = minor.abs() % 100;
+  final fraction = cents == 0 ? '' : '.${cents.toString().padLeft(2, '0')}';
+  return '${minor < 0 ? '-' : ''}$whole$fraction';
+}
+
 class Installment {
-  Installment(this.due, this.amount, {this.received, this.note = ''});
+  Installment(
+    this.due,
+    this.amount, {
+    this.received,
+    this.paidDate,
+    this.note = '',
+  });
   final DateTime due;
   final int amount;
   final String note;
   int? received;
+  // Actual date of the latest receipt in the cumulative amount. Legacy
+  // payments may be undated. Never substitute the scheduled date for it.
+  DateTime? paidDate;
   int get open => amount - (received ?? 0);
+
+  void recordPayment(int? total, DateTime? date, DateTime today) {
+    if (total != null && (total < 0 || total > amount)) {
+      throw const FormatException('Төлсөн дүнг шалгана уу.');
+    }
+    final paid = (total ?? 0) > 0;
+    if (paid && (date == null || date.year < 2000 || date.isAfter(today))) {
+      throw const FormatException('Төлсөн огноог шалгана уу.');
+    }
+    received = total;
+    paidDate = paid ? date : null;
+  }
+
+  // Append an optional fifth field to keep earlier four-field books readable.
+  List<Object?> toRow() => [
+    loanDate(due),
+    amount,
+    received,
+    note,
+    if (paidDate != null) loanDate(paidDate!),
+  ];
+
+  factory Installment.fromRow(List row) => Installment(
+    parseLoanDate(row[0])!,
+    row[1],
+    received: row[2],
+    note: row[3],
+    paidDate: row.length > 4 && row[4] != null ? parseLoanDate(row[4])! : null,
+  );
+
   String status(DateTime today) {
     if (open == 0) return 'Төлсөн';
     if (due.isBefore(today))
       return received == null ? 'Тулгах' : 'Хугацаа хэтэрсэн';
-    if (received != null && received! > 0) return 'Хэсэгчлэн төлсөн';
+    if (received == 0) return 'Төлөөгүй';
+    if (received != null) return 'Хэсэгчлэн төлсөн';
     return due == today ? 'Өнөөдөр' : 'Хүлээгдэж буй';
   }
 }
 
+/// Never infer a unit's serial number from a SKU, lot number or barcode.
+List<String> loanStockSerials(Map stock) {
+  const keys = [
+    'serial_number',
+    'serialNumber',
+    'serial_no',
+    'serialNo',
+    'serial_num',
+    'serialNum',
+    'serial',
+    'sn',
+    'serial_numbers',
+    'serialNumbers',
+    'serials',
+  ];
+  final found = <String>{};
+  void collect(dynamic v) {
+    if (v is List) {
+      for (final item in v) {
+        collect(item);
+      }
+    } else if (v is Map) {
+      for (final key in [...keys, 'number', 'value']) {
+        if (v[key] != null) collect(v[key]);
+      }
+    } else if (v is String || v is int) {
+      for (final part in v.toString().split(RegExp(r'[,;\n]'))) {
+        final s = part.trim();
+        if (s.isNotEmpty && s != '-' && s != '—') found.add(s);
+      }
+    }
+  }
+
+  void collectFields(Map row) {
+    for (final key in keys) {
+      if (row[key] != null) collect(row[key]);
+    }
+  }
+
+  collectFields(stock);
+  if (found.isEmpty) {
+    final id = (stock['variant_id'] ?? stock['variantId'])?.toString();
+    final candidates = [
+      if (stock['variant'] is Map) stock['variant'] as Map,
+      if (id != null && stock['variants'] is List)
+        ...(stock['variants'] as List).whereType<Map>(),
+    ];
+    for (final variant in candidates) {
+      final candidate =
+          variant['id'] ?? variant['variant_id'] ?? variant['variantId'];
+      if (id != null && candidate?.toString() != id) continue;
+      if (['branch_id', 'warehouse_id'].any(
+        (key) =>
+            stock[key] != null &&
+            variant[key] != null &&
+            stock[key].toString() != variant[key].toString(),
+      ))
+        continue;
+      collectFields(variant);
+    }
+  }
+  return found.toList();
+}
+
+/// Contract items are snapshots. A future stock change must never rewrite an
+/// agreement. A manually entered item need not exist in the product catalog.
+class LoanProduct {
+  const LoanProduct({
+    required this.name,
+    this.serial = '',
+    this.quantity = 1,
+    this.variant = '',
+    this.reference = '',
+    this.productId,
+    this.variantId,
+  });
+  final String name, serial, variant, reference;
+  final String? productId, variantId;
+  final int quantity;
+
+  String get label => [
+    name,
+    if (variant.isNotEmpty) variant,
+    if (reference.isNotEmpty) reference,
+  ].join(' · ');
+
+  String get summary => [
+    label,
+    '$quantity ш',
+    if (serial.isNotEmpty) 'Серийн дугаар  $serial',
+  ].join('   ·   ');
+
+  void validate() {
+    if (name.trim().isEmpty) {
+      throw const FormatException('Барааны нэрийг оруулна уу.');
+    }
+    if (quantity < 1) {
+      throw const FormatException(
+        'Тоо хэмжээг эерэг бүхэл тоогоор оруулна уу.',
+      );
+    }
+    if (serial.trim().isNotEmpty && quantity != 1) {
+      throw const FormatException(
+        'Серийн дугаартай бараа бүрийг тусдаа мөрөөр оруулна уу.',
+      );
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'serial': serial,
+    'quantity': quantity,
+    'variant': variant,
+    'reference': reference,
+    if (productId != null) 'productId': productId,
+    if (variantId != null) 'variantId': variantId,
+  };
+
+  factory LoanProduct.fromJson(Map data) => LoanProduct(
+    name: data['name'],
+    serial: data['serial'] ?? '',
+    quantity: data['quantity'] ?? 1,
+    variant: data['variant'] ?? '',
+    reference: data['reference'] ?? '',
+    productId: data['productId'],
+    variantId: data['variantId'],
+  );
+}
+
+/// A local agreement is kept out of payment totals until the cashier accepts it.
+/// All currency values use hundredths of a tugrik, including imported amounts.
+class LoanDraft {
+  const LoanDraft({
+    required this.id,
+    required this.contractNumber,
+    required this.borrower,
+    this.companyId,
+    this.phone = '',
+    this.seller = '',
+    this.description = '',
+    this.products = const [],
+    required this.agreementDate,
+    required this.total,
+    this.downPayment = 0,
+    required this.months,
+    required this.firstDue,
+    this.customRows,
+  });
+
+  final String id, contractNumber, borrower, phone, seller, description;
+  final List<LoanProduct> products;
+  String get productText => products.map((item) => item.summary).join('\n');
+  final String? companyId;
+  final DateTime agreementDate, firstDue;
+  final int total, downPayment, months;
+  final List<Installment>? customRows;
+  int get principal => total - downPayment;
+  String get source => '$borrower №$contractNumber';
+
+  /// Clip only the short month. Jan 31, Feb 28 and Mar 31 stay anchored
+  /// to the original day instead of drifting after February.
+  static DateTime monthAfter(DateTime date, int offset) {
+    final last = DateTime.utc(date.year, date.month + offset + 1, 0);
+    return DateTime.utc(
+      date.year,
+      date.month + offset,
+      date.day > last.day ? last.day : date.day,
+    );
+  }
+
+  List<Installment> get rows {
+    if (customRows case final schedule?) {
+      return [
+        for (final r in schedule)
+          Installment(
+            r.due,
+            r.amount,
+            note: r.note,
+            received: r.received,
+            paidDate: r.paidDate,
+          ),
+      ];
+    }
+    if (months < 1 || months > 60 || principal < months) return [];
+    // Keep whole-tugrik contracts in whole tugriks when possible.
+    final unit = principal % 100 == 0 && principal >= months * 100 ? 100 : 1;
+    final units = principal ~/ unit;
+    return [
+      for (var i = 0; i < months; i++)
+        Installment(
+          monthAfter(firstDue, i),
+          (units ~/ months + (i < units % months ? 1 : 0)) * unit,
+        ),
+    ];
+  }
+
+  void validate() {
+    if (id.trim().isEmpty ||
+        contractNumber.trim().isEmpty ||
+        borrower.trim().isEmpty) {
+      throw const FormatException(
+        'Гэрээний дугаар, зээлдэгчийн нэрийг оруулна уу.',
+      );
+    }
+    final serials = <String>{};
+    for (final product in products) {
+      product.validate();
+      final serial = product.serial.trim().toUpperCase();
+      if (serial.isNotEmpty && !serials.add(serial)) {
+        throw FormatException('Серийн дугаар давхардсан байна ($serial).');
+      }
+    }
+    if (total <= 0 ||
+        total >= 100000000000000 ||
+        downPayment < 0 ||
+        downPayment >= total) {
+      throw const FormatException(
+        'Нийт үнэ урьдчилгаа төлбөрөөс их байх ёстой.',
+      );
+    }
+    if (months < 1 || months > 60 || principal < months) {
+      throw const FormatException(
+        'Төлөх сарын тоо болон үлдэгдэл дүнг шалгана уу.',
+      );
+    }
+    if (agreementDate.year < 2000 ||
+        firstDue.isBefore(agreementDate) ||
+        firstDue.year > 2099) {
+      throw const FormatException(
+        'Эхний төлөлт гэрээний огнооноос өмнө байж болохгүй.',
+      );
+    }
+    final schedule = rows;
+    if (schedule.length != months ||
+        schedule.first.due != firstDue ||
+        schedule.fold<int>(0, (s, r) => s + r.amount) != principal) {
+      throw const FormatException(
+        'Хуваарийн хугацаа, дүн нь гэрээний нөхцөлтэй тохирохгүй байна.',
+      );
+    }
+    for (final (index, row) in schedule.indexed) {
+      if (row.amount <= 0 ||
+          row.due.year > 2099 ||
+          (row.received ?? 0) < 0 ||
+          (row.received ?? 0) > row.amount ||
+          (index > 0 && !row.due.isAfter(schedule[index - 1].due))) {
+        throw FormatException(
+          '${index + 1}-р төлөлтийн дүн, огноог шалгана уу.',
+        );
+      }
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'contractNumber': contractNumber,
+    'borrower': borrower,
+    'companyId': companyId,
+    'phone': phone,
+    'seller': seller,
+    'description': description,
+    if (products.isNotEmpty)
+      'products': [for (final product in products) product.toJson()],
+    'agreementDate': loanDate(agreementDate),
+    'total': total,
+    'downPayment': downPayment,
+    'months': months,
+    'firstDue': loanDate(firstDue),
+    if (customRows != null)
+      'customRows': [for (final r in customRows!) r.toRow()],
+  };
+
+  factory LoanDraft.fromJson(Map data) => LoanDraft(
+    id: data['id'],
+    contractNumber: data['contractNumber'],
+    borrower: data['borrower'],
+    companyId: data['companyId'],
+    phone: data['phone'] ?? '',
+    seller: data['seller'] ?? '',
+    description: data['description'] ?? '',
+    products: [
+      for (final item in data['products'] ?? const [])
+        LoanProduct.fromJson(item),
+    ],
+    agreementDate: parseLoanDate(data['agreementDate'])!,
+    total: data['total'],
+    downPayment: data['downPayment'] ?? 0,
+    months: data['months'],
+    firstDue: parseLoanDate(data['firstDue'])!,
+    customRows: data['customRows'] == null
+        ? null
+        : [for (final r in data['customRows']) Installment.fromRow(r)],
+  );
+}
+
 class Loan {
-  Loan(this.source, this.rows) {
+  Loan(this.source, this.rows, {this.agreement}) {
     if (rows.isEmpty || source.isEmpty) {
       throw const FormatException('Хуваарь эсвэл нэр дутуу байна.');
     }
   }
   final String source;
   final List<Installment> rows;
+  final LoanDraft? agreement;
   String get name => source
       .replaceFirst(RegExp(r'\.docx$', caseSensitive: false), '')
       .replaceAll(RegExp(r'\s+'), ' ')
@@ -101,6 +445,28 @@ class Loan {
   int overdue(DateTime today) => rows
       .where((r) => r.received != null && r.due.isBefore(today))
       .fold(0, (sum, r) => sum + r.open);
+  DateTime? overdueSince(DateTime today) {
+    DateTime? first;
+    for (final row in rows) {
+      if (row.received == null || row.open == 0 || !row.due.isBefore(today))
+        continue;
+      if (first == null || row.due.isBefore(first)) first = row.due;
+    }
+    return first;
+  }
+
+  DateTime? get lastPaidDate {
+    DateTime? latest;
+    for (final row in rows) {
+      final date = row.paidDate;
+      if ((row.received ?? 0) > 0 &&
+          date != null &&
+          (latest == null || date.isAfter(latest)))
+        latest = date;
+    }
+    return latest;
+  }
+
   bool sameSchedule(Loan other) =>
       source == other.source &&
       rows.length == other.rows.length &&
@@ -110,26 +476,6 @@ class Loan {
             e.$2.amount == other.rows[e.$1].amount,
       );
 }
-
-// Reference sheets are a snapshot of the source review. They never enter
-// payment calculations and are retained on export.
-const reviewColumns = [
-  'Эх файл',
-  'Гэрээ',
-  'Ангилал',
-  'Валют',
-  'Мөр',
-  'Хуваарийн дүн',
-  'Тайлбар',
-];
-const excludedColumns = [
-  'Эх файл',
-  'Мөр',
-  'Эхийн огноо',
-  'Валют',
-  'Төлөх дүн',
-  'Ангилал',
-];
 
 /// A filename alone is never proof of customer identity. Offer only unique
 /// normalized matches, then let the cashier approve each suggestion.
@@ -159,75 +505,15 @@ Map<Loan, String> suggestLoanCompanies(
   return result;
 }
 
-/// Read the raw schedule, never the potentially stale cached Excel formulas.
-LoanBook readLoanTracker(Uint8List bytes) {
-  if (bytes.length > 40 * 1024 * 1024)
-    throw const FormatException('Файл 40 МБ-аас том байна.');
-  final groups = <String, List<Installment>>{};
-  final ledger = excelRows(
-    bytes,
-    'Төлөлт',
-    headerRow: 7,
-    requiredHeaders: const {'Эх файл', 'Огноо', 'Төлөх дүн', 'Төлсөн дүн'},
-  );
-  for (final (i, row) in ledger.indexed) {
-    final source = row['Эх файл'] ?? '';
-    final due = parseLoanDate(row['Огноо'] ?? '', excel: true);
-    final amount = loanMinorUnits(row['Төлөх дүн'] ?? '');
-    final received = loanMinorUnits(row['Төлсөн дүн'] ?? '');
-    if (source.isEmpty ||
-        due == null ||
-        amount == null ||
-        amount <= 0 ||
-        (row.containsKey('Төлсөн дүн') &&
-            (received == null || received > amount))) {
-      throw FormatException(
-        'Төлөлт • ${i + 8}-р мөрийн нэр, огноо эсвэл дүн буруу байна.',
-      );
-    }
-    (groups[source] ??= []).add(
-      Installment(
-        due,
-        amount,
-        received: received,
-        note: row['Тэмдэглэл'] ?? '',
-      ),
-    );
-  }
-  if (groups.isEmpty) throw const FormatException('Хоосон хуваарь байна.');
-  if (groups.keys.map((k) => k.toLowerCase()).toSet().length != groups.length) {
-    throw const FormatException('Гэрээний нэр давхардсан байна.');
-  }
-  List<List<Object?>> reference(String sheet, List<String> headers) => [
-    for (final r in excelRows(bytes, sheet, headerRow: 7, optional: true))
-      [
-        for (final h in headers)
-          if (const ['Мөр', 'Хуваарийн дүн', 'Төлөх дүн'].contains(h))
-            num.tryParse(r[h] ?? '') ?? r[h]
-          else
-            r[h],
-      ],
-  ];
-  final review = reference('Эх сурвалж', reviewColumns);
-  final excluded = reference('Тусдаа', excludedColumns);
-  for (final row in review) {
-    if (!groups.containsKey(row.first)) continue;
-    if (row[3] != null && row[3] != 'MNT')
-      throw const FormatException('Зөвхөн төгрөгийн хуваарь оруулна уу.');
-  }
-  if (excluded.any((row) => groups.containsKey(row.first))) {
-    throw const FormatException('Ижил гэрээ Тусдаа ба Төлөлт хуудсанд байна.');
-  }
-  return LoanBook(
-    [for (final e in groups.entries) Loan(e.key, e.value)],
-    review: review,
-    excluded: excluded,
-  );
-}
-
 class LoanBook {
-  LoanBook(this.loans, {this.review = const [], this.excluded = const []});
+  LoanBook(
+    this.loans, {
+    this.review = const [],
+    this.excluded = const [],
+    List<LoanDraft> drafts = const [],
+  }) : drafts = List.of(drafts);
   final List<Loan> loans;
+  final List<LoanDraft> drafts;
   final List<List<Object?>> review, excluded;
   int get rowCount => loans.fold(0, (sum, l) => sum + l.rows.length);
   int get heldCount => excluded.map((r) => r.first).toSet().length;
@@ -240,41 +526,121 @@ class LoanBook {
   List<Loan> forCompany(String? id) =>
       id == null ? [] : loans.where((l) => l.companyId == id).toList();
 
+  LoanBook withDrafts(List<LoanDraft> next) {
+    if (next.map((d) => d.id).toSet().length != next.length) {
+      throw const FormatException('Нооргийн дугаар давхардлаа.');
+    }
+    return LoanBook(loans, review: review, excluded: excluded, drafts: next);
+  }
+
+  void _checkDraft(LoanDraft draft) {
+    draft.validate();
+    String key(String s) =>
+        s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final number = key(draft.contractNumber);
+    if (drafts.any(
+          (d) => d.id != draft.id && key(d.contractNumber) == number,
+        ) ||
+        loans.any(
+          (l) =>
+              l.agreement?.id == draft.id ||
+              key(l.source) == key(draft.source) ||
+              key(l.agreement?.contractNumber ?? '') == number,
+        ) ||
+        review.any(
+          (r) => r.length > 1 && key(r[1]?.toString() ?? '') == number,
+        )) {
+      throw const FormatException(
+        'Энэ дугаартай гэрээ эсвэл ноорог бүртгэлтэй байна.',
+      );
+    }
+  }
+
+  // Always return a new book so a failed disk write cannot change balances.
+  LoanBook saveDraft(LoanDraft draft) {
+    _checkDraft(draft);
+    return withDrafts([draft, ...drafts.where((d) => d.id != draft.id)]);
+  }
+
+  LoanBook confirmDraft(String id) {
+    final draft = drafts.where((d) => d.id == id).firstOrNull;
+    if (draft == null) throw const FormatException('Ноорог олдсонгүй.');
+    _checkDraft(draft);
+    return LoanBook(
+      [
+        ...loans,
+        Loan(draft.source, draft.rows, agreement: draft)
+          ..companyId = draft.companyId,
+      ],
+      drafts: drafts.where((d) => d.id != id).toList(),
+      review: review,
+      excluded: excluded,
+    );
+  }
+
   // Reuse local links only when the entire ordered schedule still matches.
   // Dates alone are ambiguous when a source lists the same day twice.
   ({int replaced, int conflicts, int kept}) reconcile(LoanBook previous) {
+    // A server snapshot must leave pending local agreements intact.
+    drafts
+      ..clear()
+      ..addAll(previous.drafts);
     final old = {for (final loan in previous.loans) loan.source: loan};
     int matched = 0, conflicts = 0, kept = 0;
-    for (final loan in loans) {
+    for (final (index, loan) in loans.indexed) {
       final existing = old[loan.source];
+      if (existing?.agreement != null && !loan.sameSchedule(existing!)) {
+        throw FormatException(
+          '${loan.name} гэрээний хуваарь зөрж байна. Импорт хийгдээгүй.',
+        );
+      }
       if (existing == null || !loan.sameSchedule(existing)) continue;
       matched++;
       loan.companyId = existing.companyId;
       for (final (i, row) in loan.rows.indexed) {
-        final paid = existing.rows[i].received;
-        if (paid == null) continue;
+        final previousRow = existing.rows[i];
+        if (previousRow.received == null) continue;
         if (row.received == null) {
-          row.received = paid;
+          row.received = previousRow.received;
+          row.paidDate = previousRow.paidDate;
           kept++;
-        } else if (row.received != paid) {
+        } else if (row.received != previousRow.received ||
+            (row.paidDate != null &&
+                previousRow.paidDate != null &&
+                row.paidDate != previousRow.paidDate)) {
           conflicts++;
+        } else if (row.paidDate == null && previousRow.paidDate != null) {
+          row.paidDate = previousRow.paidDate;
+          kept++;
         }
       }
+      if (existing.agreement != null) {
+        loans[index] = Loan(
+          loan.source,
+          loan.rows,
+          agreement: existing.agreement,
+        )..companyId = existing.companyId;
+      }
+    }
+    final names = loans.map((loan) => loan.source.toLowerCase()).toSet();
+    for (final loan in previous.loans.where((l) => l.agreement != null)) {
+      if (names.contains(loan.source.toLowerCase())) continue;
+      loans.add(loan);
+      matched++;
     }
     return (replaced: old.length - matched, conflicts: conflicts, kept: kept);
   }
 
   Map<String, dynamic> toJson() => {
     'version': 1,
+    'drafts': [for (final draft in drafts) draft.toJson()],
     'loans': [
       for (final l in loans)
         {
           'source': l.source,
           'company': l.companyId,
-          'rows': [
-            for (final r in l.rows)
-              [loanDate(r.due), r.amount, r.received, r.note],
-          ],
+          if (l.agreement != null) 'agreement': l.agreement!.toJson(),
+          'rows': [for (final r in l.rows) r.toRow()],
         },
     ],
     'review': review,
@@ -286,15 +652,16 @@ class LoanBook {
     return LoanBook(
       [
         for (final entry in data['loans'])
-          Loan(entry['source'], [
-            for (final r in entry['rows'])
-              Installment(
-                parseLoanDate(r[0])!,
-                r[1],
-                received: r[2],
-                note: r[3],
-              ),
-          ])..companyId = entry['company'],
+          Loan(
+            entry['source'],
+            [for (final r in entry['rows']) Installment.fromRow(r)],
+            agreement: entry['agreement'] == null
+                ? null
+                : LoanDraft.fromJson(entry['agreement']),
+          )..companyId = entry['company'],
+      ],
+      drafts: [
+        for (final d in data['drafts'] ?? const []) LoanDraft.fromJson(d),
       ],
       review: List<List<Object?>>.from(data['review']),
       excluded: List<List<Object?>>.from(data['excluded']),

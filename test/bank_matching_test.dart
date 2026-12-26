@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oyudent_pos/services/bank_match.dart';
+import 'package:oyudent_pos/services/invoice_payment.dart';
 import 'package:oyudent_pos/services/payment_register.dart';
 
 import 'cashier_fixture.dart';
@@ -65,6 +66,168 @@ class _Picker extends FilePicker {
 }
 
 void main() {
+  test('Only statement credits can prepay an active sale and stay paid after delivery', () async {
+    final dir = Directory.systemTemp.createTempSync('bank-advance');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final register = PaymentRegister(dir, 'cashier', shared: false);
+    await register.initialize();
+    final row = {
+      ...invoice('101'),
+      'invoice_number': '2026-001/001/01',
+      'status_code': 'ORDER_STATUS_PENDING',
+    };
+    final credit = load(
+      'Date,Credit,Memo,Transaction ID\n2025-02-06,500,2026-001/001/01,AB1',
+    ).deposits.single;
+    final empty = await register.read();
+    for (final status in [
+      'PENDING',
+      'PROCESSING',
+      'SHIPPING',
+      'FAILED_DELIVERY',
+    ]) {
+      final sale = {...row, 'status_code': 'ORDER_STATUS_$status'};
+      expect(empty.due(sale), isNull);
+      expect(empty.bankDue(sale), 100000);
+      expect(
+        BankMatcher([sale], empty).rank(credit).single.reason,
+        contains('Баримтын №'),
+      );
+    }
+    for (final invalid in [
+      for (final status in ['RETURNED', 'CANCELLED', 'OTHER'])
+        {...row, 'status_code': 'ORDER_STATUS_$status'},
+      {...row, 'isLoan': 1},
+      {...row, 'isInternalTransfer': true},
+      {...row, 'is_paid': true},
+    ]) {
+      expect(empty.bankDue(invalid), isNull);
+    }
+    for (final method in ['cash', 'bank', 'card']) {
+      await expectLater(
+        register.record(
+          row,
+          revision: 0,
+          day: credit.day,
+          amount: credit.amount,
+          method: method,
+          bankNumber: method == 'bank' ? '12345678' : '',
+        ),
+        throwsFormatException,
+      );
+    }
+    Future<RegisterSnapshot> record(int revision, String key) =>
+        register.record(
+          row,
+          revision: revision,
+          day: credit.day,
+          amount: credit.amount,
+          method: 'bank',
+          bankKey: key,
+        );
+    final half = await record(0, credit.dayKey);
+    expect(half.payment(row, shared: false)?.state, PaymentState.partial);
+    expect(half.bankDue(row), 50000);
+    await expectLater(record(1, credit.dayKey), throwsFormatException);
+    final full = await record(1, 'another-credit');
+    expect(full.payment(row, shared: false)?.state, PaymentState.paid);
+    expect(full.due({...row, 'status_code': 'ORDER_STATUS_DELIVERED'}), 0);
+    expect(full.bankDue({...row, 'total_gross': 1200}), isNull);
+    expect(BankMatcher([row], full).options(credit), isEmpty);
+  });
+
+  for (final scenario in ['confirm', 'defer', 'partial', 'interrupted']) {
+    testWidgets(
+      'Unfinished bank match requires separate payment and delivery confirmation ($scenario)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 800);
+        addTearDown(tester.view.reset);
+        FilePicker.platform = _Picker();
+        final order = {
+          ...invoice('101'),
+          'status_code': 'ORDER_STATUS_PENDING',
+          if (scenario == 'partial') 'total_gross': 1500,
+        };
+        final requests = <String>[];
+        Future<void> waitFor(String part) async {
+          for (int i = 0; i < 140; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 12)),
+            );
+            await tester.pump(const Duration(milliseconds: 40));
+            if (find.textContaining(part).evaluate().isNotEmpty &&
+                find.byType(LinearProgressIndicator).evaluate().isEmpty) {
+              await tester.pump(const Duration(milliseconds: 350));
+              return;
+            }
+          }
+          expect(find.textContaining(part), findsWidgets);
+        }
+
+        Future<void> tap(String label) async {
+          await tester.tap(find.text(label).first);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+
+        await withCashier(
+          tester,
+          () async {
+            await tap('Банк тулгах');
+            await waitFor('Хуулга оруулах');
+            await tap('Хуулга оруулах');
+            await waitFor('2 файл · Орлого 3');
+            await tap('Баримттай тулгах');
+            await tap('E01/101/25 · Саруул Дент ХХК');
+            expect(find.text('Банкны гүйлгээ тулгах'), findsOneWidget);
+            expect(requests, isEmpty);
+            await tap('Баталгаажуулах');
+            await waitFor('Бүртгэгдсэн');
+            expect(requests, isEmpty);
+            if (scenario == 'partial') {
+              expect(find.text('Хүргэгдсэн болгох'), findsNothing);
+            } else {
+              expect(find.text('Хүргэгдсэн болгох'), findsOneWidget);
+              if (scenario == 'defer') {
+                await tap('Дараа');
+                expect(requests, isEmpty);
+                await tap('Төлбөр');
+                await waitFor('Хүргэлт дуусгах');
+                await tap('Хүргэлт дуусгах');
+                expect(requests, isEmpty);
+              }
+              await tap('Хүргэгдсэн болгох');
+              if (scenario == 'interrupted') {
+                await waitFor('Хүргэлт баталгаажаагүй');
+                expect(requests, [
+                  'ORDER_STATUS_PROCESSING',
+                  'ORDER_STATUS_SHIPPING',
+                ]);
+                expect(find.text('Бүртгэгдсэн'), findsOneWidget);
+              } else {
+                await waitFor('хүргэлт дууслаа');
+                expect(requests, [
+                  'ORDER_STATUS_PROCESSING',
+                  'ORDER_STATUS_SHIPPING',
+                  'ORDER_STATUS_DELIVERED',
+                ]);
+              }
+            }
+            expect(tester.takeException(), isNull);
+          },
+          orders: [order],
+          onChangeStatus: (id, status) {
+            expect(id, '101');
+            requests.add(status);
+            if (scenario == 'interrupted' && requests.length == 2) return false;
+            order['status_code'] = status;
+            return true;
+          },
+        );
+      },
+    );
+  }
   test(
     'Recognizes both bank layouts, skips totals and debits, checks currencies',
     () {

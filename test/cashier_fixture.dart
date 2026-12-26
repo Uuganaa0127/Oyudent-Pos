@@ -11,8 +11,10 @@ Future<void> withCashier(
   WidgetTester tester,
   Future<void> Function() check, {
   bool stockUnavailable = false,
+  String branchName = 'Centech',
   List<Map<String, dynamic>> extraStock = const [],
   List<Map<String, dynamic>> orders = const [],
+  bool Function(String id, String status)? onChangeStatus,
 }) async {
   final dir = Directory.systemTemp.createTempSync('oyudent-cashier-test');
   addTearDown(() => dir.deleteSync(recursive: true));
@@ -31,10 +33,20 @@ Future<void> withCashier(
       await check();
     },
     () => MockClient((request) async {
-      expect(request.method, 'GET');
       if (request.url.host == 'api.github.com') return http.Response('', 404);
       expect(request.headers['Authorization'], 'Bearer fixture');
       final path = request.url.path.replaceFirst('/admin/api/v1', '');
+      if (onChangeStatus != null &&
+          request.method == 'POST' &&
+          path == '/order/change-status') {
+        final body = jsonDecode(utf8.decode(request.bodyBytes));
+        final ok = onChangeStatus(body['id'], body['statusCode']);
+        return http.Response(
+          ok ? '{"status":"success"}' : '{"message":"failed"}',
+          ok ? 200 : 409,
+        );
+      }
+      expect(request.method, 'GET');
       if (stockUnavailable && path == '/order/get-available-stocks') {
         return http.Response('{"message":"Stock unavailable"}', 503);
       }
@@ -42,8 +54,14 @@ Future<void> withCashier(
         '/company/ref' => [
           {'id': 'customer', 'name': 'Customer'},
         ],
+        '/company/list' => [
+          {'id': 'customer', 'contact_phone_number': '99000001'},
+        ],
         '/branch/ref' => [
-          {'id': 'b', 'name': 'Centech'},
+          {'id': 'b', 'name': branchName},
+        ],
+        '/warehouse/ref/list' => [
+          {'id': 'w', 'name': 'River Garden', 'branch_id': 'b'},
         ],
         '/order/get-available-stocks' => {
           'items': [

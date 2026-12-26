@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:oyudent_pos/services/loan_api.dart';
+import 'package:oyudent_pos/services/loans.dart';
 import 'package:oyudent_pos/services/oyudent_api.dart';
 import 'package:oyudent_pos/main.dart';
 
@@ -33,55 +34,51 @@ void main() {
     'paidAmount': null,
   };
 
-  test('Preview sends the workbook only once and commit uses only the preview token', () async {
-    final calls = <String>[];
-    await http.runWithClient(
-      () async {
-        final preview = await api.preview(sample);
-        expect(preview.fresh, 1);
-        expect(preview.loans.first['name'], 'Зээл А');
-        expect(calls, ['preview']);
-        expect((await api.commit(preview))['created'], 1);
-        for (final change in [
-          {
-            'loans': [
-              {'exists': true},
-            ],
-          },
-          {
-            'errors': ['invalid'],
-          },
-          {'token': ''},
-        ]) {
-          final rejected = TrackerPreview({...preview.data, ...change});
-          expect(() => api.commit(rejected), throwsFormatException);
-        }
-        expect(calls, ['preview', 'commit']);
-      },
-      () => MockClient((req) async {
-        expect(req.headers['Authorization'], 'Bearer fixture');
-        calls.add(req.url.pathSegments.last);
-        if (calls.last == 'preview') {
-          expect(req.url.path, endsWith('/loan-tracker/import/preview'));
-          expect(req.body, contains('name="file"; filename="test.xlsx"'));
-          return success({
-            'loans': [
-              {'exists': false, 'name': 'Зээл А'},
-              {'exists': true},
-            ],
-            'errors': [],
-            'warnings': [],
-            'token': 'preview-token',
-          });
-        }
-        expect(req.url.path, endsWith('/loan-tracker/import/commit'));
-        expect(jsonDecode(req.body), {'token': 'preview-token'});
-        return success({'created': 1, 'skipped': 1});
-      }),
-    );
+  test('Server schedules keep blanks, explicit nonpayment and actual dates distinct', () {
+    final due = loanDate(loanToday().subtract(const Duration(days: 4)));
+    final day = loanToday().subtract(const Duration(days: 2));
+    final receipt = '${loanDate(day)}T00:00:00.000Z';
+    final paid = serverInstallment({
+      ...row,
+      'dueDate': due,
+      'paidAmount': '200.10',
+      'paidDate': receipt,
+    })!;
+    expect(paid.open, 0);
+    expect(paid.paidDate, day);
+    expect(serverInstallment({...row, 'paidAmount': '50'})!.paidDate, isNull);
+    final zero = serverInstallment({
+      ...row,
+      'dueDate': due,
+      'paidAmount': 0,
+      'paidDate': receipt,
+    })!;
+    final blank = serverInstallment({
+      ...row,
+      'dueDate': due,
+      'paidAmount': null,
+      'paidDate': receipt,
+    })!;
+    expect(zero.paidDate, isNull);
+    expect(blank.paidDate, isNull);
+    final loan = Loan('Fixture', [paid, zero, blank]);
+    expect(loan.lastPaidDate, day);
+    expect(loan.unverified(loanToday()), 1);
+    expect(loan.overdue(loanToday()), 20010);
+    expect(serverInstallment({...row, 'paidAmount': 201}), isNull);
+    final order = {'amount': '200.10', 'due_date': due, 'paid_date': receipt};
+    final closed = serverInstallment({...order, 'is_paid': true}, order: true)!;
+    expect(closed.open, 0);
+    expect(closed.paidDate, day);
+    final unpaid = serverInstallment({
+      ...order,
+      'is_paid': false,
+    }, order: true)!;
+    expect(unpaid.received, 0);
+    expect(unpaid.paidDate, isNull);
   });
 
-  test('Excel payments need a version and exact amounts, stale writes are never retried', () async {
+  test('Server payments need a version and exact amounts, stale writes are never retried', () async {
     var posts = 0;
     await http.runWithClient(
       () async {
@@ -122,20 +119,21 @@ void main() {
     );
   });
 
-  test('Export preserves unconfirmed, confirmed zero and same-day rows across pages', () async {
+  test('Server copy preserves unconfirmed, confirmed zero and same-day rows across pages', () async {
     var repeat = false;
     await http.runWithClient(
       () async {
-        final book = await api.exportBook();
+        final book = await api.fetchBook();
         expect(book.rowCount, 3);
         expect(
           book.loans.first.rows.map((r) => r.received),
           unorderedEquals([null, 0]),
         );
         expect(book.loans.last.paid, 1234);
+        expect(book.loans.last.lastPaidDate, DateTime.utc(2025, 11, 12));
         expect(book.loans.map((l) => l.source).toSet(), hasLength(2));
         repeat = true;
-        await expectLater(api.exportBook(), throwsFormatException);
+        await expectLater(api.fetchBook(), throwsFormatException);
       },
       () => MockClient((r) async {
         expect(r.url.path, endsWith('/loan-tracker/payments'));
@@ -146,7 +144,13 @@ void main() {
               ? [row]
               : [
                   {...row, 'id': repeat ? 1 : 2, 'paidAmount': 0},
-                  {...row, 'loanId': 'b', 'id': 3, 'paidAmount': '12.34'},
+                  {
+                    ...row,
+                    'loanId': 'b',
+                    'id': 3,
+                    'paidAmount': '12.34',
+                    'paidDate': '2025-11-12T09:22:00Z',
+                  },
                 ],
         });
       }),
@@ -246,6 +250,78 @@ void main() {
     );
   });
   testWidgets(
+    'Server receipt edits show the recorded date and require confirmation',
+    (tester) async {
+      tester.view.physicalSize = const Size(1366, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final dir = Directory.systemTemp.createTempSync('oyudent-api-edit');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      Future<void> tap(Finder button) async {
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: PosShell(
+                initialToken: 'fixture',
+                accountId: 'demo',
+                draftDirectory: dir,
+                loanAccess: LoanAccess({
+                  'roles': ['SUPER_ADMIN'],
+                }),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tap(find.text('Зээл').first);
+          await tap(find.text('Төлөлт').first);
+          await tap(find.byTooltip('Төлөлт засах').first);
+          expect(find.text('Төлсөн огноо  2025-11-12'), findsOneWidget);
+          expect(find.text('Тэмдэглэл A'), findsOneWidget);
+          await tap(find.text('Болих'));
+          await tap(find.byTooltip('Төлөлт засах').last);
+          expect(find.text('Төлсөн огноо  Сонгох'), findsOneWidget);
+          expect(
+            tester
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'Серверт хадгалах'),
+                )
+                .onPressed,
+            isNull,
+          );
+          await tap(find.text('Болих'));
+        },
+        () => MockClient((r) async {
+          expect(r.method, 'GET');
+          if (r.url.path.endsWith('/summary'))
+            return success({'unconfirmed': 0});
+          if (r.url.path.endsWith('/loan-tracker/payments')) {
+            return success({
+              'total': 2,
+              'items': [
+                {
+                  ...row,
+                  'paidAmount': '110',
+                  'paidDate': '2025-11-12',
+                  'note': 'Тэмдэглэл A',
+                },
+                {...row, 'id': 2, 'paidAmount': '30'},
+              ],
+            });
+          }
+          return success([]);
+        }),
+      );
+    },
+  );
+
+  testWidgets(
     'Account permissions and server tabs stay separate from local files',
     (tester) async {
       tester.view.physicalSize = const Size(1366, 768);
@@ -259,6 +335,7 @@ void main() {
           'GET_API_V1_LOAN_TRACKER_LOANS',
           'GET_API_V1_LOAN_TRACKER_PAYMENTS',
           'GET_API_V1_LOAN_TRACKER_SUMMARY',
+          'GET_API_V1_LOAN_TRACKER_LOANS_ID',
           'POST_API_V1_LOAN_TRACKER_IMPORT_PREVIEW',
         ],
       });
@@ -289,14 +366,43 @@ void main() {
           );
           await tester.pumpAndSettle();
           await tap('Зээл');
+          expect(find.textContaining('Excel'), findsNothing);
+          expect(find.text('Зээл А'), findsNothing);
+          final localCopy = find.text(
+            'Серверийн хуваарийг энэ компьютерт авах',
+          );
+          await tester.ensureVisible(localCopy);
+          await tester.pumpAndSettle();
+          await tester.tap(localCopy);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(
+            find.textContaining('Автоматаар шинэчлэгдэхгүй'),
+            findsOneWidget,
+          );
+          await tap('Болих');
+          expect(find.text('Зээл А'), findsNothing);
+          await tap('Серверийн гэрээ');
           expect(find.text('Зээл А'), findsOneWidget);
+          await tap('Зээл А');
+          expect(
+            find.textContaining('Төлсөн огноо 2025-11-12'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('хоног хэтэрсэн'), findsOneWidget);
+          expect(find.byTooltip('Төлөлт засах'), findsNothing);
+          await tap('Хаах');
+          await tap('График');
+          expect(find.text('Серверийн зээлийн тойм'), findsOneWidget);
+          expect(find.text('₮200.10'), findsWidgets);
+          await tap('Хаах');
           expect(find.text('Excel серверт шалгах'), findsNothing);
           await tap('Төлөлт');
           expect(find.byTooltip('Төлөлт засах'), findsNothing);
           await tap('Өнөөдөр төлөх');
           expect(find.textContaining('Demo buyer'), findsOneWidget);
           await tap('Энэ компьютер');
-          expect(find.text('Excel оруулах'), findsOneWidget);
+          expect(find.textContaining('Excel'), findsNothing);
         },
         () => MockClient((r) async {
           expect(r.method, 'GET');
@@ -306,6 +412,20 @@ void main() {
             return success([
               {'company_name': 'Demo buyer', 'invoice_number': '123'},
             ]);
+          if (path.endsWith('/loan-tracker/loans/1')) {
+            return success({
+              'loan': {'name': 'Зээл А'},
+              'schedules': [
+                {
+                  ...row,
+                  'paidAmount': '200.10',
+                  'paidDate': '2025-11-12',
+                  'dueDate': '2025-11-30',
+                },
+                {...row, 'id': 2, 'paidAmount': 0, 'dueDate': '2025-12-31'},
+              ],
+            });
+          }
           if (path.contains('/loan-tracker/'))
             return success({
               'items': [row],

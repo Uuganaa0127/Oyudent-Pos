@@ -6,105 +6,206 @@ class _ProductCard extends StatelessWidget {
   num get stock => group.branchQuantity;
   final VoidCallback onTap;
   final bool mongolian;
+  final int inCart;
+  final bool listMode;
   const _ProductCard({
     this.mongolian = true,
+    this.inCart = 0,
+    this.listMode = false,
     required this.group,
     required this.onTap,
   });
+
   @override
-  Widget build(BuildContext context) => Material(
-    color: panelColor,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
-      side: const BorderSide(color: lineColor),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Padding(
-        padding: const EdgeInsets.all(13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: deepSpaceMid,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: _ProductImage(imageUrl: product.imageUrl, radius: 10),
-              ),
-            ),
-            const SizedBox(height: 9),
+  Widget build(BuildContext context) {
+    final selected = inCart > 0;
+    final detail = group.multiple
+        ? group.optionsLabel
+        : [
+            product.reference.isNotEmpty ? product.reference : product.barcode,
+            product.lotNumber,
+          ].where((value) => value.isNotEmpty).join(' · ');
+    final stockColor = stock <= 0
+        ? errorInk
+        : stock <= 5
+        ? warningInk
+        : _checkoutGreen;
+    final amount = group.multiple
+        ? (mongolian ? 'Сонгох' : 'Select')
+        : '₮${_money(product.price.toDouble())}';
+    final price = Text(
+      amount,
+      maxLines: 1,
+      style: const TextStyle(
+        fontSize: 16,
+        color: ink,
+        fontWeight: FontWeight.w800,
+        fontFeatures: _figures,
+      ),
+    );
+    final stockLabel = Text(
+      '${mongolian ? "Үлдэгдэл" : "Stock"}: ${_stockText(stock)}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: stockColor,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final label = Text(
+      product.name,
+      maxLines: listMode ? 1 : 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: ink,
+        height: 1.22,
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+    final info = Text(
+      detail.isEmpty ? product.detail : detail,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(color: muted, fontSize: 11),
+    );
+    final media = DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F6F9),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: _ProductImage(imageUrl: product.imageUrl, radius: 7),
+    );
+    final action = Container(
+      height: 30,
+      constraints: const BoxConstraints(minWidth: 30),
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        color: selected ? green : activeSurface,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (selected)
             Text(
-              product.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              '$inCart',
               style: const TextStyle(
-                color: ink,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 3),
-            Text(
-              group.multiple
-                  ? group.optionsLabel
-                  : [
-                      product.reference,
-                      product.lotNumber,
-                    ].where((v) => v.isNotEmpty).join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: muted, fontSize: 10),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              '${mongolian ? "Үлдэгдэл" : "Stock"}: ${_stockText(stock)}',
-              style: TextStyle(
-                color: stock <= 5 ? warningInk : muted,
-                fontSize: 10,
-                fontWeight: stock <= 5 ? FontWeight.w700 : FontWeight.w400,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    group.multiple
-                        ? [
-                                product.apiStock['code'],
-                                product.apiStock['supplier_name'],
-                                product.categoryName,
-                              ]
-                              .whereType<String>()
-                              .where((s) => s.trim().isNotEmpty)
-                              .join(' · ')
-                        : product.detail,
-                    style: const TextStyle(color: muted, fontSize: 9),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Text(
-                  group.multiple
-                      ? (mongolian ? 'Сонгох' : 'Select')
-                      : '₮${_money(product.price.toDouble())}',
-                  style: TextStyle(
-                    color: green,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ],
+          Icon(
+            group.multiple ? Icons.chevron_right : Icons.add_rounded,
+            color: selected ? Colors.white : green,
+            size: 19,
+          ),
+        ],
+      ),
+    );
+    return Material(
+      color: panelColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(11),
+        side: BorderSide(
+          color: selected ? green : lineColor,
+          width: selected ? 1.6 : 1,
         ),
       ),
-    ),
-  );
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: const Color(0x0F009775),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: listMode
+              ? Row(
+                  children: [
+                    SizedBox.square(dimension: 54, child: media),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      flex: 5,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [label, info, stockLabel],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      flex: 2,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: FittedBox(fit: BoxFit.scaleDown, child: price),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    action,
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          media,
+                          Positioned(
+                            left: 5,
+                            top: 5,
+                            right: 5,
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: stock <= 0
+                                      ? errorSurface
+                                      : stock <= 5
+                                      ? warningSurface
+                                      : _checkoutLight,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  child: stockLabel,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(height: 36, child: label),
+                    info,
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: price,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        action,
+                      ],
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
 }
 
 String _stockText(num quantity) => quantity == quantity.truncate()
@@ -141,143 +242,376 @@ class _StockOptions extends StatefulWidget {
 }
 
 class _StockOptionsState extends State<_StockOptions> {
-  late String query = widget.query;
+  late final search = TextEditingController(text: widget.query);
+  bool stocked = false;
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final matches = widget.group.choices(query.trim().toLowerCase());
+    final group = widget.group;
+    final matches = group.choices(search.text);
     final options = [
       ...matches.where((p) => p.quantity > 0),
-      ...matches.where((p) => p.quantity <= 0),
+      if (!stocked) ...matches.where((p) => p.quantity <= 0),
     ];
-    final variants = _ProductGroup.groupRows(
-      options,
-      _ProductGroup.variantKey,
-    ).values.toList();
-    return AlertDialog(
-      title: Text(widget.group.product.name),
-      content: SizedBox(
-        width: 560,
-        height: 420,
-        child: Column(
-          children: [
-            TextFormField(
-              initialValue: query,
-              decoration: const InputDecoration(
-                labelText: 'Хувилбар, агуулах, лот, баркодоор хайх',
-                prefixIcon: Icon(Icons.search),
+    final product = group.product;
+    final compact = MediaQuery.sizeOf(context).width < 740;
+    final edge = compact ? 12.0 : 20.0;
+    final stockFilter = FilterChip(
+      label: const Text('Үлдэгдэлтэй'),
+      selected: stocked,
+      selectedColor: _checkoutLight,
+      checkmarkColor: _checkoutGreen,
+      labelStyle: TextStyle(
+        color: stocked ? _checkoutGreen : muted,
+        fontWeight: FontWeight.w600,
+        fontSize: 12,
+      ),
+      onSelected: (v) => setState(() => stocked = v),
+    );
+    final field = TextFormField(
+      controller: search,
+      autofocus: true,
+      selectAllOnFocus: true,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: compact
+            ? 'Хувилбар, лот, код'
+            : 'Хувилбар, агуулах, лот, баркодоор хайх',
+        prefixIcon: const Icon(Icons.search_rounded, size: 21),
+        suffixIcon: search.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Хайлт арилгах',
+                onPressed: () => setState(search.clear),
+                icon: const Icon(Icons.close, size: 18),
               ),
-              onChanged: (v) => setState(() => query = v),
+      ),
+      onChanged: (_) => setState(() {}),
+      onFieldSubmitted: (value) {
+        if (!widget.selectable) return;
+        final choices = group
+            .choices(value)
+            .where((p) => !stocked || p.quantity > 0);
+        if (choices.length == 1) Navigator.pop(context, choices.single);
+      },
+    );
+    return AlertDialog(
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      contentPadding: EdgeInsets.zero,
+      content: SizedBox(
+        width: 860,
+        height: 540,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ColoredBox(
+              color: _rail,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(edge, 14, 8, 14),
+                child: Row(
+                  children: [
+                    if (!compact) ...[
+                      Container(
+                        width: 50,
+                        height: 50,
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: panelColor,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: _ProductImage(imageUrl: product.imageUrl),
+                      ),
+                      const SizedBox(width: 13),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            product.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${group.optionsLabel}  ·  Нийт ${_stockText(group.branchQuantity)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: _salesTint,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      tooltip: 'Хаах',
+                      color: Colors.white,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(edge, 12, edge, 12),
+              child: Row(
+                children: [
+                  Expanded(child: field),
+                  if (!compact) ...[const SizedBox(width: 12), stockFilter],
+                ],
+              ),
+            ),
+            ColoredBox(
+              color: deepSpaceMid,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: edge,
+                  vertical: compact ? 1 : 9,
+                ),
+                child: DefaultTextStyle(
+                  style: const TextStyle(
+                    fontFamily: 'Segoe UI',
+                    color: muted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Text('Сонголт (${options.length})'),
+                      ),
+                      if (compact)
+                        stockFilter
+                      else ...[
+                        const Expanded(
+                          flex: 6,
+                          child: Text('Агуулах, лот, хугацаа'),
+                        ),
+                        const SizedBox(
+                          width: 92,
+                          child: Text('Үлдэгдэл', textAlign: TextAlign.center),
+                        ),
+                        const SizedBox(
+                          width: 118,
+                          child: Text('Нэгж үнэ', textAlign: TextAlign.right),
+                        ),
+                        if (widget.selectable) const SizedBox(width: 44),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
             Expanded(
               child: options.isEmpty
                   ? const Center(child: Text('Тохирох сонголт олдсонгүй.'))
                   : ListView.separated(
-                      itemCount: variants.length,
+                      key: ValueKey((stocked, search.text)),
+                      itemCount: options.length,
                       separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, i) =>
-                          variantTile(variants[i], variants.length == 1),
+                      itemBuilder: (_, i) => _StockChoice(
+                        product: options[i],
+                        selectable: widget.selectable,
+                        compact: compact,
+                      ),
                     ),
             ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Хаах'),
-        ),
-      ],
     );
   }
+}
 
-  String stockLabel(Iterable<Product> lines) =>
-      'Үлдэгдэл: ${_stockText(lines.fold<num>(0, (s, p) => s + p.quantity))}';
+/// A row always points to exactly one warehouse and one incoming invoice.
+/// Two lots of the same variant stay independently selectable.
+class _StockChoice extends StatelessWidget {
+  const _StockChoice({
+    required this.product,
+    required this.selectable,
+    required this.compact,
+  });
+  final Product product;
+  final bool selectable, compact;
 
-  String warehouseLabel(Product p) {
+  @override
+  Widget build(BuildContext context) {
+    final p = product;
     final row = p.apiStock;
-    final name = row['warehouse_name'] ?? row['warehouse_id'] ?? 'Агуулах';
-    return [
+    String combine(List<Object?> values) => values
+        .map((v) => v?.toString().trim() ?? '')
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .join(' · ');
+    final variant = combine([
+      row['variant_name'] ?? row['variantName'],
+      row['color_name'] ?? row['color'],
+      row['size_name'] ?? row['size'],
+      row['weight'],
+      row['unit_name'],
+    ]);
+    final codes = combine([
+      row['variant_code'] ?? row['variantCode'],
+      p.reference,
+      p.barcode,
+    ]);
+    final label = variant.isNotEmpty
+        ? variant
+        : codes.isNotEmpty
+        ? codes
+        : (row['variant_id'] ?? p.name).toString();
+    final location = combine([
       row['scope'] ?? row['branch_name'],
-      name,
-    ].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
-  }
-
-  Widget stockTile(
-    Product p,
-    String title, {
-    bool showWarehouse = false,
-    bool showReceipt = false,
-  }) {
-    final row = p.apiStock;
-    final lot = row['lot_number'] ?? row['lot_no'];
+      row['warehouse_name'] ?? row['warehouse_id'],
+    ]);
+    final lot = _stockLot(row).trim();
+    final expiry = _lotExpiry(row);
     final receipt = row['invoice_number'] ?? _orderInvoiceId(row);
-    final detail = [
-      if (showWarehouse) warehouseLabel(p),
-      if (lot != null && lot.toString().isNotEmpty) 'Лот: $lot',
-      if (row['expiration_date'] != null)
-        'Дуусах: ${_displayApiDate(row['expiration_date'])}',
-      if (showReceipt && receipt != null && receipt.toString().isNotEmpty)
-        'Баримт: $receipt',
-      '${stockLabel([p])} · ₮${_money(p.price.toDouble())}',
-    ].join(' · ');
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(detail),
-      onTap: widget.selectable ? () => Navigator.pop(context, p) : null,
-    );
-  }
-
-  Widget variantTile(List<Product> lines, bool onlyVariant) {
-    final p = lines.first;
-    final row = p.apiStock;
-    final title =
-        [
-              row['color_name'],
-              row['size_name'],
-              row['weight'],
-              row['unit_name'],
-              p.reference,
-              p.barcode,
-            ]
-            .where((s) => s != null && s.toString().trim().isNotEmpty)
-            .toSet()
-            .join(' · ');
-    final label = title.isEmpty ? p.name : title;
-    if (lines.length == 1) return stockTile(p, label, showWarehouse: true);
-    final locations = _ProductGroup.groupRows(
-      lines,
-      _ProductGroup.warehouseKey,
-    );
-    return ExpansionTile(
-      key: PageStorageKey(_ProductGroup.variantKey(p)),
-      initiallyExpanded: onlyVariant,
-      title: Text(label),
-      subtitle: Text('${locations.length} агуулах · ${stockLabel(lines)}'),
-      childrenPadding: const EdgeInsets.only(left: 16),
-      children: [
-        for (final entry in locations.entries)
-          if (entry.value.length == 1)
-            stockTile(entry.value.single, warehouseLabel(entry.value.single))
-          else
-            ExpansionTile(
-              key: PageStorageKey((_ProductGroup.variantKey(p), entry.key)),
-              title: Text(warehouseLabel(entry.value.first)),
-              subtitle: Text(
-                '${entry.value.length} үлдэгдлийн мөр · ${stockLabel(entry.value)}',
+    final available = p.quantity > 0;
+    Widget info(String title, String detail, {bool secondary = false}) =>
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: secondary ? 13 : 14,
+                color: ink,
+                fontWeight: secondary ? FontWeight.w500 : FontWeight.w700,
               ),
-              childrenPadding: const EdgeInsets.only(left: 12),
-              children: [
-                for (final line in entry.value)
-                  stockTile(
-                    line,
-                    _orderInvoiceId(line.apiStock) == ''
-                        ? 'Орлогын баримтгүй'
-                        : 'Орлогын мөр',
-                    showReceipt: true,
-                  ),
-              ],
             ),
-      ],
+            if (detail.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(
+                detail,
+                style: const TextStyle(fontSize: 12, color: muted, height: 1.4),
+              ),
+            ],
+          ],
+        );
+    final name = info(label, variant.isEmpty || variant == codes ? '' : codes);
+    final warehouse = info(
+      location.isEmpty ? 'Агуулах тодорхойгүй' : location,
+      combine([
+        if (lot.isNotEmpty) 'Лот: $lot',
+        if (expiry.isNotEmpty) 'Дуусах: $expiry',
+        if (receipt != null && receipt.toString().isNotEmpty) '№ $receipt',
+      ]),
+      secondary: true,
+    );
+    final stock = Container(
+      constraints: const BoxConstraints(minWidth: 52, maxWidth: 85),
+      decoration: BoxDecoration(
+        color: available ? _checkoutLight : errorSurface,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          _stockText(p.quantity),
+          semanticsLabel: 'Үлдэгдэл ${_stockText(p.quantity)}',
+          style: TextStyle(
+            color: available ? _checkoutGreen : errorInk,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            fontFeatures: _figures,
+          ),
+        ),
+      ),
+    );
+    final price = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Text(
+        '₮${_money(p.price.toDouble())}',
+        style: const TextStyle(
+          color: ink,
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          fontFeatures: _figures,
+        ),
+      ),
+    );
+    return Material(
+      color: available ? panelColor : inputSurface,
+      child: InkWell(
+        onTap: selectable ? () => Navigator.pop(context, p) : null,
+        hoverColor: activeSurface,
+        focusColor: activeSurface,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 20,
+            vertical: 14,
+          ),
+          child: Row(
+            children: [
+              if (compact) ...[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [name, const SizedBox(height: 6), warehouse],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 80,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [price, const SizedBox(height: 7), stock],
+                  ),
+                ),
+              ] else ...[
+                Expanded(
+                  flex: 5,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 13),
+                    child: name,
+                  ),
+                ),
+                Expanded(flex: 6, child: warehouse),
+                SizedBox(width: 92, child: Center(child: stock)),
+                SizedBox(width: 118, child: price),
+              ],
+              if (selectable)
+                Padding(
+                  padding: EdgeInsets.only(left: compact ? 6 : 15),
+                  child: Container(
+                    width: 29,
+                    height: 29,
+                    decoration: BoxDecoration(
+                      color: available ? activeSurface : lineColor,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 19,
+                      color: available ? green : muted,
+                      semanticLabel: 'Сонгох',
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -285,7 +619,7 @@ class _StockOptionsState extends State<_StockOptions> {
 class _ProductImage extends StatelessWidget {
   final String? imageUrl;
   static const _placeholder = Center(
-    child: Text('📦', style: TextStyle(fontSize: 28)),
+    child: Icon(Icons.inventory_2_outlined, color: Color(0xFF97AEBB), size: 29),
   );
   final double radius;
   const _ProductImage({required this.imageUrl, this.radius = 9});
@@ -297,7 +631,7 @@ class _ProductImage extends StatelessWidget {
         ? _placeholder
         : Image.network(
             imageUrl!,
-            fit: BoxFit.cover,
+            fit: BoxFit.contain,
             width: double.infinity,
             height: double.infinity,
             errorBuilder: (context, error, stackTrace) => _placeholder,
@@ -495,24 +829,28 @@ class _CartLine extends StatelessWidget {
             IconButton(
               onPressed: onMinus,
               visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 25, height: 25),
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
               icon: const Icon(
                 Icons.remove_circle_outline,
-                size: 17,
+                size: 22,
                 color: muted,
               ),
             ),
             Text(
               '$quantity',
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                fontFeatures: _figures,
+              ),
             ),
             IconButton(
               onPressed: onPlus,
               visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 25, height: 25),
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
               icon: const Icon(
                 Icons.add_circle_outline,
-                size: 17,
+                size: 22,
                 color: green,
               ),
             ),
@@ -536,9 +874,19 @@ class _CartLine extends StatelessWidget {
                 ),
               ),
             ),
-            Text(
-              '₮${_receiptMoney(price * quantity)}',
-              style: const TextStyle(fontWeight: FontWeight.w700, color: ink),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '₮${_receiptMoney(price * quantity)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: ink,
+                    fontSize: 16,
+                    fontFeatures: _figures,
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -555,9 +903,13 @@ class _CartLine extends StatelessWidget {
         TextFormField(
           key: ValueKey(_stockLineKey(product.apiStock)),
           initialValue: note,
+          style: const TextStyle(fontSize: 13),
           onChanged: onNoteChanged,
           decoration: const InputDecoration(
+            isDense: true,
             hintText: 'Мөрийн тэмдэглэл',
+            hintStyle: TextStyle(fontSize: 12, color: muted),
+            prefixIconConstraints: BoxConstraints(minWidth: 28, minHeight: 30),
             prefixIcon: Icon(Icons.notes_outlined, size: 15),
             contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           ),

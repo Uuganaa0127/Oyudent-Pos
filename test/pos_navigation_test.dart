@@ -40,7 +40,8 @@ void main() {
         await navigate('Зарлага');
         expect(find.byType(ZarlagaInvoicePage), findsOneWidget);
         await navigate('Зээл');
-        expect(find.text('Excel оруулах'), findsOneWidget);
+        expect(find.text('Зээлийн гэрээ'), findsOneWidget);
+        expect(find.text('Excel оруулах'), findsNothing);
         await navigate('Борлуулалт');
         expect(
           find.widgetWithText(TextField, 'Барааны нэр, код эсвэл баркод'),

@@ -1,14 +1,38 @@
 part of '../main.dart';
 
+// The same stage always has the same icon and colour, on the rail, on
+// the action that advances to it and in the order detail dialog.
+({Color color, IconData icon}) _dispatchStyle(
+  String status,
+) => switch (status) {
+  'ORDER_STATUS_PENDING' => (
+    color: const Color(0xFF925708),
+    icon: Icons.schedule_rounded,
+  ),
+  'ORDER_STATUS_PROCESSING' => (color: green, icon: Icons.inventory_2_outlined),
+  'ORDER_STATUS_SHIPPING' => (
+    color: const Color(0xFF7049B4),
+    icon: Icons.local_shipping_outlined,
+  ),
+  'ORDER_STATUS_DELIVERED' => (
+    color: _checkoutGreen,
+    icon: Icons.task_alt_rounded,
+  ),
+  'ORDER_STATUS_RETURNED' => (
+    color: const Color(0xFFA34D15),
+    icon: Icons.assignment_return_outlined,
+  ),
+  'ORDER_STATUS_CANCELLED' => (color: errorInk, icon: Icons.cancel_outlined),
+  'ORDER_STATUS_FAILED_DELIVERY' => (
+    color: const Color(0xFFA13C25),
+    icon: Icons.report_problem_outlined,
+  ),
+  _ => (color: muted, icon: Icons.info_outline_rounded),
+};
+
 class _DeliveryProgress extends StatelessWidget {
   const _DeliveryProgress(this.status);
   final String status;
-  static const stages = [
-    'Хүлээгдэж буй',
-    'Бэлтгэж байна',
-    'Хүргэлтэд гарсан',
-    'Хүргэгдсэн',
-  ];
   static const codes = [
     'ORDER_STATUS_PENDING',
     'ORDER_STATUS_PROCESSING',
@@ -20,6 +44,7 @@ class _DeliveryProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final stage = codes.indexOf(status);
     if (stage < 0) {
+      final style = _dispatchStyle(status);
       final message = switch (status) {
         'ORDER_STATUS_RETURNED' =>
           'Буцаагдсан · Захиалгаа шалгаж засаад дахин бэлтгэлд шилжүүлнэ үү.',
@@ -28,60 +53,111 @@ class _DeliveryProgress extends StatelessWidget {
         'ORDER_STATUS_CANCELLED' => 'Цуцлагдсан · Хүргэлт зогссон.',
         _ => 'Хүргэлтийн төлөв тодорхойгүй',
       };
-      return Row(
-        children: [
-          Icon(
-            status == 'ORDER_STATUS_RETURNED'
-                ? Icons.assignment_return_outlined
-                : Icons.info_outline,
-            color: warningInk,
-            size: 18,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(
-                color: warningInk,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '4 үе шатны ${stage + 1} · ${stages[stage]}${stage < 3 ? '  →  Дараагийн шат: ${stages[stage + 1]}' : ''}',
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: style.color.withAlpha(18),
+          borderRadius: BorderRadius.circular(8),
         ),
-        const SizedBox(height: 6),
-        Semantics(
-          label: 'Хүргэлтийн 4 үе шатны ${stage + 1}',
-          child: Row(
-            children: List.generate(
-              stages.length,
-              (i) => Expanded(
-                child: Container(
-                  height: 5,
-                  margin: EdgeInsets.only(
-                    right: i == stages.length - 1 ? 0 : 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: i < stage
-                        ? aquaGlow
-                        : i == stage
-                        ? green
-                        : lineColor,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+        child: Row(
+          children: [
+            Icon(style.icon, color: style.color, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  color: style.color,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
                 ),
               ),
             ),
-          ),
+          ],
         ),
-      ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (_, c) {
+        final narrow = c.maxWidth < 590;
+        Widget step(int index) {
+          final code = codes[index];
+          final style = _dispatchStyle(code);
+          final active = stage == index;
+          final done = index < stage;
+          final text = _ZarlagaInvoicePageState.labels[code]!;
+          final color = active
+              ? Colors.white
+              : done
+              ? style.color
+              : muted;
+          return Semantics(
+            selected: active,
+            label: 'Хүргэлтийн 4 үе шатны ${index + 1} · $text',
+            excludeSemantics: true,
+            child: Container(
+              decoration: BoxDecoration(
+                color: active
+                    ? style.color
+                    : done
+                    ? style.color.withAlpha(23)
+                    : style.color.withAlpha(9),
+                border: Border.all(
+                  color: index == stage + 1
+                      ? style.color.withAlpha(95)
+                      : Colors.transparent,
+                ),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 5),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    done ? Icons.check_rounded : style.icon,
+                    size: 16,
+                    color: active ? Colors.white : style.color,
+                  ),
+                  if (!narrow || active) ...[
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        text,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
+
+        return Row(
+          children: [
+            for (int i = 0; i < codes.length; i++) ...[
+              if (i > 0) const SizedBox(width: 5),
+              Expanded(
+                flex: narrow && i == stage ? 4 : 1,
+                child: narrow && i != stage
+                    ? Tooltip(
+                        message: _ZarlagaInvoicePageState.labels[codes[i]]!,
+                        child: step(i),
+                      )
+                    : step(i),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -95,10 +171,12 @@ class _OrderDetails extends StatefulWidget {
     required this.id,
     required this.order,
     required this.startEditing,
+    this.printSummary,
   });
   final OyudentApi api;
   final String id;
   final Map<String, dynamic> order;
+  final Map<String, dynamic>? printSummary;
   final bool startEditing;
 
   @override
@@ -148,16 +226,39 @@ class _OrderDetailsState extends State<_OrderDetails> {
   Future<void> _exportPdf() async {
     setState(() => saving = true);
     try {
+      final printed = receiptOrder(widget.printSummary, order);
+      final includeVat = receiptIncludesVat(printed);
+      final buyerPhone = includeVat
+          ? null
+          : await _buyerPhone(
+              widget.api,
+              order: order,
+              summary: widget.printSummary,
+            );
+      if (!includeVat) {
+        printed['items'] = original.map((line) {
+          final fields = _readDispatchNote(line['note']).fields;
+          return {
+            ...line,
+            'lot_number': fields.lot ?? _stockLot(line),
+            'expiration_date': fields.expiry ?? _lotExpiry(line),
+          };
+        }).toList();
+      }
       final bytes = await buildOrderPdf(
-        order,
+        printed,
         format: PdfPageFormat.a4,
-        includeVat: vat,
+        includeVat: includeVat,
+        buyerPhone: buyerPhone,
       );
-      final number = (order['invoice_number'] ?? widget.id)
-          .toString()
-          .replaceAll(RegExp(r'[^0-9A-Za-z_-]'), '-');
+      final number = invoiceFileNumber(
+        printed['invoice_number'] ?? printed['invoiceNumber'] ?? widget.id,
+      );
+      if (!mounted) return;
       await FilePicker.platform.saveFile(
-        fileName: 'Oyudent-$number.pdf',
+        fileName: includeVat
+            ? 'Oyudent-$number.pdf'
+            : '$settlementSheetTitle-$number.pdf',
         type: FileType.custom,
         allowedExtensions: ['pdf'],
         bytes: bytes,

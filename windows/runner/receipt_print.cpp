@@ -3,6 +3,7 @@
 #include <climits>
 #include <commdlg.h>
 #include <objidl.h>
+#include <string>
 #ifdef NOMINMAX
 using std::max;
 using std::min;
@@ -99,7 +100,18 @@ void PrintReceipt(HWND owner, const flutter::EncodableMap &args,
   }
   DOCINFOW doc{};
   doc.cbSize = sizeof(doc);
-  doc.lpszDocName = L"Oyudent POS - Receipt";
+  // Print-to-PDF drivers can use this as the file or document name.
+  wchar_t jobTitle[256]{};
+  const auto title = args.find(EncodableValue("title"));
+  const auto text = title == args.end()
+                        ? nullptr
+                        : std::get_if<std::string>(&title->second);
+  doc.lpszDocName = L"Receipt";
+  if (text && !text->empty() &&
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text->c_str(), -1,
+                          jobTitle, _countof(jobTitle)) > 0) {
+    doc.lpszDocName = jobTitle;
+  }
   SetLastError(ERROR_SUCCESS);
   const int job = StartDocW(dialog.hDC, &doc);
   bool ok = job > 0;
