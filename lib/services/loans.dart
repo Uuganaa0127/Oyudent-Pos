@@ -268,6 +268,23 @@ class LoanDraft {
   int get principal => total - downPayment;
   String get source => '$borrower №$contractNumber';
 
+  LoanDraft withCompany(String? id) => LoanDraft(
+    id: this.id,
+    contractNumber: contractNumber,
+    borrower: borrower,
+    companyId: id,
+    phone: phone,
+    seller: seller,
+    description: description,
+    products: products,
+    agreementDate: agreementDate,
+    total: total,
+    downPayment: downPayment,
+    months: months,
+    firstDue: firstDue,
+    customRows: customRows,
+  );
+
   /// Clip only the short month. Jan 31, Feb 28 and Mar 31 stay anchored
   /// to the original day instead of drifting after February.
   static DateTime monthAfter(DateTime date, int offset) {

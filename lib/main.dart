@@ -31,6 +31,10 @@ import 'services/statement_pdf_stub.dart'
     if (dart.library.io) 'services/statement_pdf.dart';
 import 'services/loans.dart';
 import 'services/loan_review.dart';
+import 'services/loan_company_match.dart';
+import 'services/loan_import.dart';
+import 'services/loan_pdf_stub.dart'
+    if (dart.library.io) 'services/loan_pdf.dart';
 import 'services/loan_overview.dart';
 import 'services/local_loan_ai.dart';
 import 'services/sales_warehouse.dart';
@@ -53,6 +57,8 @@ part 'ui/customer_accounts.dart';
 part 'ui/sale_categories.dart';
 part 'ui/daily_agent.dart';
 part 'ui/loan_page.dart';
+part 'ui/loan_companies.dart';
+part 'ui/loan_import.dart';
 part 'ui/loan_dashboard.dart';
 part 'ui/loan_ai_check.dart';
 part 'ui/loan_draft.dart';

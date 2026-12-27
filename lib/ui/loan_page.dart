@@ -34,6 +34,7 @@ class _BuyerLoans extends StatelessWidget {
 
 class _PosLoans extends StatefulWidget {
   const _PosLoans({
+    required this.api,
     this.seller = '',
     required this.products,
     required this.settingsFile,
@@ -47,6 +48,7 @@ class _PosLoans extends StatefulWidget {
     required this.save,
   });
   final LoanBook book;
+  final OyudentApi api;
   final String seller;
   final List<Product> products;
   final File? settingsFile;
@@ -76,6 +78,7 @@ class _PosLoansState extends State<_PosLoans> {
   }
 
   String query = '';
+  final search = TextEditingController();
   late String? company = widget.initialCompany;
   LoanBook get book => widget.book;
   late final Timer clock;
@@ -100,6 +103,7 @@ class _PosLoansState extends State<_PosLoans> {
 
   @override
   void dispose() {
+    search.dispose();
     clock.cancel();
     super.dispose();
   }
@@ -128,6 +132,15 @@ class _PosLoansState extends State<_PosLoans> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  void selectLedger({String? companyId}) {
+    search.clear();
+    setState(() {
+      query = '';
+      filter = companyId == '' ? 'Холбоогүй' : 'Бүгд';
+      company = companyId == '' ? null : companyId;
+    });
   }
 
   Future<void> readServer() async {
@@ -219,6 +232,7 @@ class _PosLoansState extends State<_PosLoans> {
         company = null;
         filter = 'Бүгд';
         query = '';
+        search.clear();
       });
       _notice(context, '${next.loans.length} гэрээг хадгаллаа.');
     }
@@ -247,6 +261,7 @@ class _PosLoansState extends State<_PosLoans> {
       company = null;
       filter = 'Бүгд';
       query = '';
+      search.clear();
     });
     _notice(
       context,
@@ -497,15 +512,32 @@ class _PosLoansState extends State<_PosLoans> {
                     style: TextStyle(fontFamily: 'Segoe UI'),
                   ),
                 ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('loan-report-import'),
+                  onPressed: busy || !widget.available || widget.readError
+                      ? null
+                      : () => run(importReport),
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: const Text('Тайлан импортлох'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('loan-companies'),
+                  onPressed: busy || book.loans.isEmpty ? null : showCompanies,
+                  icon: const Icon(Icons.domain_outlined),
+                  label: const Text('Байгууллагын үлдэгдэл'),
+                ),
                 OutlinedButton.icon(
                   onPressed: busy || !widget.available || widget.readError
                       ? null
-                      : () => _reviewDriveLoans(
-                          context,
-                          widget.book,
-                          editDraft,
-                          widget.seller,
-                          aiEnabled,
+                      : () => run(
+                          () => _reviewDriveLoans(
+                            context,
+                            widget.book,
+                            editDraft,
+                            widget.seller,
+                            aiEnabled,
+                            loadCompanies,
+                          ),
                         ),
                   icon: const Icon(Icons.folder_open_outlined),
                   label: const Text('Гэрээ шалгах'),
@@ -607,7 +639,7 @@ class _PosLoansState extends State<_PosLoans> {
             ),
           const SizedBox(height: 12),
           TextField(
-            key: ObjectKey(book),
+            controller: search,
             onChanged: (s) => setState(() => query = s.toLowerCase().trim()),
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),

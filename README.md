@@ -45,6 +45,12 @@ The setup EXE in `build/installers` includes the app, Flutter assets, plugins, a
 
 ## Loan contracts
 
+In **Зээл → Энэ компьютер → Тайлан импортлох**, select Word agreements (.docx), PDFs with selectable text, or a POS loan review or ledger JSON file. For Word and PDF, use one agreement per document with a dated installment table and MNT amounts. Image-only scans and daily sales summaries have no readable installment schedule. You can select several files at once. Each file can be up to 12 MB.
+
+Review the borrower, company, amounts and due dates. Matching uses the company registration number or a unique normalized name, with phone numbers helping resolve duplicate names. Conflicts stay unlinked until you choose a company. Check warnings and select the agreements to add. **Оруулах** adds the checked loans to your local account and leaves existing loans and drafts intact. Repeated contract numbers and document IDs are blocked. A blank receipt remains unverified. An explicit zero records nonpayment.
+
+Open **Байгууллагын үлдэгдэл** to see each company's outstanding balance, next payment and confirmed overdue amount. **Тулгах** separates past dates with missing payment evidence. Select a company to view its contracts, or use **Холбоогүй** to link remaining agreements.
+
 Open **Зээл → Зээлийн гэрээ**. The local register is stored as JSON for your POS account across branches on this computer. It does not change stock or send payments to the admin system. You can create a draft in **Шинэ зээл**, add products and serial numbers, then review and save the schedule. Where available, **Серверийн хуваарийг энэ компьютерт авах** loads a snapshot after review. This copy does not refresh automatically.
 
 Open a contract to check the next due date, overdue amounts and payment dates. Choose an installment and enter the cumulative amount received and the actual date. **Төлөөгүй (0 ₮)** confirms a missed payment. **Баталгаажаагүй** means the receipt is still unknown. A missing historical date stays unknown until someone supplies it. Company links let the cashier see a buyer's loan information at checkout.

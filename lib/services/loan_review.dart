@@ -73,7 +73,23 @@ class ReviewedAgreement {
       final amount = row['amount'];
       if (due == null || amount is! int)
         throw const FormatException('Төлөлтийн огноо, дүн дутуу байна.');
-      payments.add(Installment(due, amount));
+      final received = row['received'];
+      final paid = row['paidDate'];
+      final date = paid == null ? null : parseLoanDate(paid.toString());
+      if ((received != null &&
+              (received is! int || received < 0 || received > amount)) ||
+          (paid != null &&
+              (date == null ||
+                  date.isAfter(loanToday()) ||
+                  received == null ||
+                  received == 0))) {
+        throw const FormatException(
+          'Төлсөн дүн болон огноог эх баримттай тулгана уу.',
+        );
+      }
+      payments.add(
+        Installment(due, amount, received: received, paidDate: date),
+      );
     }
     // No explicit advance is needed when every minor unit is scheduled.
     // Never assume that a gap in the schedule is money already collected.

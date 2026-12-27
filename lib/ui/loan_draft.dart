@@ -832,6 +832,11 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         draft.source,
         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
       ),
+      if (company != null)
+        Text(
+          'Байгууллага · ${_refName(company!)}',
+          style: const TextStyle(color: green),
+        ),
       Text(
         [
           loanDate(draft.agreementDate),
@@ -854,7 +859,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
             Text('Үнэ  ${_loanMoney(draft.total)}'),
             Text('Урьдчилгаа  ${_loanMoney(draft.downPayment)}'),
             Text(
-              'Үлдэгдэл  ${_loanMoney(draft.principal)}',
+              'Үлдэгдэл  ${_loanMoney(draft.rows.fold<int>(0, (n, r) => n + r.open))}',
               style: const TextStyle(color: green, fontWeight: FontWeight.w700),
             ),
           ],
@@ -892,6 +897,12 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
               ),
             ),
             Expanded(child: Text(loanDate(row.due))),
+            if (row.received != null)
+              Flexible(
+                child: Text(
+                  'Төлсөн ${_loanMoney(row.received!)}${row.paidDate == null ? '' : ' · ${loanDate(row.paidDate!)}'}',
+                ),
+              ),
             Text(
               _loanMoney(row.amount),
               style: const TextStyle(

@@ -12,6 +12,7 @@ Future<void> _reviewDriveLoans(
   Future<void> Function(LoanDraft) editDraft,
   String seller,
   bool aiEnabled,
+  Future<LoanCompanyDirectory> Function() loadCompanies,
 ) async {
   try {
     final access = context.findAncestorStateOfType<_PosShellState>()?.access;
@@ -37,9 +38,12 @@ Future<void> _reviewDriveLoans(
     }
     final source = LoanReview.parse(raw);
     if (!context.mounted) return;
+    final directory = await loadCompanies();
+    if (!context.mounted) return;
     final next = await showDialog<LoanDraft>(
       context: context,
       builder: (_) => _AgreementInbox(
+        directory: directory,
         review: source,
         book: book,
         seller: seller,
@@ -61,12 +65,14 @@ Future<void> _reviewDriveLoans(
 
 class _AgreementInbox extends StatefulWidget {
   const _AgreementInbox({
+    required this.directory,
     required this.aiEnabled,
     required this.review,
     required this.book,
     required this.seller,
   });
   final LoanReview review;
+  final LoanCompanyDirectory directory;
   final bool aiEnabled;
   final LoanBook book;
   final String seller;
@@ -175,7 +181,14 @@ class _AgreementInboxState extends State<_AgreementInbox> {
                         final r = shown[index];
                         final warn = status[r]!;
                         final currency = r.field('currency');
-                        final draft = r.editable(widget.seller);
+                        final match = widget.directory.match(
+                          borrower: r.borrower,
+                          registration: r.field('companyRegister'),
+                          phone: r.field('phone'),
+                        );
+                        final draft = r
+                            .editable(widget.seller)
+                            ?.withCompany(match.companyId);
                         final ready = draft != null;
                         final already = r.alreadyImported(widget.book);
                         return Card(
@@ -216,6 +229,14 @@ class _AgreementInboxState extends State<_AgreementInbox> {
                                 'Захиалагч   ${r.borrower}     № ${r.number}',
                               ),
                               Text(
+                                match.reason,
+                                style: TextStyle(
+                                  color: match.companyId == null
+                                      ? warningInk
+                                      : _checkoutGreen,
+                                ),
+                              ),
+                              Text(
                                 'Урьдчилгаа   ${amount(r.data["downPayment"], currency)}',
                               ),
                               if (r.field('description').isNotEmpty)
@@ -254,6 +275,12 @@ class _AgreementInboxState extends State<_AgreementInbox> {
                                           '${entry.$2["due"] ?? "—"}',
                                         ),
                                       ),
+                                      if (entry.$2['received'] != null)
+                                        Flexible(
+                                          child: Text(
+                                            'Төлсөн ${amount(entry.$2["received"], currency)}',
+                                          ),
+                                        ),
                                       Flexible(
                                         child: Text(
                                           amount(entry.$2['amount'], currency),

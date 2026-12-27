@@ -804,9 +804,11 @@ class _PosShellState extends State<PosShell> {
                                       .toString();
                               return ListTile(
                                 title: Text(_refName(row)),
-                                subtitle: register.isEmpty
-                                    ? null
-                                    : Text(register),
+                                subtitle: Text(
+                                  register.isEmpty
+                                      ? '№$id'
+                                      : '$register  ·  №$id',
+                                ),
                                 selected: id == selectedId,
                                 onTap: () => Navigator.pop(context, id),
                               );
@@ -1254,6 +1256,7 @@ class _PosShellState extends State<PosShell> {
                         access: access,
                         api: _api,
                         local: _PosLoans(
+                          api: _api,
                           server:
                               access?.loans == true && access?.payments == true
                               ? LoanApi(_api)
