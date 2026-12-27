@@ -9,12 +9,14 @@ class PosShell extends StatefulWidget {
   final String? accountId;
   final Directory? draftDirectory;
   final DateTime Function() reportClock;
+  final MessengerVault messengerVault;
   const PosShell({
     super.key,
     this.accountId,
     this.loanAccess,
     this.draftDirectory,
     this.reportClock = DateTime.now,
+    this.messengerVault = const MessengerVault(),
     required this.initialToken,
     this.userName = 'Оюудентийн хэрэглэгч',
   });
@@ -23,6 +25,7 @@ class PosShell extends StatefulWidget {
 }
 
 class _PosShellState extends State<PosShell> {
+  final _messengerGuard = MessengerSendGuard();
   DailyAgent? _daily;
   Timer? _dailyTimer;
   bool _mongolian = true;
@@ -1235,6 +1238,13 @@ class _PosShellState extends State<PosShell> {
                       ),
                       _PosPage.social => _SocialReplies(
                         key: ValueKey((activeDraftUser, selectedBranchId)),
+                        account: activeDraftUser ?? '',
+                        branchId: selectedBranchId ?? '',
+                        branchIds: [
+                          for (final b in apiBranches) b['id'].toString(),
+                        ],
+                        messengerVault: widget.messengerVault,
+                        guard: _messengerGuard,
                         mn: _mongolian,
                         branch: currentWarehouse,
                         location: _salesLocation,

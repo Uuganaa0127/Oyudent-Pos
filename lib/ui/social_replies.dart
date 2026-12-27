@@ -20,7 +20,16 @@ class _SocialReplies extends StatefulWidget {
     required this.mn,
     required this.loadStock,
     required this.settings,
+    required this.account,
+    required this.branchId,
+    required this.branchIds,
+    required this.messengerVault,
+    required this.guard,
   });
+  final String account, branchId;
+  final List<String> branchIds;
+  final MessengerVault messengerVault;
+  final MessengerSendGuard guard;
   final String branch;
   final SalesWarehouse? location;
   final bool mn;
@@ -36,6 +45,7 @@ class _SocialReplies extends StatefulWidget {
 class _SocialRepliesState extends State<_SocialReplies> {
   final input = TextEditingController(), draft = TextEditingController();
   bool enabled = true, busy = false, reviewed = false;
+  bool inbox = false;
   int? sample;
   int generation = 0;
   String channel = 'Messenger';
@@ -131,12 +141,25 @@ class _SocialRepliesState extends State<_SocialReplies> {
     draft.clear();
   }
 
-  void _switch(int? index) {
+  void _switch(int? index, {bool facebook = false}) {
     setState(() {
       _clear();
+      inbox = facebook;
       sample = index;
       input.text = index == null ? '' : sampleMessages[index].text;
     });
+  }
+
+  void _incoming(String message) {
+    if (!mounted || !inbox) return;
+    setState(() {
+      _clear();
+      input.text = message;
+    });
+    if (message.trim().isNotEmpty &&
+        message.length <= 2000 &&
+        widget.loadStock != null)
+      _generate();
   }
 
   Future<void> _chooseFile() async {
@@ -682,7 +705,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
     ]);
   }
 
-  Widget _reply() => _panel([
+  Widget _reply({Widget? sendControls}) => _panel([
     Row(
       children: [
         const Icon(Icons.edit_note_rounded, color: _checkoutGreen, size: 24),
@@ -702,7 +725,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
       const LinearProgressIndicator(),
       const SizedBox(height: 12),
       Text(t('Шалгаж байна…', 'Checking…'), style: _caption),
-    ] else if (result == null) ...[
+    ] else if (result == null && sendControls == null) ...[
       const SizedBox(height: 34),
       const Center(
         child: CircleAvatar(
@@ -735,7 +758,10 @@ class _SocialRepliesState extends State<_SocialReplies> {
       const SizedBox(height: 12),
       Text(
         [
-          engine ?? t('Барааны мэдээлэл', 'Catalog rules'),
+          engine ??
+              (result == null
+                  ? t('Гараар хариулах', 'Manual reply')
+                  : t('Барааны мэдээлэл', 'Catalog rules')),
           if (suggestion != null)
             switch (suggestion!.intent) {
               'price' => t('Үнэ', 'Price'),
@@ -752,7 +778,8 @@ class _SocialRepliesState extends State<_SocialReplies> {
       TextField(
         key: const ValueKey('social-draft'),
         controller: draft,
-        minLines: 6,
+        minLines: inbox ? 3 : 6,
+        maxLength: inbox ? 2000 : null,
         maxLines: 12,
         style: const TextStyle(fontSize: 15, height: 1.45, color: ink),
         onChanged: (_) => setState(() => reviewed = false),
@@ -770,7 +797,9 @@ class _SocialRepliesState extends State<_SocialReplies> {
               }),
             ),
           ),
-      if (!demo) ...[
+      if (sendControls != null)
+        sendControls
+      else if (!demo) ...[
         CheckboxListTile(
           key: const ValueKey('social-reviewed'),
           contentPadding: EdgeInsets.zero,
@@ -840,15 +869,32 @@ class _SocialRepliesState extends State<_SocialReplies> {
             spacing: 8,
             runSpacing: 8,
             children: [
+              OutlinedButton.icon(
+                key: const ValueKey('messenger-open'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: inbox ? green : panelColor,
+                  foregroundColor: inbox ? Colors.white : green,
+                ),
+                onPressed: () {
+                  if (!inbox) _switch(null, facebook: true);
+                },
+                icon: const Icon(Icons.facebook, size: 19),
+                label: Text(t('Facebook чат', 'Facebook inbox')),
+              ),
               for (final examples in [false, true])
                 OutlinedButton.icon(
                   key: ValueKey(examples ? 'social-samples' : 'social-live'),
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: demo == examples ? _rail : panelColor,
-                    foregroundColor: demo == examples ? Colors.white : muted,
+                    backgroundColor: !inbox && demo == examples
+                        ? _rail
+                        : panelColor,
+                    foregroundColor: !inbox && demo == examples
+                        ? Colors.white
+                        : muted,
                   ),
-                  onPressed: () =>
-                      demo == examples ? null : _switch(examples ? 0 : null),
+                  onPressed: () => !inbox && demo == examples
+                      ? null
+                      : _switch(examples ? 0 : null),
                   icon: Icon(
                     examples ? Icons.science_outlined : Icons.inbox_outlined,
                     size: 17,
@@ -864,32 +910,34 @@ class _SocialRepliesState extends State<_SocialReplies> {
         ),
         Padding(
           padding: const EdgeInsets.all(18),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final left = Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _inquiry(),
-                  if (result case final match?) ...[
-                    const SizedBox(height: 14),
-                    _evidence(match),
-                  ],
-                ],
-              );
-              if (box.maxWidth < 745)
-                return Column(
-                  children: [left, const SizedBox(height: 14), _reply()],
-                );
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 47, child: left),
-                  const SizedBox(width: 16),
-                  Expanded(flex: 53, child: _reply()),
-                ],
-              );
-            },
-          ),
+          child: inbox
+              ? _FacebookInbox(editor: this)
+              : LayoutBuilder(
+                  builder: (context, box) {
+                    final left = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _inquiry(),
+                        if (result case final match?) ...[
+                          const SizedBox(height: 14),
+                          _evidence(match),
+                        ],
+                      ],
+                    );
+                    if (box.maxWidth < 745)
+                      return Column(
+                        children: [left, const SizedBox(height: 14), _reply()],
+                      );
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 47, child: left),
+                        const SizedBox(width: 16),
+                        Expanded(flex: 53, child: _reply()),
+                      ],
+                    );
+                  },
+                ),
         ),
       ],
     ),

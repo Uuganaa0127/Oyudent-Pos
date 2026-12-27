@@ -1,0 +1,717 @@
+part of '../main.dart';
+
+class _FacebookInbox extends StatefulWidget {
+  const _FacebookInbox({required this.editor});
+  final _SocialRepliesState editor;
+  @override
+  State<_FacebookInbox> createState() => _FacebookInboxState();
+}
+
+class _FacebookInboxState extends State<_FacebookInbox> {
+  _SocialRepliesState get editor => widget.editor;
+  String t(String mn, String en) => editor.t(mn, en);
+  MessengerSendGuard get guard => editor.widget.guard;
+  late final session = MessengerSession(
+    vault: editor.widget.messengerVault,
+    account: editor.widget.account,
+    branch: editor.widget.branchId,
+    branchIds: editor.widget.branchIds,
+  );
+  Timer? _timer;
+  bool loading = false, sending = false;
+  List<MessengerThread> threads = [];
+  List<MessengerMessage> messages = [];
+  MessengerThread? selected;
+  String? after, issue, notice;
+  bool get active => mounted && editor.mounted && editor.inbox;
+  bool get locked => loading || sending;
+  MessengerPage? get page => session.page;
+
+  @override
+  void initState() {
+    super.initState();
+    if (editor.widget.location != null &&
+        editor.widget.account.isNotEmpty &&
+        editor.widget.branchId.isNotEmpty) {
+      _readInbox();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    session.close();
+    super.dispose();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    if (!active || page == null || issue != null) return;
+    _timer = Timer(const Duration(seconds: 45), () {
+      if (!active) return;
+      if (locked || ModalRoute.of(context)?.isCurrent != true) {
+        _schedule();
+      } else {
+        _readInbox();
+      }
+    });
+  }
+
+  String _explain(Object error) {
+    final code = error is MessengerException ? error.code : 'vault';
+    return switch (code) {
+      'auth' => t(
+        'Page access token хүчингүй эсвэл хугацаа нь дууссан. Шинэ токен оруулна уу.',
+        'Page access token is invalid or expired. Link again with a new token.',
+      ),
+      'permission' => t(
+        'Messenger эрх хүрэлцэхгүй байна. Meta аппын зөвшөөрөл, хуудасны эрхээ шалгана уу.',
+        'Check the app permissions and your Page messaging access in Meta.',
+      ),
+      'rate' => t(
+        'Meta түр хязгаарлалт тавьсан. Түр хүлээгээд шинэчилнэ үү.',
+        'Meta rate limit reached. Wait before refreshing.',
+      ),
+      'wrongPage' => t(
+        'Хуудас энэ салбартай тохирохгүй байна. Токен болон салбарыг шалгана уу.',
+        'Page mismatch. Check the branch and Page token.',
+      ),
+      'otherBranch' => t(
+        'Энэ хуудсыг өөр салбарт холбосон байна.',
+        'This Page is already linked to another branch.',
+      ),
+      'changed' => t(
+        'Чат шинэчлэгдсэн тул илгээгээгүй. Сүүлийн зурвасыг шалгаад дахин зөвшөөрнө үү.',
+        'Conversation changed. Nothing sent. Review the latest message again.',
+      ),
+      'uncertain' => t(
+        'Илгээсэн эсэх тодорхойгүй. Давтан илгээхгүй. Messenger дээр шалгана уу.',
+        'Delivery unconfirmed. No retry. Check Messenger before taking further action.',
+      ),
+      'duplicate' => t(
+        'Илгээх хүсэлт өмнө нь гарсан. Messenger дээр шалгана уу.',
+        'Already attempted. Check Messenger.',
+      ),
+      'expired' => t(
+        '24 цагийн хариулах хугацаа дууссан.',
+        'The 24-hour reply window has closed.',
+      ),
+      'offline' => t(
+        'Meta-тай холбогдож чадсангүй. Холболтоо шалгаад шинэчилнэ үү.',
+        'Cannot reach Meta. Check the connection and refresh.',
+      ),
+      'rejected' => t(
+        'Meta хүсэлтийг хүлээж авсангүй. Messenger тохиргоог шалгана уу.',
+        'Meta rejected the request. Check Messenger settings.',
+      ),
+      'invalid' => t(
+        'Чат эсвэл хүлээн авагчийг баталгаажуулж чадсангүй.',
+        'Unable to verify this conversation or recipient.',
+      ),
+      _ => t(
+        'Windows Credential Manager ашиглаж чадсангүй. Windows хэрэглэгчийн эрхээ шалгана уу.',
+        'Windows Credential Manager unavailable. Check the Windows user account.',
+      ),
+    };
+  }
+
+  void _resetThread() {
+    selected = null;
+    messages = [];
+    notice = null;
+    editor._incoming('');
+  }
+
+  Future<void> _disconnect() async {
+    _timer?.cancel();
+    setState(() => loading = true);
+    try {
+      await session.disconnect();
+      if (!active) return;
+      _resetThread();
+      threads = [];
+      after = null;
+      issue = null;
+    } catch (e) {
+      if (active) issue = _explain(e);
+    } finally {
+      if (active) setState(() => loading = false);
+    }
+  }
+
+  Future<void> _readInbox({String? token, bool more = false}) async {
+    if (!active || locked) return;
+    _timer?.cancel();
+    setState(() {
+      loading = true;
+      issue = null;
+    });
+    try {
+      final MessengerInbox? incoming;
+      if (token != null) {
+        incoming = await session.connect(token, _confirmPage);
+      } else if (page == null) {
+        incoming = await session.restore();
+      } else {
+        incoming = await session.api.inbox(
+          page!.id,
+          after: more ? after : null,
+        );
+      }
+      if (!active || incoming == null) return;
+      final previous = selected;
+      final fresh = {for (final thread in incoming.threads) thread.id: thread};
+      if (more) {
+        threads = {
+          for (final thread in threads) thread.id: thread,
+          ...fresh,
+        }.values.toList();
+      } else {
+        threads = fresh.values.toList();
+      }
+      after = incoming.after;
+      if (previous != null && !more) {
+        final current = fresh[previous.id];
+        if (current != null && current.customerId != previous.customerId) {
+          _resetThread();
+          throw MessengerException('invalid');
+        }
+        if (current == null) threads.add(previous);
+        selected = current ?? previous;
+        await _loadMessages(selected!);
+      }
+    } catch (e) {
+      if (active) issue = _explain(e);
+    } finally {
+      if (active) {
+        setState(() => loading = false);
+        _schedule();
+      }
+    }
+  }
+
+  Future<void> _select(MessengerThread thread) async {
+    if (locked || !active) return;
+    _timer?.cancel();
+    if (selected?.id != thread.id) _resetThread();
+    setState(() {
+      issue = null;
+      loading = true;
+      selected = thread;
+    });
+    try {
+      await _loadMessages(thread);
+    } catch (e) {
+      if (active) issue = _explain(e);
+    } finally {
+      if (active) {
+        setState(() => loading = false);
+        _schedule();
+      }
+    }
+  }
+
+  Future<void> _loadMessages(MessengerThread thread) async {
+    final list = await session.api.messages(thread.id);
+    if (!active || selected?.id != thread.id) return;
+    final pageId = page!.id;
+    final customer = thread.customerId;
+    if (list.any(
+      (m) =>
+          !(m.senderId == pageId && m.recipientId == customer ||
+              m.senderId == customer && m.recipientId == pageId),
+    )) {
+      _resetThread();
+      throw MessengerException('invalid');
+    }
+    final prior = messages.firstOrNull;
+    final newest = list.firstOrNull;
+    messages = list;
+    if (prior?.id == newest?.id &&
+        prior?.text == newest?.text &&
+        prior?.senderId == newest?.senderId &&
+        prior?.created == newest?.created)
+      return;
+    if (prior != null && newest?.senderId == customer)
+      notice = t(
+        'Шинэ зурвас ирлээ. Өмнөх нооргийг цэвэрлэлээ.',
+        'New message. Previous draft cleared.',
+      );
+    if (newest != null &&
+        guard.eligible(pageId: pageId, thread: thread, latest: newest)) {
+      editor._incoming(newest.text);
+    } else {
+      editor._incoming('');
+    }
+  }
+
+  Future<bool> _approve(
+    MessengerPage from,
+    MessengerThread to,
+    String text,
+  ) async {
+    return await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: Text(t('Хариу илгээх үү?', 'Send this reply?')),
+            scrollable: true,
+            content: SizedBox(
+              width: 480,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(editor.warehouse, style: _SocialRepliesState._caption),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${from.name}  →  ${to.name}',
+                    style: _SocialRepliesState._title,
+                  ),
+                  Text(
+                    'Page ${from.id} · Messenger ${to.customerId}',
+                    style: _SocialRepliesState._caption,
+                  ),
+                  const Divider(height: 24),
+                  SelectableText(
+                    text,
+                    style: const TextStyle(fontSize: 16, height: 1.4),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                key: const ValueKey('messenger-cancel'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(t('Буцах', 'Go back')),
+              ),
+              FilledButton.icon(
+                key: const ValueKey('messenger-approve'),
+                onPressed: () => Navigator.pop(ctx, true),
+                icon: const Icon(Icons.send_rounded, size: 18),
+                label: Text(t('Зөвшөөрч илгээх', 'Approve and send')),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _review() async {
+    if (locked || !active || editor.busy || issue != null) return;
+    final from = page!;
+    final thread = selected!;
+    final latest = messages.first;
+    final text = editor.draft.text.trim();
+    final revision = editor.generation;
+    _timer?.cancel();
+    setState(() {
+      sending = true;
+      notice = null;
+    });
+    bool reload = false;
+    try {
+      final sent = await guard.reviewAndSend(
+        api: session.api,
+        pageId: from.id,
+        thread: thread,
+        latest: latest,
+        text: text,
+        approve: () => _approve(from, thread, text),
+        stillCurrent: () =>
+            active &&
+            page == from &&
+            selected == thread &&
+            messages.firstOrNull == latest &&
+            editor.generation == revision &&
+            editor.draft.text.trim() == text,
+      );
+      if (sent == null || !active) return;
+      editor._incoming('');
+      notice = t('Хариу илгээлээ.', 'Reply sent.');
+      reload = true;
+    } catch (e) {
+      if (!active) return;
+      if (e is MessengerException && e.code == 'changed') {
+        notice = _explain(e);
+        editor._incoming('');
+        messages = [];
+        reload = true;
+      } else {
+        issue = _explain(e);
+      }
+    } finally {
+      if (active) {
+        setState(() => sending = false);
+        if (reload) {
+          await _readInbox();
+        } else {
+          _schedule();
+        }
+      }
+    }
+  }
+
+  String _time(DateTime instant) {
+    final local = instant.toUtc().add(const Duration(hours: 8));
+    return _formatInvoiceDate(local).substring(5);
+  }
+
+  Widget _pageBar() => Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 12,
+    runSpacing: 4,
+    children: [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.facebook, color: green, size: 28),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(page!.name, style: _SocialRepliesState._title),
+                Text(
+                  '${editor.warehouse}  ·  Page ${page!.id}',
+                  style: _SocialRepliesState._caption,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!loading && issue == null)
+            Text(
+              t('45 сек тутам', 'Every 45 s'),
+              style: _SocialRepliesState._caption,
+            ),
+          IconButton(
+            key: const ValueKey('messenger-refresh'),
+            tooltip: t('Шинэчлэх', 'Refresh'),
+            onPressed: locked ? null : () => _readInbox(),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+          IconButton(
+            tooltip: t('Холболт салгах', 'Disconnect Page'),
+            onPressed: locked ? null : _forgetPage,
+            icon: const Icon(Icons.link_off_rounded),
+          ),
+        ],
+      ),
+    ],
+  );
+
+  Widget _list() => editor._panel([
+    Text(
+      t('Харилцан яриа', 'Conversations'),
+      style: _SocialRepliesState._title,
+    ),
+    const SizedBox(height: 10),
+    if (threads.isEmpty)
+      Text(
+        t(
+          'Чат олдсонгүй. Meta аппын хандах эрх болон туршилтын хэрэглэгчээ шалгана уу.',
+          'No conversations found. Check Meta permissions and app roles.',
+        ),
+        style: _SocialRepliesState._caption,
+      )
+    else
+      ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: math.max(190, MediaQuery.sizeOf(context).height * .50),
+        ),
+        child: ListView.separated(
+          primary: false,
+          shrinkWrap: true,
+          itemCount: threads.length,
+          separatorBuilder: (_, _) => const Divider(height: 8),
+          itemBuilder: (_, i) {
+            final thread = threads[i];
+            final picked = selected?.id == thread.id;
+            return Material(
+              color: picked ? activeSurface : panelColor,
+              borderRadius: BorderRadius.circular(9),
+              child: InkWell(
+                key: ValueKey('messenger-thread-${thread.id}'),
+                borderRadius: BorderRadius.circular(9),
+                onTap: locked ? null : () => _select(thread),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 11,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              thread.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: picked ? green : ink,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _time(thread.updated),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: muted,
+                              fontFeatures: _figures,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        thread.snippet.isEmpty
+                            ? t('Зурвас', 'Message')
+                            : thread.snippet,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _SocialRepliesState._caption,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    if (after != null)
+      TextButton(
+        onPressed: locked ? null : () => _readInbox(more: true),
+        child: Text(t('Өмнөх чатууд', 'Load older chats')),
+      ),
+  ]);
+
+  Widget _history(MessengerThread thread) => editor._panel([
+    Text(thread.name, style: _SocialRepliesState._title),
+    const SizedBox(height: 8),
+    if (messages.isEmpty)
+      Text(
+        loading
+            ? t('Зурвас уншиж байна…', 'Loading messages…')
+            : t('Зурвас олдсонгүй.', 'No messages.'),
+        style: _SocialRepliesState._caption,
+      )
+    else
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 240),
+        child: ListView.builder(
+          key: ValueKey((thread.id, messages.first.id)),
+          reverse: true,
+          primary: false,
+          shrinkWrap: true,
+          itemCount: messages.length,
+          itemBuilder: (context, i) {
+            final message = messages[i];
+            final ours = message.senderId == page!.id;
+            return Align(
+              alignment: ours ? Alignment.centerRight : Alignment.centerLeft,
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: ours ? activeSurface : deepSpaceMid,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${ours ? page!.name : thread.name}  ·  ${_time(message.created)}',
+                      style: const TextStyle(color: muted, fontSize: 11),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      message.text.trim().isEmpty
+                          ? t(
+                              'Хавсралт эсвэл текстгүй зурвас',
+                              'Attachment or non-text message',
+                            )
+                          : message.text,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: ink,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+  ]);
+
+  Widget _conversation() {
+    final thread = selected;
+    final latest = messages.firstOrNull;
+    if (thread == null)
+      return editor._panel([
+        const SizedBox(height: 30),
+        const Icon(Icons.forum_outlined, color: green, size: 38),
+        const SizedBox(height: 14),
+        Text(
+          t('Хариулах чатаа сонгоно уу', 'Choose a conversation'),
+          textAlign: TextAlign.center,
+          style: _SocialRepliesState._title,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          t(
+            'Сүүлийн зурвасыг салбарын үлдэгдэлтэй тулгаж, хариу санал болгоно. Таны зөвшөөрөлгүйгээр илгээхгүй.',
+            'The POS drafts a reply to the latest customer message using this branch’s stock. Only you can approve a send.',
+          ),
+          textAlign: TextAlign.center,
+          style: _SocialRepliesState._caption,
+        ),
+        const SizedBox(height: 30),
+      ]);
+    final allowed =
+        latest != null &&
+        guard.eligible(pageId: page!.id, thread: thread, latest: latest);
+    final value = editor.draft.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _history(thread),
+        if (latest != null) ...[
+          const SizedBox(height: 12),
+          if (allowed) ...[
+            AbsorbPointer(
+              absorbing: sending,
+              child: editor._reply(
+                sendControls: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (latest.text.trim().isNotEmpty &&
+                        latest.text.length <= 2000 &&
+                        editor.widget.loadStock != null)
+                      OutlinedButton.icon(
+                        onPressed: locked ? null : editor._generate,
+                        icon: const Icon(Icons.auto_awesome, size: 16),
+                        label: Text(t('Дахин бэлдэх', 'Regenerate')),
+                      ),
+                    FilledButton.icon(
+                      key: const ValueKey('messenger-review'),
+                      onPressed:
+                          locked ||
+                              issue != null ||
+                              value.isEmpty ||
+                              value.runes.length > 2000
+                          ? null
+                          : _review,
+                      icon: const Icon(Icons.fact_check_outlined, size: 17),
+                      label: Text(
+                        sending
+                            ? t('Шалгаж байна…', 'Checking…')
+                            : t('Хянаж илгээх', 'Review reply'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (editor.result case final match?) ...[
+              const SizedBox(height: 12),
+              editor._evidence(match),
+            ],
+          ] else if (notice == null)
+            editor._panel([
+              Text(
+                latest.senderId == page!.id
+                    ? t(
+                        'Хуудас хариу өгсөн байна.',
+                        'The Page has already replied.',
+                      )
+                    : t(
+                        'Шинэ зурвас хүлээж байна. Зөвхөн сүүлийн 24 цагт ирсэн зурваст нэг удаа хариулна.',
+                        'Waiting for the customer. One reply is allowed per new message within 24 hours.',
+                      ),
+                style: _SocialRepliesState._caption,
+              ),
+            ]),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (page != null) ...[_pageBar(), const SizedBox(height: 10)],
+        if (locked) ...[
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+        ],
+        if (issue != null) ...[
+          editor._pill(issue!, bg: warningSurface, fg: warningInk),
+          if (page == null && !locked)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => _readInbox(),
+                child: Text(t('Дахин шалгах', 'Retry')),
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+        if (notice != null) ...[
+          editor._pill(notice!, bg: _checkoutLight, fg: _checkoutGreen),
+          const SizedBox(height: 8),
+        ],
+        if (page == null)
+          _setup()
+        else
+          LayoutBuilder(
+            builder: (ctx, box) {
+              if (box.maxWidth < 750)
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _list(),
+                    const SizedBox(height: 14),
+                    _conversation(),
+                  ],
+                );
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: (box.maxWidth * .32).clamp(260.0, 385.0),
+                    child: _list(),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(child: _conversation()),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+}

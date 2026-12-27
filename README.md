@@ -10,13 +10,23 @@ Use [Oyudent Warehouse 2](https://github.com/Uuganaa0127/Oyudent-Warehouse-2) fo
 
 ## Social replies
 
-Open **AI хариу**. Paste a Messenger, Instagram or Facebook message in **Шинэ зурвас** and choose **Хариу бэлдэх**. Check the variant, available quantity and unit price. Edit the draft, check **Хариугаа нягталсан**, then choose **Хариу хуулах** to paste it back into your chat. Editing the draft resets the review. There is no automatic inbox access, sending or order creation.
+### Connect Facebook Messenger on Windows
+
+1. Sign in at [Meta for Developers](https://developers.facebook.com/apps/) as an administrator who can message on behalf of both Pages. Create or open the business app and add Messenger. Check [Meta’s Page conversations requirements](https://developers.facebook.com/docs/graph-api/reference/page/conversations) for `pages_messaging`, `pages_read_engagement` and `pages_manage_metadata`. Access before review may be limited to app roles. Complete the required Meta verification and app review for customer access.
+2. In Messenger settings, connect the Oyudent Page and generate a Page access token. In POS, select **Oyudent · Oimon → AI хариу → Facebook чат → Хуудас холбох**. Enter the token in the masked field. Check the Page name, ID and branch, then confirm. Repeat for **Centech · River Garden** with Centech’s own Page token. Never put tokens, App Secrets or Facebook passwords in chat, source code or a report.
+3. The POS verifies Page identity and conversation access before saving to Windows Credential Manager for this Windows user, POS account and branch. Use a trusted Windows account. Disconnect removes the local credential. Revoke a compromised token in Meta. A new token for the same Page can restore expired access.
+
+**Facebook чат** checks the active inbox every 45 seconds while open. Choose a one-to-one conversation to view up to 30 recent messages. A new eligible text message in the selected chat starts a local draft. Review stock, variant, price and wording, edit the draft, and choose **Хянаж илгээх**. Verify the Page, recipient and final text, then choose **Зөвшөөрч илгээх** once. The POS checks for a newer message before posting. It supports text replies within 24 hours of the customer’s message. If delivery is uncertain, check Messenger directly. There is no automatic retry, bulk sending or order creation.
+
+### Other channels and practice
+
+For manual Instagram or other messages, use **Шинэ зурвас → Хариу бэлдэх**. Review the draft and choose **Хариугаа нягталсан → Хариу хуулах**. Only the connected Facebook inbox can send replies.
 
 Each real draft reads the selected branch’s current sales stock. The assistant skips expired lots and omits prices if lots disagree. Check VAT and discounts at checkout. Alternatives require matching variants, enough stock and a narrow comparison group. Staff should verify suitability. **Жишээ чат · 6** uses fictional messages and inventory separately and has no copy button.
 
-The local model helps classify the inquiry and choose a possible product and follow-up. POS checks the match and writes the reply using catalog facts. The model receives the pasted text and up to 12 candidate product identities. The POS keeps messages in memory while this page is open. Leaving it or switching branches clears the draft. Only the model preferences are saved for the cashier.
+The local model helps classify the inquiry and choose a possible product and follow-up. POS checks the match and writes the reply using catalog facts. The model receives the inquiry text and up to 12 candidate product identities. Messenger access tokens do not enter the AI prompt. The POS keeps chats in memory while this page is open. Leaving it or switching branches clears the draft. Messages stay out of the daily reports.
 
-- Choose an installed local Ollama chat model from **Дотоод AI**. The POS connects only to `127.0.0.1:11434`, checks model metadata and rejects remote models.
+- Choose an installed local Ollama chat model from **Дотоод AI**. Model requests go only to `127.0.0.1:11434`. The POS checks model metadata and rejects remote models.
 - On Windows with the supported Unsloth llama.cpp runtime, choose **GGUF файл сонгох** to use a trusted local model directly. Portable builds can supply its absolute path in `data/social-model.txt` beside the app data. No model weights are distributed.
 - Switch AI off to use catalog rules alone. When inference fails the screen identifies a rules-based draft. If the branch inventory cannot be read, no real draft is generated.
 
