@@ -3,12 +3,14 @@ part of '../main.dart';
 class ZarlagaInvoicePage extends StatefulWidget {
   final String apiToken;
   final String? accountId;
+  final String? branchId;
   final Directory? directory;
   final List<Map<String, dynamic>> branches;
   const ZarlagaInvoicePage({
     super.key,
     required this.apiToken,
     this.accountId,
+    this.branchId,
     this.directory,
     this.branches = const [],
   });
@@ -100,7 +102,13 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         '/order/list?no_paginate=1&sort=-created_at,-id',
       );
       if (mounted) {
-        final rows = _asMapList(decoded, requiredList: true);
+        final rows = _asMapList(decoded, requiredList: true)
+            .where(
+              (order) =>
+                  widget.branchId == null ||
+                  _field(order, ['branch_id', 'branchId']) == widget.branchId,
+            )
+            .toList();
         for (final row in rows) {
           final id = row['id']?.toString();
           if (id != null && marker(id).existsSync()) pending.add(id);

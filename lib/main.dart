@@ -9,7 +9,13 @@ import 'dart:ui' as ui;
 import 'dart:async' show Timer;
 
 import 'package:flutter/services.dart'
-    show rootBundle, MethodChannel, KeyDownEvent, LogicalKeyboardKey;
+    show
+        rootBundle,
+        MethodChannel,
+        KeyDownEvent,
+        LogicalKeyboardKey,
+        Clipboard,
+        ClipboardData;
 import 'package:flutter/foundation.dart' show compute;
 
 import 'package:pdf/pdf.dart' show PdfPageFormat;
@@ -19,6 +25,7 @@ import 'services/invoice_report.dart';
 import 'services/invoice_sequence.dart';
 import 'services/invoice_payment.dart';
 import 'services/payment_register.dart';
+import 'services/daily_agent.dart';
 import 'services/bank_match.dart';
 import 'services/statement_pdf_stub.dart'
     if (dart.library.io) 'services/statement_pdf.dart';
@@ -42,6 +49,9 @@ part 'ui/identity.dart';
 part 'ui/login_page.dart';
 part 'ui/pos_shell.dart';
 part 'ui/register.dart';
+part 'ui/customer_accounts.dart';
+part 'ui/sale_categories.dart';
+part 'ui/daily_agent.dart';
 part 'ui/loan_page.dart';
 part 'ui/loan_dashboard.dart';
 part 'ui/loan_ai_check.dart';

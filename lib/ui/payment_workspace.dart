@@ -75,6 +75,47 @@ class _Dispatch {
       'Төлөв тодорхойгүй';
 }
 
+Future<List<_Dispatch>> _salesDispatches(
+  OyudentApi api,
+  List<RecordRow> buyers,
+  List<RecordRow> branches, {
+  String? branch,
+}) async {
+  final response = await api.get(
+    '/order/list?no_paginate=1&sort=-created_at,-id',
+  );
+  final companies = {
+    for (final c in buyers)
+      if (c['id'] != null) c['id'].toString(): c,
+  };
+  return _asMapList(response, requiredList: true)
+      .where((r) => branch == null || r['branch_id']?.toString() == branch)
+      .map((r) {
+        final c = companies[r['company_id']?.toString()];
+        if (c == null) return r;
+        return <String, dynamic>{
+          ...r,
+          if (_field(r, ['company_name']) == null) 'company_name': c['name'],
+          if (_field(r, ['company_register_number']) == null)
+            'company_register_number':
+                c['register_number'] ?? c['registerNumber'],
+          if (_field(r, ['contact_name']) == null)
+            'contact_name': c['contact_name'],
+        };
+      })
+      .map(
+        (r) => _Dispatch(
+          r,
+          const {
+                'true',
+                '1',
+              }.contains(r['is_internal_transfer']?.toString().toLowerCase()) ||
+              _destinationBranch(r, branches) != null,
+        ),
+      )
+      .toList();
+}
+
 class _ReceiptMetric extends StatelessWidget {
   const _ReceiptMetric({
     required this.group,
@@ -274,41 +315,6 @@ class _FinancePageState extends State<_FinancePage> {
     }
   }
 
-  Future<List<_Dispatch>> fetch() async {
-    final response = await widget.api.get(
-      '/order/list?no_paginate=1&sort=-created_at,-id',
-    );
-    final companies = {
-      for (final c in widget.companies)
-        if (c['id'] != null) c['id'].toString(): c,
-    };
-    return _asMapList(response, requiredList: true)
-        .where((r) => r['branch_id']?.toString() == widget.branch)
-        .map((r) {
-          final c = companies[r['company_id']?.toString()];
-          if (c == null) return r;
-          return <String, dynamic>{
-            ...r,
-            if (_field(r, ['company_name']) == null) 'company_name': c['name'],
-            if (_field(r, ['company_register_number']) == null)
-              'company_register_number':
-                  c['register_number'] ?? c['registerNumber'],
-            if (_field(r, ['contact_name']) == null)
-              'contact_name': c['contact_name'],
-          };
-        })
-        .map(
-          (r) => _Dispatch(
-            r,
-            const {'true', '1'}.contains(
-                  r['is_internal_transfer']?.toString().toLowerCase(),
-                ) ||
-                _destinationBranch(r, widget.branches) != null,
-          ),
-        )
-        .toList();
-  }
-
   Future<void> load() => perform(() async {
     issue = null;
     try {
@@ -316,7 +322,12 @@ class _FinancePageState extends State<_FinancePage> {
         throw const FormatException('Салбар сонгож дахин нэвтэрнэ үү.');
       final source = await _openRegister(widget.actor, widget.directory);
       final snapshot = await source.read();
-      final rows = await fetch();
+      final rows = await _salesDispatches(
+        widget.api,
+        widget.companies,
+        widget.branches,
+        branch: widget.branch,
+      );
       final payments = _InvoicePayments(
         [
           for (final d in rows)
@@ -1110,99 +1121,15 @@ class _FinancePageState extends State<_FinancePage> {
     ]);
   }
 
-  Widget customersView() {
-    final groups = <String, List<RecordRow>>{};
-    for (final row in orders) {
-      final key = _field(row, ['company_id', 'companyId']);
-      final reg = _field(row, ['company_register_number']);
-      groups
-          .putIfAbsent(
-            key != null
-                ? 'id:$key'
-                : reg != null
-                ? 'reg:$reg'
-                : orderKey(row),
-            () => [],
-          )
-          .add(row);
-    }
-    final customers = groups.values
-        .where((rows) => rows.any((r) => matches(r, query)))
-        .toList();
-    int open(List<RecordRow> rows) => rows.fold(0, (sum, r) {
-      final payment = status(r);
-      return sum +
-          (payment.remaining ??
-              (payment.state == PaymentState.unpaid ? invoiceTotal(r) : 0) ??
-              0);
-    });
-    customers.sort((a, b) => open(b).compareTo(open(a)));
-    final all = customers.expand((rows) => rows).toList();
-    return Column(
-      children: [
-        panel([
-          Text(
-            '${customers.length} харилцагч   ·   ${all.length} баримт   ·   Мэдэгдэж буй үлдэгдэл ${_mnt(open(all))}',
-            style: const TextStyle(fontWeight: FontWeight.bold, color: green),
-          ),
-          const Text(
-            'Худалдан авагч бүрийн хүргэгдсэн борлуулалт, зээл, төлбөрийн үлдэгдэл. Тулгаагүй дүнг үлдэгдэлд оруулаагүй.',
-            style: TextStyle(color: muted),
-          ),
-        ]),
-        Expanded(
-          child: ListView.builder(
-            itemCount: customers.length,
-            itemBuilder: (ctx, i) {
-              final rows = customers[i], r = rows.first;
-              final total = rows.fold<int>(
-                0,
-                (s, e) => s + (invoiceTotal(e) ?? 0),
-              );
-              final unknown = rows
-                  .where(
-                    (e) =>
-                        status(e).state == PaymentState.unknown ||
-                        (status(e).state == PaymentState.partial &&
-                            status(e).remaining == null),
-                  )
-                  .length;
-              final buyer = _field(r, ['company_id', 'companyId']);
-              return Card(
-                child: ExpansionTile(
-                  key: ObjectKey(r),
-                  title: Text(
-                    "${r['company_name'] ?? '—'} · ${r['company_register_number'] ?? ''}",
-                  ),
-                  subtitle: Text(
-                    '${rows.length} баримт · Худалдан авалт ${_mnt(total)} · Үлдэгдэл ${_mnt(open(rows))} · Тулгах $unknown · Зээл ${rows.where((e) => e['is_loan'] == true).length}',
-                  ),
-                  children: [
-                    if (buyer != null)
-                      TextButton.icon(
-                        onPressed: () => widget.onCustomer(buyer),
-                        icon: const Icon(Icons.shopping_cart_outlined),
-                        label: const Text('Энэ харилцагчид борлуулах'),
-                      ),
-                    for (final item in rows)
-                      ListTile(
-                        title: Text(
-                          "${item['invoice_number']} · ${_mnt(invoiceTotal(item))}",
-                        ),
-                        subtitle: Text(
-                          "${_displayApiDate(item['invoice_date'])}  ·  ${status(item).state.label}  ·  Үлдэгдэл ${_mnt(status(item).remaining)}",
-                        ),
-                        onTap: () => showInvoice(item),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
+  Widget customersView() => _CustomerAccounts(
+    sales: orders,
+    companies: widget.companies,
+    register: book,
+    paymentFor: status,
+    query: query,
+    onCustomer: widget.onCustomer,
+    onInvoice: showInvoice,
+  );
 
   final actual = <String, String>{};
   String closingNote = '';
@@ -1361,7 +1288,7 @@ class _FinancePageState extends State<_FinancePage> {
   Widget build(BuildContext context) => Column(
     children: [
       _TopBar(
-        title: tab.label,
+        title: tab == _FinanceTab.customers ? 'Харилцагчийн данс' : tab.label,
         subtitle:
             "${widget.branchName} · ${offline
                 ? 'Холболтгүй'
@@ -1430,6 +1357,8 @@ class _FinancePageState extends State<_FinancePage> {
                       prefixIcon: const Icon(Icons.search),
                       hintText: tab == _FinanceTab.bank
                           ? 'Гүйлгээний утга, шилжүүлэгчээр хайх'
+                          : tab == _FinanceTab.customers
+                          ? 'Нэр, утас, регистр, баримтын дугаараар хайх'
                           : 'Баримтын №, байгууллага, регистрээр хайх',
                     ),
                   ),

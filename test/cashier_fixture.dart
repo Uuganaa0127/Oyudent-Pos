@@ -15,6 +15,7 @@ Future<void> withCashier(
   List<Map<String, dynamic>> extraStock = const [],
   List<Map<String, dynamic>> orders = const [],
   bool Function(String id, String status)? onChangeStatus,
+  DateTime Function()? reportClock,
 }) async {
   final dir = Directory.systemTemp.createTempSync('oyudent-cashier-test');
   addTearDown(() => dir.deleteSync(recursive: true));
@@ -26,6 +27,7 @@ Future<void> withCashier(
             initialToken: 'fixture',
             accountId: 'cashier',
             draftDirectory: dir,
+            reportClock: reportClock ?? () => DateTime.utc(2026, 12, 27, 1),
           ),
         ),
       );

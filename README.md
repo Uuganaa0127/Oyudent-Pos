@@ -8,6 +8,14 @@ The POS handles sales, outgoing invoices, customers, loans, bank reconciliation 
 
 Use [Oyudent Warehouse 2](https://github.com/Uuganaa0127/Oyudent-Warehouse-2) for catalogue management, receiving and reference data. It is maintained separately.
 
+## Daily reports
+
+Open **Өдрийн тайлан** in the sidebar. The signed-in POS checks for due reports every minute and saves at 18:00 Ulaanbaatar time. If the computer is off or POS is closed, the next sign-in catches up from the first enabled day for that cashier. Turning the switch off skips new scheduled days until enabled again. **Одоо хадгалах** refreshes today's file immediately. A manual save before 18:00 leaves the scheduled run in place.
+
+On the main PC, reports stay in `%LOCALAPPDATA%\Oyudent POS\Daily reports` by default. The files include customer names, invoice numbers, item lines and financial amounts. Limit access to authorized staff. To collect files from other registers, use a dedicated Windows shared folder with restricted write access. On each sending register, use **Хуваалцсан хавтас сонгох** and confirm that destination. The POS never changes Windows sharing permissions. A disconnected register keeps a local copy and retries automatically. Changing the destination leaves older days on the original computer.
+
+Each JSON file represents one date and register account. Amounts are hundredths of MNT. Invoice totals cover delivered sales across branches visible to that account. Pending orders, returns, transfers and unknown balances are separate. Payment receipts use the payment date. Loan balances and invoice status reflect the time of generation, including during catch-up. Multiple cashiers can see the same server invoices or share a payment register, so do not sum report files across terminals. Use branch and invoice IDs for sales and receipt IDs for collections.
+
 ## Run
 
 ```sh

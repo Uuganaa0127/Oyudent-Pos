@@ -105,6 +105,7 @@ void main() {
           MaterialApp(
             home: PosShell(
               draftDirectory: drafts,
+              reportClock: () => DateTime.utc(2026, 12, 27, 1),
               initialToken: 'fixture',
               accountId: 'checkout-test-fixture',
             ),
@@ -170,8 +171,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Дуусах хугацаа: 2028-04'), findsOneWidget);
         final savedDraft = jsonDecode(
-          drafts
-              .listSync(recursive: true)
+          Directory('${drafts.path}/drafts')
+              .listSync()
               .whereType<File>()
               .single
               .readAsStringSync(),

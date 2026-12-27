@@ -3,54 +3,195 @@ part of '../main.dart';
 // Commands and shortcuts are scoped to the live sales screen. Dialogs use
 // their own focus route and a shortcut never triggers printing or posting.
 extension _RegisterView on _PosShellState {
-  Widget _branchPicker(double width) => SizedBox(
-    width: width,
-    child: _ReferenceDropdown(
-      key: ValueKey('$selectedBranchId:$branchPickerRevision'),
-      initialValue: selectedBranchId,
-      hint: _t('Салбар', 'Branch'),
-      style: const TextStyle(
-        fontFamily: 'Segoe UI',
-        color: ink,
-        fontSize: 13,
-        fontWeight: FontWeight.w600,
-      ),
-      dropdownColor: panelColor,
-      decoration: const InputDecoration(
-        isDense: true,
-        prefixIcon: Icon(Icons.storefront_outlined, size: 18, color: green),
-        prefixIconConstraints: BoxConstraints.tightFor(width: 34, height: 32),
-        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      ),
-      items: apiBranches
-          .map(
-            (branch) => DropdownMenuItem(
-              value: branch['id']?.toString(),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  [
-                    _refName(branch),
-                    if (SalesWarehouse.forBranch(branch) case final location?)
-                      location.label,
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+  Widget _branchPicker({bool drawer = false, bool compact = false}) {
+    final location = _salesLocation?.label;
+    final enabled =
+        !apiBusy &&
+        !checkoutBusy &&
+        printedOrder == null &&
+        apiBranches.isNotEmpty;
+    final name = currentBranch == null
+        ? _t('Салбар', 'Branch')
+        : currentWarehouse;
+    final caption = printedOrder != null
+        ? _t(
+            'Хэвлэсэн баримтын төлөв шалгана уу.',
+            'Check printed receipt status first.',
+          )
+        : _t('Салбар солих', 'Switch branch');
+    final accent = compact ? _checkoutGreen : _mint;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: caption,
+      child: Tooltip(
+        excludeFromSemantics: true,
+        message: [caption, name, ?location].join(' · '),
+        child: Material(
+          color: compact ? inputSurface : _salesTint.withValues(alpha: .10),
+          shape: RoundedRectangleBorder(
+            side: BorderSide(
+              color: compact ? lineColor : _salesTint.withValues(alpha: .32),
+            ),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey(compact ? 'toolbar-branch' : 'menu-branch'),
+            onTap: !enabled
+                ? null
+                : () {
+                    if (drawer) Navigator.pop(context);
+                    _chooseBranch();
+                  },
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 9,
+                vertical: compact ? 5 : 11,
+              ),
+              child: Row(
+                children: [
+                  if (apiBusy)
+                    SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: accent,
+                      ),
+                    )
+                  else
+                    Icon(
+                      currentBranch == null
+                          ? Icons.storefront_outlined
+                          : Icons.check_circle_rounded,
+                      size: 17,
+                      color: currentBranch == null ? muted : accent,
+                    ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: compact ? ink : Colors.white,
+                            fontSize: 14,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (location != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            location,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: compact ? muted : _railMuted,
+                              fontSize: 12,
+                              height: 1.2,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.expand_more_rounded,
+                    color: compact ? muted : _salesTint,
+                    size: 20,
+                  ),
+                ],
               ),
             ),
-          )
-          .toList(),
-      onChanged: apiBusy || checkoutBusy ? null : _selectApiBranch,
-    ),
-  );
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseBranch() async {
+    final target = await showDialog<StockRow>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        backgroundColor: panelColor,
+        insetPadding: const EdgeInsets.all(16),
+        titlePadding: const EdgeInsets.fromLTRB(22, 14, 12, 4),
+        contentPadding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+        title: Row(
+          children: [
+            Expanded(child: Text(_t('Салбар сонгох', 'Select branch'))),
+            IconButton(
+              tooltip: _t('Хаах', 'Close'),
+              onPressed: () => Navigator.pop(dialog),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+        children: [
+          for (final branch in apiBranches) _branchOption(dialog, branch),
+        ],
+      ),
+    );
+    if (mounted && target != null) await _selectApiBranch(target);
+  }
+
+  Widget _branchOption(BuildContext dialog, StockRow branch) {
+    final id = branch['id'].toString();
+    final active = id == selectedBranchId;
+    final location = SalesWarehouse.forBranch(branch)?.label;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: BorderSide(color: active ? green : lineColor),
+    );
+    return Container(
+      width: 380,
+      margin: const EdgeInsets.symmetric(vertical: 5),
+      child: Material(
+        shape: shape,
+        color: active ? activeSurface : panelColor,
+        child: ListTile(
+          key: ValueKey('branch-option-$id'),
+          selected: active,
+          autofocus: active,
+          selectedColor: green,
+          shape: shape,
+          leading: const Icon(Icons.storefront_outlined),
+          title: Text(
+            _refName(branch),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: location == null
+              ? null
+              : Text(_t('Агуулах · $location', 'Warehouse · $location')),
+          trailing: Icon(
+            active ? Icons.check_circle_rounded : Icons.chevron_right,
+          ),
+          onTap: () => Navigator.pop(dialog, branch),
+        ),
+      ),
+    );
+  }
 
   Widget _registerToolbar(double width, {bool compact = false}) {
     final stock = lowStockProducts.length;
     return Row(
       children: [
-        if (width > 540)
+        if (compact)
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: _branchPicker(compact: true),
+              ),
+            ),
+          )
+        else
           Expanded(
             child: Text(
               _t('Борлуулалт', 'Point of sale'),
@@ -62,7 +203,6 @@ extension _RegisterView on _PosShellState {
               ),
             ),
           ),
-        if (width <= 540) const Spacer(),
         if (stock > 0 && width > 435)
           Tooltip(
             message: _t('Үлдэгдэл багатай бараа', 'Low stock'),
@@ -108,14 +248,6 @@ extension _RegisterView on _PosShellState {
             icon: const Icon(Icons.download),
             tooltip: 'Шинэ хувилбар татах',
             onPressed: () => _showPosUpdate(context, release: availableUpdate),
-          ),
-        if (apiBranches.isNotEmpty)
-          _branchPicker(
-            width > 850
-                ? 225
-                : width > 765
-                ? 191
-                : (width * .32).clamp(105, 180).toDouble(),
           ),
         if (compact && width > 470) ...[
           const SizedBox(width: 12),

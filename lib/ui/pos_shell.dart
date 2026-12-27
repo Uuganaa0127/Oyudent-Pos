@@ -8,11 +8,13 @@ class PosShell extends StatefulWidget {
   final LoanAccess? loanAccess;
   final String? accountId;
   final Directory? draftDirectory;
+  final DateTime Function() reportClock;
   const PosShell({
     super.key,
     this.accountId,
     this.loanAccess,
     this.draftDirectory,
+    this.reportClock = DateTime.now,
     required this.initialToken,
     this.userName = 'Оюудентийн хэрэглэгч',
   });
@@ -21,6 +23,8 @@ class PosShell extends StatefulWidget {
 }
 
 class _PosShellState extends State<PosShell> {
+  DailyAgent? _daily;
+  Timer? _dailyTimer;
   bool _mongolian = true;
   bool _showCompactOrder = false;
 
@@ -160,7 +164,6 @@ class _PosShellState extends State<PosShell> {
   bool apiBusy = false;
   late String apiToken = widget.initialToken;
   String? selectedBranchId;
-  int branchPickerRevision = 0;
   String? selectedApiCompanyId;
   List<Map<String, dynamic>> apiBranches = [];
   List<Map<String, dynamic>> apiCompanies = [];
@@ -366,6 +369,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<void> _connectApi(String token) async {
+    _stopDaily();
     draftReady = false;
     setState(() {
       _clearCart();
@@ -396,7 +400,11 @@ class _PosShellState extends State<PosShell> {
         _api.get('/product/list?no_paginate=1&sort=-created_at,-id'),
       ]);
       apiCompanies = _asMapList(responses[0]['data']);
-      apiBranches = _asMapList(responses[1]['data']);
+      final seen = <String>{};
+      apiBranches = _asMapList(responses[1]['data']).where((branch) {
+        final id = _field(branch, ['id']);
+        return id != null && seen.add(id);
+      }).toList();
       apiCategories = _asMapList(responses[2]['data']);
       apiCatalog = _asMapList(responses[3]);
       selectedApiCompanyId ??= apiCompanies.isEmpty
@@ -407,8 +415,12 @@ class _PosShellState extends State<PosShell> {
           : apiBranches.first['id']?.toString();
       selectedCategory = 'Бүх бараа';
       if (selectedBranchId != null) {
+        if (mounted) _startDaily();
         await _loadApiStock();
-        if (mounted) await _offerDraft();
+        if (mounted) {
+          setState(() => apiBusy = false);
+          await _offerDraft();
+        }
       }
       if (mounted) setState(() {});
     } catch (error) {
@@ -459,6 +471,7 @@ class _PosShellState extends State<PosShell> {
   );
 
   void _signOut() {
+    _stopDaily();
     _saveDraft();
     draftReady = false;
     apiToken = '';
@@ -476,75 +489,101 @@ class _PosShellState extends State<PosShell> {
 
   SalesWarehouse? get _salesLocation => SalesWarehouse.forBranch(currentBranch);
 
+  Future<List<Product>> _stockFor(String id, SalesWarehouse? location) async {
+    final stock = await _saleStock(_api, id, location);
+    return _mergeWarehouseStock(
+      apiCatalog,
+      stock,
+      includeCatalogOnly: location == null,
+    );
+  }
+
   Future<void> _loadApiStock() async {
     final branch = selectedBranchId;
     if (branch == null) return;
-    final stock = await _saleStock(_api, branch, _salesLocation);
+    final next = await _stockFor(branch, _salesLocation);
     if (branch != selectedBranchId || !mounted) return;
-    apiProducts = _mergeWarehouseStock(
-      apiCatalog,
-      stock,
-      includeCatalogOnly: _salesLocation == null,
-    );
+    apiProducts = next;
     _clearCart();
   }
 
-  Future<void> _selectApiBranch(String? id) async {
-    if (id == null || id == selectedBranchId || apiBusy) return;
-    final previousBranchId = selectedBranchId;
-    if (count > 0) {
-      final clearCurrentOrder = await showDialog<bool>(
+  Future<void> _selectApiBranch(StockRow target) async {
+    final id = target['id']?.toString();
+    if (id == null ||
+        id == selectedBranchId ||
+        apiBusy ||
+        checkoutBusy ||
+        printedOrder != null)
+      return;
+    final previousBranch = selectedBranchId;
+    final user = activeDraftUser;
+    if (cart.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Салбар солих уу?'),
-          content: const Text(
-            'Өөр агуулахын бараа холилдохоос сэргийлж одоогийн захиалгыг цэвэрлэнэ.',
+          title: Text(_t('Салбар солих уу?', 'Switch branch?')),
+          content: Text(
+            _t(
+              '$currentWarehouse салбарын захиалгыг ноорогт хадгална. ${_refName(target)} салбарт тусдаа захиалга нээгдэнэ.',
+              'Save this order as a draft for $currentWarehouse and open a separate order for ${_refName(target)}.',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Захиалгаа үргэлжлүүлэх'),
+              child: Text(_t('Захиалгаа үргэлжлүүлэх', 'Keep order')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Салбар солих'),
+              child: Text(_t('Салбар солих', 'Switch branch')),
             ),
           ],
         ),
       );
-      if (clearCurrentOrder != true || !mounted) {
-        if (mounted) setState(() => branchPickerRevision++);
-        return;
-      }
+      if (!mounted || confirmed != true) return;
     }
-    _saveDraft();
-    draftReady = false;
-    setState(() {
-      selectedBranchId = id;
-      apiBusy = true;
-    });
+
+    // Keep the live branch, stock and draft together until the new stock
+    // is ready. A failed fetch or draft write must leave the order usable.
+    setState(() => apiBusy = true);
     try {
-      await _loadApiStock();
-      noteController.clear();
+      final next = await _stockFor(id, SalesWarehouse.forBranch(target));
+      if (!mounted ||
+          previousBranch != selectedBranchId ||
+          user != activeDraftUser ||
+          checkoutBusy ||
+          printedOrder != null)
+        return;
+      if (cart.isNotEmpty) _saveDraft(strict: true);
+      draftReady = false;
+      _clearCart();
+      selectedBranchId = id;
+      apiProducts = next;
+      selectedApiCompanyId = null;
+      selectedCategory = 'Бүх бараа';
+      _showCompactOrder = false;
+      withVat = true;
+      invoiceDocument = false;
       invoiceDate = DateTime.now();
-      if (mounted) await _offerDraft();
+      vatAccountController.clear();
+      noVatAccountController.clear();
+      noteController.clear();
+      apiBusy = false;
+      _resetSaleSearch();
+      await _offerDraft();
     } catch (error) {
       if (mounted) {
-        setState(() {
-          selectedBranchId = previousBranchId;
-          draftReady = true;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Салбарын мэдээллийг ачаалж чадсангүй: $error'),
+        _notice(
+          context,
+          _t(
+            'Салбар сольж чадсангүй: $error',
+            'Could not switch branch: $error',
           ),
+          failed: true,
         );
       }
-    }
-    if (mounted) {
-      setState(() {
-        apiBusy = false;
-      });
+    } finally {
+      if (mounted) setState(() => apiBusy = false);
     }
   }
 
@@ -858,17 +897,6 @@ class _PosShellState extends State<PosShell> {
     );
   }
 
-  List<_ProductGroup> get visibleGroups {
-    final query = searchQuery.toLowerCase();
-    return productGroups.where((group) {
-      final p = group.product;
-      return (selectedCategory == 'Бүх бараа' ||
-              p.categoryCode == selectedCategory ||
-              p.categoryName.toLowerCase() == selectedCategory.toLowerCase()) &&
-          group.matches(query);
-    }).toList();
-  }
-
   Future<void> _chooseSaleLine(_ProductGroup group) async {
     if (apiBusy) return;
     final options = group.choices(searchQuery.toLowerCase());
@@ -908,6 +936,7 @@ class _PosShellState extends State<PosShell> {
 
   @override
   void dispose() {
+    _stopDaily();
     scanTimer?.cancel();
     _searchDebounce?.cancel();
     scanFocus.dispose();
@@ -934,15 +963,16 @@ class _PosShellState extends State<PosShell> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 20, 12, 20),
-              child: _Brand(onDark: true),
+            Padding(
+              padding: MediaQuery.sizeOf(context).height < 760
+                  ? const EdgeInsets.fromLTRB(16, 12, 12, 12)
+                  : const EdgeInsets.fromLTRB(16, 20, 12, 20),
+              child: const _Brand(onDark: true),
             ),
-            if (drawer || page != _PosPage.sales)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-                child: _branchPicker(double.infinity),
-              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+              child: _branchPicker(drawer: drawer),
+            ),
             const Padding(
               padding: EdgeInsets.fromLTRB(19, 6, 0, 12),
               child: Text(
@@ -1022,11 +1052,21 @@ class _PosShellState extends State<PosShell> {
             ),
 
             const Divider(color: Color(0x353D6478), height: 1),
+            _NavItem(
+              tint: _financeTint,
+              icon: Icons.schedule_send_outlined,
+              label: _t('Өдрийн тайлан', 'Daily report'),
+              selected: false,
+              onTap: () {
+                if (drawer) Navigator.pop(context);
+                _openDailyAgent();
+              },
+            ),
             _profileMenu(
               child: Padding(
-                padding: const EdgeInsets.symmetric(
+                padding: EdgeInsets.symmetric(
                   horizontal: 15,
-                  vertical: 18,
+                  vertical: MediaQuery.sizeOf(context).height < 760 ? 10 : 18,
                 ),
                 child: Row(
                   children: [
@@ -1081,6 +1121,7 @@ class _PosShellState extends State<PosShell> {
   void _switchLanguage() => setState(() => _mongolian = !_mongolian);
   bool get _canReview =>
       isApiConnected &&
+      selectedApiCompanyId != null &&
       count > 0 &&
       !apiBusy &&
       !checkoutBusy &&
@@ -1116,7 +1157,7 @@ class _PosShellState extends State<PosShell> {
     final compact = MediaQuery.sizeOf(context).width < 1060;
     final lowStock = lowStockProducts;
     return AbsorbPointer(
-      absorbing: checkoutBusy,
+      absorbing: checkoutBusy || apiBusy,
       child: Scaffold(
         drawer: compact
             ? Drawer(
@@ -1138,7 +1179,16 @@ class _PosShellState extends State<PosShell> {
                               _registerToolbar(size.maxWidth, compact: true),
                         ),
                       )
-                    : const _Brand(),
+                    : Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: Row(
+                          children: [
+                            if (MediaQuery.sizeOf(context).width >= 480)
+                              const Expanded(child: _Brand()),
+                            Flexible(child: _branchPicker(compact: true)),
+                          ],
+                        ),
+                      ),
               )
             : null,
         body: Row(
@@ -1192,7 +1242,8 @@ class _PosShellState extends State<PosShell> {
                         onCustomer: _sellTo,
                       ),
                       _PosPage.invoices => ZarlagaInvoicePage(
-                        key: ValueKey(activeDraftUser),
+                        key: ValueKey((activeDraftUser, selectedBranchId)),
+                        branchId: selectedBranchId,
                         accountId: activeDraftUser,
                         directory: widget.draftDirectory,
                         apiToken: apiToken,
@@ -1322,7 +1373,13 @@ class _PosShellState extends State<PosShell> {
   }
 
   Widget _salesCatalog() {
-    final visible = visibleGroups;
+    final categories = _SaleCatalog(
+      options: categoryOptions,
+      groups: productGroups,
+      query: searchQuery,
+      selected: selectedCategory,
+    );
+    final visible = categories.visible;
     final ordered = {for (final e in cart.entries) products[e.key]: e.value};
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
@@ -1413,38 +1470,10 @@ class _PosShellState extends State<PosShell> {
               ),
             ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(child: _categoryChips()),
-              if (categoryOptions.length > 1)
-                PopupMenuButton<String>(
-                  tooltip: _t('Ангилал сонгох', 'Select category'),
-                  icon: const Icon(Icons.tune_rounded, size: 19, color: muted),
-                  onSelected: (value) =>
-                      setState(() => selectedCategory = value),
-                  itemBuilder: (_) => [
-                    for (final option in categoryOptions)
-                      CheckedPopupMenuItem(
-                        value: option.key,
-                        checked: option.key == selectedCategory,
-                        child: Text(
-                          option.key == 'Бүх бараа'
-                              ? _t('Бүх бараа', 'All items')
-                              : option.value,
-                        ),
-                      ),
-                  ],
-                ),
-              const SizedBox(width: 8),
-              Text(
-                _t('${visible.length} бараа', '${visible.length} products'),
-                style: const TextStyle(
-                  color: muted,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+          _SaleCategories(
+            catalog: categories,
+            translate: _t,
+            onChanged: (key) => setState(() => selectedCategory = key),
           ),
           const SizedBox(height: 10),
           Expanded(
@@ -1608,26 +1637,6 @@ class _PosShellState extends State<PosShell> {
     if (!mounted || confirmed != true || apiBusy) return;
     _editCart(_clearCart);
   }
-
-  Widget _categoryChips() => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      children: categoryOptions
-          .map(
-            (option) => Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: _CategoryChip(
-                label: option.key == 'Бүх бараа'
-                    ? _t('Бүх бараа', 'All items')
-                    : option.value,
-                active: selectedCategory == option.key,
-                onTap: () => setState(() => selectedCategory = option.key),
-              ),
-            ),
-          )
-          .toList(),
-    ),
-  );
 
   Widget _cartContents() {
     if (cart.isEmpty)

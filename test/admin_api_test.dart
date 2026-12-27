@@ -222,6 +222,7 @@ void main() {
                 initialToken: 'fixture',
                 accountId: 'demo',
                 draftDirectory: dir,
+                reportClock: () => DateTime.utc(2026, 12, 27, 1),
                 loanAccess: LoanAccess({
                   'roles': ['SUPER_ADMIN'],
                 }),
@@ -310,6 +311,7 @@ void main() {
                 initialToken: 'fixture',
                 accountId: 'demo',
                 draftDirectory: dir,
+                reportClock: () => DateTime.utc(2026, 12, 27, 1),
                 loanAccess: access,
               ),
             ),

@@ -107,6 +107,7 @@ void main() {
               accountId: account,
               initialToken: 'fixture',
               draftDirectory: dir,
+              reportClock: () => DateTime.utc(2026, 12, 27, 1),
             ),
           ),
         );

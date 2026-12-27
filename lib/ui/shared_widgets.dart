@@ -115,12 +115,14 @@ class _NavSection extends StatelessWidget {
   final Color tint;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 13, 16, 6),
+    padding: MediaQuery.sizeOf(context).height < 760
+        ? const EdgeInsets.fromLTRB(18, 6, 16, 3)
+        : const EdgeInsets.fromLTRB(18, 13, 16, 6),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Divider(height: 1, color: Color(0xFF324664)),
-        const SizedBox(height: 11),
+        SizedBox(height: MediaQuery.sizeOf(context).height < 760 ? 6 : 11),
         Text(
           label,
           style: TextStyle(
@@ -158,7 +160,7 @@ class _NavItem extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: SizedBox(
-          height: 46,
+          height: MediaQuery.sizeOf(context).height < 760 ? 38 : 46,
           child: Row(
             children: [
               Container(
@@ -306,33 +308,6 @@ class _ConnectionPill extends StatelessWidget {
   );
 }
 
-class _CategoryChip extends StatelessWidget {
-  final String label;
-  final bool active;
-  final VoidCallback? onTap;
-  const _CategoryChip({required this.label, this.active = false, this.onTap});
-  @override
-  Widget build(BuildContext context) => Material(
-    color: active ? green : panelColor,
-    borderRadius: BorderRadius.circular(7),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? deepSpace : muted,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 class _VatChoice extends StatelessWidget {
   final String label;
   final bool selected;
@@ -362,55 +337,6 @@ class _VatChoice extends StatelessWidget {
       ),
     ),
   );
-}
-
-// API lists may repeat IDs or change while a picker is on screen.
-class _ReferenceDropdown extends StatelessWidget {
-  final String? initialValue, hint;
-  final List<DropdownMenuItem<String>> items;
-  final ValueChanged<String?>? onChanged;
-  final InputDecoration decoration;
-  final Color? dropdownColor;
-  final TextStyle? style;
-
-  const _ReferenceDropdown({
-    super.key,
-    required this.initialValue,
-    required this.items,
-    required this.onChanged,
-    required this.decoration,
-    this.hint,
-    this.dropdownColor,
-    this.style,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final ids = <String>{};
-    final choices = items.where((item) {
-      final id = item.value;
-      return id != null && id.trim().isNotEmpty && ids.add(id);
-    }).toList();
-    final selected = ids.contains(initialValue) ? initialValue : null;
-    return InputDecorator(
-      decoration: decoration,
-      isEmpty: selected == null,
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: selected,
-          hint: hint == null
-              ? null
-              : Text(hint!, overflow: TextOverflow.ellipsis),
-          items: choices,
-          onChanged: onChanged,
-          isExpanded: true,
-          isDense: true,
-          dropdownColor: dropdownColor,
-          style: style,
-        ),
-      ),
-    );
-  }
 }
 
 void _notice(BuildContext context, String message, {bool failed = false}) {
