@@ -37,6 +37,10 @@ import 'services/loan_pdf_stub.dart'
     if (dart.library.io) 'services/loan_pdf.dart';
 import 'services/loan_overview.dart';
 import 'services/local_loan_ai.dart';
+import 'services/social_ai.dart';
+import 'services/social_catalog.dart';
+import 'services/social_examples.dart';
+import 'services/social_gguf.dart';
 import 'services/sales_warehouse.dart';
 import 'services/loan_api.dart';
 
@@ -52,6 +56,8 @@ part 'ui/design_tokens.dart';
 part 'ui/identity.dart';
 part 'ui/login_page.dart';
 part 'ui/pos_shell.dart';
+part 'ui/social_replies.dart';
+part 'ui/social_stock.dart';
 part 'ui/register.dart';
 part 'ui/customer_accounts.dart';
 part 'ui/sale_categories.dart';

@@ -8,6 +8,18 @@ The POS handles sales, outgoing invoices, customers, loans, bank reconciliation 
 
 Use [Oyudent Warehouse 2](https://github.com/Uuganaa0127/Oyudent-Warehouse-2) for catalogue management, receiving and reference data. It is maintained separately.
 
+## Social replies
+
+Open **AI хариу**. Paste a Messenger, Instagram or Facebook message in **Шинэ зурвас** and choose **Хариу бэлдэх**. Check the variant, available quantity and unit price. Edit the draft, check **Хариугаа нягталсан**, then choose **Хариу хуулах** to paste it back into your chat. Editing the draft resets the review. There is no automatic inbox access, sending or order creation.
+
+Each real draft reads the selected branch’s current sales stock. The assistant skips expired lots and omits prices if lots disagree. Check VAT and discounts at checkout. Alternatives require matching variants, enough stock and a narrow comparison group. Staff should verify suitability. **Жишээ чат · 6** uses fictional messages and inventory separately and has no copy button.
+
+The local model helps classify the inquiry and choose a possible product and follow-up. POS checks the match and writes the reply using catalog facts. The model receives the pasted text and up to 12 candidate product identities. The POS keeps messages in memory while this page is open. Leaving it or switching branches clears the draft. Only the model preferences are saved for the cashier.
+
+- Choose an installed local Ollama chat model from **Дотоод AI**. The POS connects only to `127.0.0.1:11434`, checks model metadata and rejects remote models.
+- On Windows with the supported Unsloth llama.cpp runtime, choose **GGUF файл сонгох** to use a trusted local model directly. Portable builds can supply its absolute path in `data/social-model.txt` beside the app data. No model weights are distributed.
+- Switch AI off to use catalog rules alone. When inference fails the screen identifies a rules-based draft. If the branch inventory cannot be read, no real draft is generated.
+
 ## Daily reports
 
 Open **Өдрийн тайлан** in the sidebar. The signed-in POS checks for due reports every minute and saves at 18:00 Ulaanbaatar time. If the computer is off or POS is closed, the next sign-in catches up from the first enabled day for that cashier. Turning the switch off skips new scheduled days until enabled again. **Одоо хадгалах** refreshes today's file immediately. A manual save before 18:00 leaves the scheduled run in place.

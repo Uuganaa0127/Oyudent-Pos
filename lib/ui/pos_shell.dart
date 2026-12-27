@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-enum _PosPage { sales, invoices, loans, finance }
+enum _PosPage { sales, invoices, loans, finance, social }
 
 class PosShell extends StatefulWidget {
   final String initialToken;
@@ -1003,6 +1003,12 @@ class _PosShellState extends State<PosShell> {
                     selected: page == _PosPage.invoices,
                     onTap: () => selectPage(_PosPage.invoices),
                   ),
+                  _NavItem(
+                    icon: Icons.forum_outlined,
+                    label: _t('AI хариу', 'AI replies'),
+                    selected: page == _PosPage.social,
+                    onTap: () => selectPage(_PosPage.social),
+                  ),
                   _NavSection(
                     _t('ХАРИЛЦАГЧ БА ЗЭЭЛ', 'CUSTOMERS & LOANS'),
                     _customerTint,
@@ -1226,6 +1232,21 @@ class _PosShellState extends State<PosShell> {
                           },
                         },
                         child: _salesPage(),
+                      ),
+                      _PosPage.social => _SocialReplies(
+                        key: ValueKey((activeDraftUser, selectedBranchId)),
+                        mn: _mongolian,
+                        branch: currentWarehouse,
+                        location: _salesLocation,
+                        settings: activeDraftUser == null
+                            ? null
+                            : _posFile('social-settings', [
+                                activeDraftUser!,
+                              ], directory: widget.draftDirectory),
+                        loadStock: selectedBranchId == null || !isApiConnected
+                            ? null
+                            : () =>
+                                  _stockFor(selectedBranchId!, _salesLocation),
                       ),
                       _PosPage.finance => _FinancePage(
                         key: ValueKey((
