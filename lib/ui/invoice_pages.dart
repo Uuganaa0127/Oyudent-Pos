@@ -156,6 +156,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         barrierDismissible: false,
         builder: (_) => _OrderDetails(
           api: api,
+          branches: widget.branches,
           id: id,
           order: data,
           printSummary: order,

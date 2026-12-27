@@ -1,10 +1,9 @@
 part of '../main.dart';
 
 class _InvoiceDownload extends StatefulWidget {
-  const _InvoiceDownload(this.api, this.invoice, {this.incoming = false});
+  const _InvoiceDownload(this.api, this.invoice);
   final OyudentApi api;
   final Map<String, dynamic> invoice;
-  final bool incoming;
   @override
   State<_InvoiceDownload> createState() => _InvoiceDownloadState();
 }
@@ -14,19 +13,11 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
   Future<void> download() async {
     final invoice = widget.invoice;
     final id = invoice['id'].toString();
-    final incoming = widget.incoming;
     setState(() => busy = true);
     try {
-      final detail = incoming ? null : await widget.api.orderDetails(id);
-      final raw = detail == null
-          ? await widget.api.get(
-              '/in-invoice/stock-detail/list?no_paginate=1&in_invoice_id=${Uri.encodeQueryComponent(id)}',
-            )
-          : detail['items'];
-      final lines = _asMapList(raw).map((row) {
-        final fields = incoming
-            ? _noDispatchFields
-            : _readDispatchNote(row['note']).fields;
+      final detail = await widget.api.orderDetails(id);
+      final lines = _asMapList(detail['items']).map((row) {
+        final fields = _readDispatchNote(row['note']).fields;
         return {
           ...row,
           'lot': fields.lot ?? _stockLot(row),
@@ -34,15 +25,10 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
           'variant': _receiptVariant(row),
         };
       }).toList();
-      final template = await rootBundle.load(
-        kIsWeb
-            ? 'packages/oyudent_pos/assets/invoice_template.xlsx'
-            : 'assets/invoice_template.xlsx',
-      );
+      final template = await rootBundle.load('assets/invoice_template.xlsx');
       final bytes = await compute(invoiceReport, (
         template: Uint8List.sublistView(template),
-        invoice: {...invoice, ...?detail},
-        incoming: incoming,
+        invoice: {...invoice, ...detail},
         lines: lines,
       ));
       if (!mounted) return;
@@ -50,7 +36,7 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
         invoice['invoice_number'] ?? invoice['invoiceNumber'] ?? id,
       );
       final path = await FilePicker.platform.saveFile(
-        fileName: "${incoming ? 'Orlogo' : 'Zarlaga'}-$number.xlsx",
+        fileName: 'Zarlaga-$number.xlsx',
         type: FileType.custom,
         allowedExtensions: ['xlsx'],
         bytes: bytes,
@@ -74,16 +60,10 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
             child: CircularProgressIndicator(strokeWidth: 2),
           )
         : const Icon(Icons.file_download_outlined);
-    return widget.incoming
-        ? IconButton(
-            tooltip: 'Орлогын Excel татах',
-            onPressed: enabled ? download : null,
-            icon: icon,
-          )
-        : TextButton.icon(
-            onPressed: enabled ? download : null,
-            icon: icon,
-            label: const Text('Excel татах'),
-          );
+    return TextButton.icon(
+      onPressed: enabled ? download : null,
+      icon: icon,
+      label: const Text('Excel татах'),
+    );
   }
 }

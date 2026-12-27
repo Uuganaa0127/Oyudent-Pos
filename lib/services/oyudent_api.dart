@@ -1,9 +1,7 @@
-import 'dart:typed_data';
 import 'dart:convert';
 
 import 'timed_http.dart';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 
 class OyudentApiException implements Exception {
@@ -96,84 +94,6 @@ class OyudentApi {
       throw const FormatException('Захиалгын мэдээлэл авах боломжгүй байна.');
     }
     return data;
-  }
-
-  Future<void> delete(String path) async {
-    _checked(
-      await http
-          .delete(Uri.parse('$baseUrl$path'), headers: _headers)
-          .timeout(const Duration(seconds: 30)),
-    );
-  }
-
-  Future<Map<String, dynamic>> uploadImage(
-    String path, {
-    required Map<String, String> fields,
-    required PlatformFile image,
-    String fieldName = 'image',
-  }) async {
-    if (token.isEmpty) throw Exception('Зураг оруулахын өмнө нэвтэрнэ үү.');
-    if (image.bytes == null)
-      throw Exception('${image.name} файлыг уншиж чадсангүй.');
-    return upload(path, fields: fields, files: {fieldName: image});
-  }
-
-  Future<Map<String, dynamic>> upload(
-    String path, {
-    required Map<String, PlatformFile> files,
-    Map<String, String> fields = const {},
-  }) async {
-    if (token.isEmpty) throw const FormatException('Дахин нэвтэрнэ үү.');
-    final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'))
-      ..headers['Authorization'] = 'Bearer $token'
-      ..headers['Accept'] = 'application/json'
-      ..fields.addAll(fields);
-    for (final entry in files.entries) {
-      final file = entry.value;
-      if (file.bytes == null || file.bytes!.isEmpty)
-        throw const FormatException('Файлыг уншиж чадсангүй.');
-      request.files.add(
-        http.MultipartFile.fromBytes(
-          entry.key,
-          file.bytes!,
-          filename: file.name,
-          contentType: switch (file.name.split('.').last.toLowerCase()) {
-            'xlsx' => http.MediaType(
-              'application',
-              'vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            ),
-            'zip' => http.MediaType('application', 'zip'),
-            'png' => http.MediaType('image', 'png'),
-            'jpeg' || 'jpg' => http.MediaType('image', 'jpeg'),
-            'webp' => http.MediaType('image', 'webp'),
-            _ => null,
-          },
-        ),
-      );
-    }
-    final response = await timedHttp(
-      'Файл илгээх',
-      const Duration(minutes: 3),
-      (client) async => http.Response.fromStream(await client.send(request)),
-    );
-    return _checked(response);
-  }
-
-  Future<Uint8List> productTemplate({bool images = false}) async {
-    final response = await timedHttp(
-      'Загвар татах',
-      const Duration(seconds: 60),
-      (client) => client.get(
-        Uri.https(
-          'admin.oyudent.com',
-          images ? '/images/product.zip' : '/images/product_bulk_template.xlsx',
-        ),
-      ),
-    );
-    final b = response.bodyBytes;
-    if (response.statusCode != 200 || b.length < 4 || b[0] != 80 || b[1] != 75)
-      throw const FormatException('Загвар татаж чадсангүй.');
-    return b;
   }
 
   Map<String, dynamic> _checked(http.Response response) {

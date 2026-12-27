@@ -888,6 +888,7 @@ class _FinancePageState extends State<_FinancePage> {
         context: context,
         builder: (_) => _OrderDetails(
           api: widget.api,
+          branches: widget.branches,
           id: id,
           order: data,
           printSummary: item,

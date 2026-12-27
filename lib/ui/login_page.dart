@@ -1,8 +1,7 @@
 part of '../main.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, this.warehouse = false});
-  final bool warehouse;
+  const LoginPage({super.key});
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
@@ -87,14 +86,12 @@ class _LoginPageState extends State<LoginPage> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => widget.warehouse
-              ? WarehouseHome(token: accessToken, userName: displayName)
-              : PosShell(
-                  initialToken: accessToken,
-                  userName: displayName,
-                  loanAccess: LoanAccess(userMap),
-                  accountId: (userMap['id'] ?? username).toString(),
-                ),
+          builder: (_) => PosShell(
+            initialToken: accessToken,
+            userName: displayName,
+            loanAccess: LoanAccess(userMap),
+            accountId: (userMap['id'] ?? username).toString(),
+          ),
         ),
       );
     } catch (error) {
@@ -123,12 +120,9 @@ class _LoginPageState extends State<LoginPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (!wide) ...[
-                  _Brand(label: widget.warehouse ? 'WAREHOUSE' : 'POS'),
-                  const SizedBox(height: 40),
-                ],
+                if (!wide) ...[const _Brand(), const SizedBox(height: 40)],
                 Text(
-                  widget.warehouse ? 'Агуулахад нэвтрэх' : 'Кассанд нэвтрэх',
+                  'Кассанд нэвтрэх',
                   style: TextStyle(
                     fontSize: 29,
                     letterSpacing: -1.3,
@@ -243,10 +237,7 @@ class _LoginPageState extends State<LoginPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _Brand(
-                            label: widget.warehouse ? 'WAREHOUSE' : 'POS',
-                            onDark: true,
-                          ),
+                          const _Brand(onDark: true),
                           Expanded(
                             child: Center(
                               child: FittedBox(
@@ -254,20 +245,14 @@ class _LoginPageState extends State<LoginPage> {
                                 child: SizedBox(
                                   width: 315,
                                   height: 285,
-                                  child: widget.warehouse
-                                      ? const Icon(
-                                          Icons.warehouse_outlined,
-                                          size: 145,
-                                          color: _mint,
-                                        )
-                                      : const CustomPaint(
-                                          painter: _RegisterIllustration(),
-                                        ),
+                                  child: const CustomPaint(
+                                    painter: _RegisterIllustration(),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                          if (!widget.warehouse && bounds.maxHeight > 415)
+                          if (bounds.maxHeight > 415)
                             for (final item in const [
                               ('F2', 'Бараа хайх'),
                               ('F3', 'Харагдац солих'),

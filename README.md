@@ -4,13 +4,15 @@ Flutter desktop POS for Oyudent sales, invoices and loans. Sign in with an Oyude
 
 ## Where to work
 
-The cashier menu contains **Борлуулалт**, **Зарлага** and **Зээл**. Use [Warehouse](warehouse/README.md) for **Бараа** (products and variants), **Орлого** (receiving) and **Туслах утга** (reference data). Both apps use the same Oyudent API. Cashiers still have product search, barcode entry, branch stock and low-stock warnings. Review incoming transfers in Warehouse.
+The POS handles sales, outgoing invoices, customers, loans, bank reconciliation and daily closing. Checkout and returned-order edits use stock from River Garden for Centech and Oimon for Oyudent. The cashier can search products, scan barcodes, choose lots and see low-stock warnings.
+
+Use [Oyudent Warehouse 2](https://github.com/Uuganaa0127/Oyudent-Warehouse-2) for catalogue management, receiving and reference data. It is maintained separately.
 
 ## Run
 
 ```sh
 flutter pub get
-flutter run -d macos
+flutter run -d windows
 ```
 
 The app can also be built for Windows or Linux from a machine with that platform's Flutter desktop build tools installed.
@@ -80,10 +82,10 @@ Checkout keeps the VAT selection and draft until printing. A confirmed print sav
 - `POST /admin/api/v1/order/change-status` — applies the same allowed delivery-status transitions as the admin order list.
 - `POST /admin/api/v1/order/:id/ship` — creates the delivery invoice for an order in preparing status.
 
-Open a saved order to view its items. Returned orders can be edited. Download outgoing invoices in Зарлага. The Warehouse app included in this repository provides incoming invoice downloads in Орлого.
+Open a saved order to view its items. Returned orders can be edited. Download outgoing invoices in Зарлага.
 
 ## Access token
 
 Sign in with the same username and password used at admin.oyudent.com. The app calls `POST /admin/api/v1/admin-user/login`, then `GET /admin/api/v1/admin-user/info` with the returned Bearer token, and loads company, branch, and stock data. The access token and password are kept in memory only; they are not persisted. A manual Bearer-token connection remains available from the POS header. The order APIs have not been exercised against a live account here, and no order was submitted during implementation.
 
-If branch stock cannot be loaded, the cashier shows an empty catalogue and disables checkout until the connection is restored. The Warehouse bulk product importer requires a token. The provided workbook uses `Products` and `Variants` sheets; `product_bulk_template.xlsx` is an example template.
+If branch stock cannot be loaded, the cashier shows an empty catalogue and disables checkout until the connection is restored.

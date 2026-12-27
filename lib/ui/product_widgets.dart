@@ -229,14 +229,9 @@ String _optionDescription(Product p) {
 }
 
 class _StockOptions extends StatefulWidget {
-  const _StockOptions({
-    required this.group,
-    required this.query,
-    this.selectable = true,
-  });
+  const _StockOptions({required this.group, required this.query});
   final _ProductGroup group;
   final String query;
-  final bool selectable;
   @override
   State<_StockOptions> createState() => _StockOptionsState();
 }
@@ -294,7 +289,6 @@ class _StockOptionsState extends State<_StockOptions> {
       ),
       onChanged: (_) => setState(() {}),
       onFieldSubmitted: (value) {
-        if (!widget.selectable) return;
         final choices = group
             .choices(value)
             .where((p) => !stocked || p.quantity > 0);
@@ -411,7 +405,7 @@ class _StockOptionsState extends State<_StockOptions> {
                           width: 118,
                           child: Text('Нэгж үнэ', textAlign: TextAlign.right),
                         ),
-                        if (widget.selectable) const SizedBox(width: 44),
+                        const SizedBox(width: 44),
                       ],
                     ],
                   ),
@@ -425,11 +419,8 @@ class _StockOptionsState extends State<_StockOptions> {
                       key: ValueKey((stocked, search.text)),
                       itemCount: options.length,
                       separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, i) => _StockChoice(
-                        product: options[i],
-                        selectable: widget.selectable,
-                        compact: compact,
-                      ),
+                      itemBuilder: (_, i) =>
+                          _StockChoice(product: options[i], compact: compact),
                     ),
             ),
           ],
@@ -442,13 +433,9 @@ class _StockOptionsState extends State<_StockOptions> {
 /// A row always points to exactly one warehouse and one incoming invoice.
 /// Two lots of the same variant stay independently selectable.
 class _StockChoice extends StatelessWidget {
-  const _StockChoice({
-    required this.product,
-    required this.selectable,
-    required this.compact,
-  });
+  const _StockChoice({required this.product, required this.compact});
   final Product product;
-  final bool selectable, compact;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -477,7 +464,7 @@ class _StockChoice extends StatelessWidget {
         ? codes
         : (row['variant_id'] ?? p.name).toString();
     final location = combine([
-      row['scope'] ?? row['branch_name'],
+      row['branch_name'],
       row['warehouse_name'] ?? row['warehouse_id'],
     ]);
     final lot = _stockLot(row).trim();
@@ -553,7 +540,7 @@ class _StockChoice extends StatelessWidget {
     return Material(
       color: available ? panelColor : inputSurface,
       child: InkWell(
-        onTap: selectable ? () => Navigator.pop(context, p) : null,
+        onTap: () => Navigator.pop(context, p),
         hoverColor: activeSurface,
         focusColor: activeSurface,
         child: Padding(
@@ -590,24 +577,23 @@ class _StockChoice extends StatelessWidget {
                 SizedBox(width: 92, child: Center(child: stock)),
                 SizedBox(width: 118, child: price),
               ],
-              if (selectable)
-                Padding(
-                  padding: EdgeInsets.only(left: compact ? 6 : 15),
-                  child: Container(
-                    width: 29,
-                    height: 29,
-                    decoration: BoxDecoration(
-                      color: available ? activeSurface : lineColor,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Icon(
-                      Icons.add_rounded,
-                      size: 19,
-                      color: available ? green : muted,
-                      semanticLabel: 'Сонгох',
-                    ),
+              Padding(
+                padding: EdgeInsets.only(left: compact ? 6 : 15),
+                child: Container(
+                  width: 29,
+                  height: 29,
+                  decoration: BoxDecoration(
+                    color: available ? activeSurface : lineColor,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 19,
+                    color: available ? green : muted,
+                    semanticLabel: 'Сонгох',
                   ),
                 ),
+              ),
             ],
           ),
         ),
@@ -917,123 +903,4 @@ class _CartLine extends StatelessWidget {
       ],
     ),
   );
-}
-
-const _tableHead = TextStyle(
-  fontFamily: 'monospace',
-  color: muted,
-  fontSize: 9,
-  letterSpacing: .8,
-  fontWeight: FontWeight.w700,
-);
-
-class _InventoryHeader extends StatelessWidget {
-  const _InventoryHeader();
-  @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-    child: Row(
-      children: [
-        Expanded(flex: 4, child: Text('БАРАА', style: _tableHead)),
-        Expanded(flex: 2, child: Text('ЛАВЛАХ ДУГААР', style: _tableHead)),
-        Expanded(flex: 2, child: Text('ЛОТ ДУГААР', style: _tableHead)),
-        SizedBox(
-          width: 90,
-          child: Text(
-            'ҮЛДЭГДЭЛ',
-            textAlign: TextAlign.right,
-            style: _tableHead,
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _InventoryRow extends StatelessWidget {
-  final _ProductGroup group;
-  Product get product => group.product;
-  num get quantity => group.branchQuantity;
-  const _InventoryRow({required this.group});
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.sizeOf(context).width < 650) {
-      return ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(product.name),
-        subtitle: Text(
-          [
-            product.reference,
-            group.multiple ? group.optionsLabel : product.lotNumber,
-          ].where((s) => s.isNotEmpty).join(' · '),
-        ),
-        trailing: Text(
-          _stockText(quantity),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 48,
-            height: 42,
-            child: _ProductImage(imageUrl: product.imageUrl, radius: 6),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 4,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  product.name,
-                  style: const TextStyle(
-                    color: ink,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  group.multiple ? product.categoryName : product.detail,
-                  style: const TextStyle(color: muted, fontSize: 9),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(
-              group.multiple
-                  ? (product.apiStock['code'] ?? '').toString()
-                  : product.reference,
-              style: const TextStyle(color: muted, fontSize: 10),
-            ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(
-              group.multiple ? group.optionsLabel : product.lotNumber,
-              style: const TextStyle(color: muted, fontSize: 10),
-            ),
-          ),
-          SizedBox(
-            width: 90,
-            child: Text(
-              _stockText(quantity),
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: quantity <= 5 ? warningInk : ink,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

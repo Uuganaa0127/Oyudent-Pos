@@ -4,51 +4,12 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
-bool isReadyInvoiceExcel(Uint8List bytes) {
-  final entry = ZipDecoder().decodeBytes(bytes).findFile('xl/workbook.xml');
-  if (entry == null || entry.size > 1024 * 1024) return false;
-  final names = XmlDocument.parse(utf8.decode(entry.content as List<int>))
-      .findAllElements('sheet', namespaceUri: '*')
-      .map((s) => s.getAttribute('name'))
-      .toSet();
-  return names.containsAll(['Invoice', 'Items']);
-}
-
-/// Reads the two-sheet invoice workbook written by the offline converter.
-/// Resolve relationships by name so moving a worksheet tab in Excel is safe.
-Map<String, dynamic> readInvoiceExcel(Uint8List bytes) {
-  List<Map<String, String>> sheet(String name) => excelRows(bytes, name);
-
-  final meta = sheet('Invoice').singleOrNull;
-  if (meta == null || !RegExp(r'^[A-Z]{3}$').hasMatch(meta['currency'] ?? ''))
-    throw const FormatException('Нэхэмжлэхийн валют дутуу байна.');
-  final items = sheet('Items');
-  if (items.isEmpty)
-    throw const FormatException('Нэхэмжлэхэд барааны мөр байхгүй.');
-  for (final (i, r) in items.indexed) {
-    final q = double.tryParse(r['quantity'] ?? ''),
-        p = double.tryParse(r['unit_cost'] ?? '');
-    if ((r['name'] ?? '').isEmpty ||
-        q == null ||
-        !q.isFinite ||
-        q <= 0 ||
-        p == null ||
-        !p.isFinite ||
-        p < 0)
-      throw FormatException(
-        '${i + 2}-р мөрийн нэр, тоо хэмжээ, нэгж үнийг шалгана уу.',
-      );
-  }
-  return {...meta, 'items': items};
-}
-
+/// Reads bank statement cells by column or a named report sheet by header.
 List<Map<String, String>> excelRows(
   Uint8List bytes,
   String name, {
   int headerRow = 1,
-  bool optional = false,
   bool rawColumns = false,
-  Set<String> requiredHeaders = const {},
 }) {
   final archive = ZipDecoder().decodeBytes(bytes);
   XmlDocument document(String path) {
@@ -62,7 +23,7 @@ List<Map<String, String>> excelRows(
   }
 
   final workbook = document('xl/workbook.xml');
-  if ((rawColumns || requiredHeaders.isNotEmpty) &&
+  if (rawColumns &&
       workbook
           .findAllElements('workbookPr', namespaceUri: '*')
           .any(
@@ -94,7 +55,6 @@ List<Map<String, String>> excelRows(
         (s) => (rawColumns && name.isEmpty) || s.getAttribute('name') == name,
       )
       .firstOrNull;
-  if (tag == null && optional) return [];
   final target = relations[tag?.getAttribute('r:id')];
   if (target == null)
     throw FormatException(
@@ -125,9 +85,6 @@ List<Map<String, String>> excelRows(
       if (rawColumns) {
         record[col] = text.trim();
       } else if (first) {
-        if (requiredHeaders.contains(text) && headers.containsValue(text)) {
-          throw FormatException('$name • $text багана давхардсан.');
-        }
         headers[col] = text;
       } else if (headers.containsKey(col) && text.trim().isNotEmpty) {
         record[headers[col]!] = text.trim();
@@ -135,11 +92,6 @@ List<Map<String, String>> excelRows(
     }
     if ((rawColumns || !first) && record.isNotEmpty) rows.add(record);
     first = false;
-  }
-  if (!headers.values.toSet().containsAll(requiredHeaders)) {
-    throw FormatException(
-      '$name хуудасны $headerRow-р мөрийн багануудыг шалгана уу.',
-    );
   }
   return rows;
 }

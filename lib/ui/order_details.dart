@@ -171,6 +171,7 @@ class _OrderDetails extends StatefulWidget {
     required this.id,
     required this.order,
     required this.startEditing,
+    required this.branches,
     this.printSummary,
   });
   final OyudentApi api;
@@ -178,6 +179,7 @@ class _OrderDetails extends StatefulWidget {
   final Map<String, dynamic> order;
   final Map<String, dynamic>? printSummary;
   final bool startEditing;
+  final List<StockRow> branches;
 
   @override
   State<_OrderDetails> createState() => _OrderDetailsState();
@@ -289,26 +291,22 @@ class _OrderDetailsState extends State<_OrderDetails> {
       error = null;
     });
     try {
-      final response = await widget.api.get(
-        '/order/get-available-stocks?branch_id=${Uri.encodeQueryComponent(branch)}',
+      final source = widget.branches
+          .where((b) => b['id']?.toString() == branch)
+          .firstOrNull;
+      final location = SalesWarehouse.forBranch(
+        source ??
+            {
+              'branch_name':
+                  order['branch_name'] ?? widget.printSummary?['branch_name'],
+            },
       );
+      final stocks = await _saleStock(widget.api, branch, location);
       if (!mounted) return;
-      final stocks = _asMapList(response)
-          .where(
-            (r) =>
-                _hasOrderIds(r) &&
-                (r['branch_id'] == null || r['branch_id'].toString() == branch),
-          )
-          .toList();
       setState(() => loadingStock = false);
-      final stock = await showDialog<Map<String, dynamic>>(
+      final stock = await showDialog<StockRow>(
         context: context,
-        builder: (_) => _WarehouseSearch(
-          widget.api.token,
-          cachedStocks: stocks,
-          selectable: true,
-          orderBranchOnly: true,
-        ),
+        builder: (_) => _SaleStockPicker(stocks),
       );
       if (stock == null || !mounted) return;
       final key = _stockLineKey(stock);

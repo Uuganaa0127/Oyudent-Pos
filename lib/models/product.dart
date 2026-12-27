@@ -41,13 +41,38 @@ class Product {
       source['reference'],
       source['barCode'],
       source['product_code'],
-      for (final v in _asMapList(source['variants'])) receivingVariantLabel(v),
+      // Nested variants may carry their own labels and scan codes.
+      for (final variant in _asMapList(source['variants']))
+        for (final key in const [
+          'variant_name',
+          'variantName',
+          'name',
+          'size_name',
+          'sizeName',
+          'size',
+          'sizeCode',
+          'size_code',
+          'color_name',
+          'colorName',
+          'color',
+          'colorCode',
+          'color_code',
+          'unit_name',
+          'unitName',
+          'unit',
+          'unitCode',
+          'unit_code',
+          'weight',
+          'sku',
+          'barcode',
+          'barCode',
+        ])
+          if (variant[key] is String || variant[key] is num) variant[key],
       source['manufacturer_name'],
       source['supplier_name'],
       source['supplier_code'],
       source['partner_name'],
       source['barcode'],
-      source['scope'],
       source['warehouse_name'],
       source['invoice_number'],
       source['lot_no'],
@@ -305,9 +330,7 @@ class _ProductGroup {
   static Object warehouseKey(Product p) {
     final row = p.apiStock;
     final id = row['warehouse_id'] ?? row['warehouse_name'];
-    return id == null
-        ? p
-        : ((row['branch_id'] ?? row['scope'])?.toString(), id.toString());
+    return id == null ? p : (row['branch_id']?.toString(), id.toString());
   }
 
   late final String optionsLabel =

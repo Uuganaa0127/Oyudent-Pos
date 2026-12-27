@@ -476,27 +476,10 @@ class _PosShellState extends State<PosShell> {
 
   SalesWarehouse? get _salesLocation => SalesWarehouse.forBranch(currentBranch);
 
-  Future<List<StockRow>> _saleStock(String branch) async {
-    final location = _salesLocation;
-    final rows = await _branchStocks(_api, branch);
-    if (location == null) return rows;
-    return location.select(branch, rows, () async {
-      try {
-        return _asMapList(
-          await _api.get('/warehouse/ref/list'),
-          requiredList: true,
-        );
-      } on Exception {
-        // Rows with a verified label are still safe to offer.
-        return <StockRow>[];
-      }
-    });
-  }
-
   Future<void> _loadApiStock() async {
     final branch = selectedBranchId;
     if (branch == null) return;
-    final stock = await _saleStock(branch);
+    final stock = await _saleStock(_api, branch, _salesLocation);
     if (branch != selectedBranchId || !mounted) return;
     apiProducts = _mergeWarehouseStock(
       apiCatalog,
@@ -1879,7 +1862,7 @@ class _PosShellState extends State<PosShell> {
       _saveDraft(strict: true);
       if (recoveredDraft) {
         final branch = selectedBranchId!;
-        final rows = await _saleStock(branch);
+        final rows = await _saleStock(_api, branch, _salesLocation);
         if (!mounted || branch != selectedBranchId) return;
         for (final entry in cart.entries) {
           final product = products[entry.key];

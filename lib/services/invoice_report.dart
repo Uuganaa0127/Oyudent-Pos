@@ -6,7 +6,6 @@ import 'package:xml/xml.dart';
 
 typedef InvoiceReport = ({
   Uint8List template,
-  bool incoming,
   Map<String, dynamic> invoice,
   List<Map<String, dynamic>> lines,
 });
@@ -55,24 +54,17 @@ Uint8List invoiceReport(InvoiceReport report) {
   final data = doc.findAllElements('sheetData').single;
   final sample = data.findElements('row').last;
   sample.remove();
-  final incoming = report.incoming;
   final invoice = report.invoice;
   num count = 0;
   for (final (i, line) in report.lines.indexed) {
-    final original = incoming ? _number(line['first_quantity']) : null;
-    final qty = original != null && original > 0
-        ? original
-        : _number(line['quantity']);
+    final qty = _number(line['quantity']);
     if (qty == null) throw const FormatException('Тоо ширхэг дутуу байна.');
     count += qty;
-    final extra = incoming ? _number(line['extra_cost_per_unit']) ?? 0 : 0;
     final gross = _number(line['gross_unit_price'] ?? line['unit_price']);
     final tax = _number(line['tax']);
     final net =
         _number(line['net_unit_price']) ??
-        (!incoming && gross != null && tax != null && qty > 0
-            ? gross - tax / qty
-            : null);
+        (gross != null && tax != null && qty > 0 ? gross - tax / qty : null);
     final values = [
       line['warehouse_name'],
       line['product_name'] ?? line['name'],
@@ -85,10 +77,10 @@ Uint8List invoiceReport(InvoiceReport report) {
       line['lot'],
       line['expiry'],
       qty,
-      if (net != null) net + extra else null,
-      if (gross != null) gross + extra else null,
-      if (net != null) (net + extra) * qty else null,
-      if (gross != null) (gross + extra) * qty else null,
+      net,
+      gross,
+      if (net != null) net * qty else null,
+      if (gross != null) gross * qty else null,
     ];
     final row = sample.copy();
     row.setAttribute('r', '${i + 6}');
@@ -99,11 +91,10 @@ Uint8List invoiceReport(InvoiceReport report) {
     data.children.add(row);
   }
   final info = <String, Object?>{
-    'A1':
-        "${incoming ? 'Орлого' : 'Зарлага'}    № ${invoice['invoice_number'] ?? invoice['id']}",
+    'A1': "Зарлага    № ${invoice['invoice_number'] ?? invoice['id']}",
     'B2': invoice['branch_name'],
-    'A3': incoming ? 'Бүртгэсэн' : 'Худалдан авагч',
-    'B3': incoming ? invoice['created_at'] : invoice['company_name'],
+    'A3': 'Худалдан авагч',
+    'B3': invoice['company_name'],
     'H2': invoice['invoice_date']?.toString().split(RegExp('[T ]')).first,
     'H3': count,
     'J3': _number(

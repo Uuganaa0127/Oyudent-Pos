@@ -1,10 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:oyudent_pos/services/loan_api.dart';
@@ -19,11 +17,6 @@ http.Response success(Object? data) => http.Response.bytes(
 
 void main() {
   final api = LoanApi(OyudentApi('fixture'));
-  final sample = PlatformFile(
-    name: 'test.xlsx',
-    size: 3,
-    bytes: Uint8List.fromList([80, 75, 1]),
-  );
   final row = <String, dynamic>{
     'id': 1,
     'version': 3,
@@ -206,49 +199,6 @@ void main() {
     },
   );
 
-  test('Product template is public and upload contains both files and dry-run flags', () async {
-    final client = OyudentApi('fixture');
-    await http.runWithClient(
-      () async {
-        final bytes = await client.productTemplate();
-        expect(bytes, [80, 75, 3, 4]);
-        await client.upload(
-          '/product/excel',
-          files: {
-            'file': sample,
-            'images_zip': PlatformFile(
-              name: 'images.zip',
-              size: 4,
-              bytes: bytes,
-            ),
-          },
-          fields: {'dry_run': 'true', 'upsert': 'false'},
-        );
-      },
-      () => MockClient((r) async {
-        if (r.method == 'GET') {
-          expect(
-            r.url.toString(),
-            'https://admin.oyudent.com/images/product_bulk_template.xlsx',
-          );
-          expect(r.headers.containsKey('authorization'), false);
-          return http.Response.bytes([80, 75, 3, 4], 200);
-        }
-        expect(r.url.path, endsWith('/product/excel'));
-        expect(r.headers['Authorization'], 'Bearer fixture');
-        expect(
-          r.body,
-          contains(
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          ),
-        );
-        expect(r.body, contains('name="images_zip"; filename="images.zip"'));
-        expect(r.body, contains('name="dry_run"\r\n\r\ntrue'));
-        expect(r.body, contains('name="upsert"\r\n\r\nfalse'));
-        return success({});
-      }),
-    );
-  });
   testWidgets(
     'Server receipt edits show the recorded date and require confirmation',
     (tester) async {
