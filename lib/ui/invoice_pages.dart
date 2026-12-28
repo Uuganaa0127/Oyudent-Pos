@@ -118,7 +118,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           widget.accountId,
           widget.directory,
         );
-        await next.readRegister(widget.accountId, widget.directory);
+        await next.readRegister(widget.accountId, widget.directory, api);
         if (!mounted) return;
         setState(() {
           orders = rows;
@@ -290,7 +290,11 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     if (busyOrderIds.contains(id) || !canCollect(row)) return;
     setState(() => busyOrderIds.add(id));
     try {
-      final source = await _openRegister(widget.accountId!, widget.directory);
+      final source = await _openRegister(
+        widget.accountId!,
+        widget.directory,
+        api,
+      );
       final snapshot = await source.read();
       if (!mounted) return;
       if ((snapshot.due(row) ?? 0) <= 0) {

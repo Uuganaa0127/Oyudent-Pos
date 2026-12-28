@@ -459,6 +459,9 @@ class Loan {
   }
 
   String? companyId;
+
+  /// Set once the server has this contract. The local rows are then a copy.
+  String? serverId;
   int overdue(DateTime today) => rows
       .where((r) => r.received != null && r.due.isBefore(today))
       .fold(0, (sum, r) => sum + r.open);
@@ -632,11 +635,10 @@ class LoanBook {
         }
       }
       if (existing.agreement != null) {
-        loans[index] = Loan(
-          loan.source,
-          loan.rows,
-          agreement: existing.agreement,
-        )..companyId = existing.companyId;
+        loans[index] =
+            Loan(loan.source, loan.rows, agreement: existing.agreement)
+              ..companyId = existing.companyId
+              ..serverId = existing.serverId;
       }
     }
     final names = loans.map((loan) => loan.source.toLowerCase()).toSet();
@@ -656,6 +658,7 @@ class LoanBook {
         {
           'source': l.source,
           'company': l.companyId,
+          'server': ?l.serverId,
           if (l.agreement != null) 'agreement': l.agreement!.toJson(),
           'rows': [for (final r in l.rows) r.toRow()],
         },
@@ -670,12 +673,14 @@ class LoanBook {
       [
         for (final entry in data['loans'])
           Loan(
-            entry['source'],
-            [for (final r in entry['rows']) Installment.fromRow(r)],
-            agreement: entry['agreement'] == null
-                ? null
-                : LoanDraft.fromJson(entry['agreement']),
-          )..companyId = entry['company'],
+              entry['source'],
+              [for (final r in entry['rows']) Installment.fromRow(r)],
+              agreement: entry['agreement'] == null
+                  ? null
+                  : LoanDraft.fromJson(entry['agreement']),
+            )
+            ..companyId = entry['company']
+            ..serverId = entry['server'],
       ],
       drafts: [
         for (final d in data['drafts'] ?? const []) LoanDraft.fromJson(d),

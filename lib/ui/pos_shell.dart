@@ -751,6 +751,26 @@ class _PosShellState extends State<PosShell> {
     final shared = config.existsSync()
         ? Directory(jsonDecode(config.readAsStringSync())['path'] as String)
         : null;
+    try {
+      final next = (await _api.get('/pos/invoice-number'))['data'];
+      return await OutgoingInvoiceNumber.preview(
+        const [],
+        local: config.parent.parent,
+        shared: shared,
+        businessYear: next['year'] as int,
+        serverSerial: next['serial'] as int,
+        claim: (number) async {
+          try {
+            await _api.post('/pos/invoice-number/reserve', {'number': number});
+          } on OyudentApiException catch (e) {
+            throw FormatException(e.message);
+          }
+        },
+      );
+    } on OyudentApiException catch (e) {
+      // Older servers do not number receipts, and still refuse duplicates.
+      if (e.status != 404 && e.status != 403) rethrow;
+    }
     final response = await _api.get(
       '/order/list?no_paginate=1&sort=-created_at,-id',
     );
@@ -1311,6 +1331,7 @@ class _PosShellState extends State<PosShell> {
                           api: _api,
                           local: _PosLoans(
                             api: _api,
+                            access: access,
                             server:
                                 access?.loans == true &&
                                     access?.payments == true

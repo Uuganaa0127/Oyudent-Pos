@@ -198,6 +198,8 @@ void main() {
         },
         () => MockClient((r) async {
           expect(r.method, 'GET');
+          if (r.url.path.endsWith('/pos/register'))
+            return http.Response('', 404);
           expect(r.url.path, endsWith('/order/list'));
           return ok([row]);
         }),

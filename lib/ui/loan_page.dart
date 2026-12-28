@@ -39,6 +39,7 @@ class _PosLoans extends StatefulWidget {
     required this.products,
     required this.settingsFile,
     required this.server,
+    this.access,
     required this.book,
     required this.available,
     required this.readError,
@@ -53,6 +54,7 @@ class _PosLoans extends StatefulWidget {
   final List<Product> products;
   final File? settingsFile;
   final LoanApi? server;
+  final LoanAccess? access;
   final bool available, readError;
   final List<Map<String, dynamic>> companies;
   final Future<String?> Function(String?) chooseCompany;
@@ -98,6 +100,9 @@ class _PosLoansState extends State<_PosLoans> {
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
       final now = loanToday();
       if (now != today) setState(() => today = now);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && book.loans.any((l) => l.serverId != null)) run(syncLoans);
     });
   }
 
@@ -146,6 +151,15 @@ class _PosLoansState extends State<_PosLoans> {
   Future<void> readServer() async {
     if (widget.server == null || book.loans.isNotEmpty) return;
     final copy = await widget.server!.fetchBook();
+    final owners = await widget.server!.companies().then<Map<String, String>?>(
+      (v) => v,
+      onError: (Object _) => null, // Link by name in the preview instead.
+    );
+    for (final loan in copy.loans) {
+      loan.companyId = owners?[loan.serverId];
+      // This computer's copy is separate until the cashier sends it back.
+      loan.serverId = null;
+    }
     if (!mounted || book.loans.isNotEmpty) return;
     await previewImport(
       copy,
@@ -274,6 +288,22 @@ class _PosLoansState extends State<_PosLoans> {
   Future<void> link(Loan loan, {bool unlink = false}) async {
     final id = unlink ? null : await widget.chooseCompany(loan.companyId);
     if (!mounted || (!unlink && id == null)) return;
+    if (loan.serverId case final serverId?) {
+      final server = widget.server;
+      if (server == null || access?.linkCompany != true) {
+        _notice(
+          context,
+          'Серверийн гэрээг байгууллагатай холбох эрх алга.',
+          failed: true,
+        );
+        return;
+      }
+      await run(() async {
+        await server.linkCompany(serverId, id);
+        await syncLoans();
+      });
+      return;
+    }
     final old = loan.companyId;
     loan.companyId = id;
     if (!widget.save(book)) loan.companyId = old;
@@ -297,7 +327,8 @@ class _PosLoansState extends State<_PosLoans> {
     }
   }
 
-  Widget installment(Installment row, Installment? next) {
+  Widget installment(Loan loan, Installment row, Installment? next) {
+    final sent = loan.serverId != null;
     final paid = row.open == 0;
     final partial = !paid && (row.received ?? 0) > 0;
     return _LoanInstallmentTile(
@@ -310,11 +341,14 @@ class _PosLoansState extends State<_PosLoans> {
           tristate: true,
           value: partial ? null : paid,
           activeColor: partial ? warningInk : _checkoutGreen,
-          onChanged: busy ? null : (_) => payment(row, markPaid: !paid),
+          onChanged: busy
+              ? null
+              : (_) =>
+                    sent ? openServerLoan(loan) : payment(row, markPaid: !paid),
         ),
       ),
       trailing: const Icon(Icons.edit_outlined, size: 18),
-      onTap: busy ? null : () => payment(row),
+      onTap: busy ? null : () => sent ? openServerLoan(loan) : payment(row),
     );
   }
 
@@ -343,6 +377,11 @@ class _PosLoansState extends State<_PosLoans> {
             runSpacing: 5,
             children: [
               _LoanCheckpoints(loan, today),
+              if (loan.serverId != null)
+                const Text(
+                  'Серверт хадгалсан',
+                  style: TextStyle(color: violet, fontWeight: FontWeight.w600),
+                ),
               if (loan.companyId != null)
                 Text(
                   companyName(loan.companyId!),
@@ -409,7 +448,7 @@ class _PosLoansState extends State<_PosLoans> {
             ],
           ),
           const Divider(),
-          for (final row in loan.rows) installment(row, next),
+          for (final row in loan.rows) installment(loan, row, next),
         ],
       ),
     );
@@ -520,6 +559,13 @@ class _PosLoansState extends State<_PosLoans> {
                   icon: const Icon(Icons.upload_file_outlined),
                   label: const Text('Тайлан импортлох'),
                 ),
+                if (canUpload && unsent.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const ValueKey('loan-upload'),
+                    onPressed: busy ? null : uploadLoans,
+                    icon: const Icon(Icons.cloud_upload_outlined),
+                    label: Text('Серверт илгээх (${unsent.length})'),
+                  ),
                 OutlinedButton.icon(
                   key: const ValueKey('loan-companies'),
                   onPressed: busy || book.loans.isEmpty ? null : showCompanies,

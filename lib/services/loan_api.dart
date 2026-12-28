@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'loans.dart';
 import 'oyudent_api.dart';
 
@@ -28,6 +30,8 @@ class LoanAccess {
   bool get detail => can('GET_API_V1_LOAN_TRACKER_LOANS_ID');
   bool get summary => can('GET_API_V1_LOAN_TRACKER_SUMMARY');
   bool get mark => can('POST_API_V1_LOAN_TRACKER_PAYMENTS_MARK');
+  bool get contracts => can('POST_API_V1_LOAN_TRACKER_CONTRACTS');
+  bool get linkCompany => can('POST_API_V1_LOAN_TRACKER_LOANS_ID_COMPANY');
   bool get upload =>
       can('POST_API_V1_LOAN_TRACKER_IMPORT_PREVIEW') &&
       can('POST_API_V1_LOAN_TRACKER_IMPORT_COMMIT');
@@ -158,9 +162,153 @@ class LoanApi {
         unique = '$name (${++suffix})';
       }
       e.value.sort((a, b) => a.due.compareTo(b.due));
-      loans.add(Loan(unique, e.value));
+      loans.add(Loan(unique, e.value)..serverId = e.key);
     }
     return LoanBook(loans);
+  }
+
+  /// The company of each tracked loan that has one, by loan ID.
+  Future<Map<String, String>> companies() async {
+    final result = <String, String>{};
+    final seen = <String>{};
+    for (var number = 1; ; number++) {
+      final data = await page(payments: false, number: number, pageSize: 48);
+      final items = loanRows(data['items']);
+      for (final row in items) {
+        seen.add('${row['id']}');
+        if (row['companyId'] != null) {
+          result['${row['id']}'] = '${row['companyId']}';
+        }
+      }
+      if (items.isEmpty ||
+          seen.length >= (int.tryParse('${data['total']}') ?? 0)) {
+        return result;
+      }
+    }
+  }
+
+  static final _uuid = RegExp(
+    r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
+  /// Contracts already tracked under the same name are left unchanged there,
+  /// so sending the same list again after a lost reply is safe.
+  Future<void> saveContracts(List<Loan> loans) async {
+    String money(int minor) =>
+        '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
+    for (var start = 0; start < loans.length; start += 100) {
+      try {
+        await _map(
+          api.post('$root/contracts', {
+            'contracts': [
+              for (final loan in loans.skip(start).take(100))
+                {
+                  'name': loan.name,
+                  'contractNumber': loan.agreement?.contractNumber ?? '',
+                  'companyId': _uuid.hasMatch(loan.companyId ?? '')
+                      ? loan.companyId
+                      : null,
+                  'sourceFile': loan.source,
+                  if (loan.agreement != null)
+                    'details': loan.agreement!.toJson(),
+                  'schedules': [
+                    for (final row in loan.rows)
+                      {
+                        'dueDate': loanDate(row.due),
+                        'amount': money(row.amount),
+                        'paidAmount': row.received == null
+                            ? null
+                            : money(row.received!),
+                        'paidDate':
+                            (row.received ?? 0) > 0 && row.paidDate != null
+                            ? loanDate(row.paidDate!)
+                            : '',
+                        'note': row.note,
+                      },
+                  ],
+                },
+            ],
+          }),
+        );
+      } on OyudentApiException catch (e) {
+        throw _explain(e);
+      }
+    }
+  }
+
+  Future<void> linkCompany(String loanId, String? companyId) async {
+    try {
+      await _data(
+        api.post('$root/loans/${Uri.encodeComponent(loanId)}/company', {
+          'companyId': companyId,
+        }),
+      );
+    } on OyudentApiException catch (e) {
+      throw _explain(e);
+    }
+  }
+
+  FormatException _explain(OyudentApiException e) => FormatException(
+    e.status == 404 || e.status == 405
+        ? 'Сервер энэ үйлдлийг хараахан дэмжихгүй байна. Гэрээ энэ компьютерт хэвээр байна.'
+        : e.message,
+  );
+
+  /// Returns [book] with every sent contract refreshed from the server. A
+  /// local contract becomes a server copy only when both schedules and all
+  /// receipts are equal, so no payment recorded here can be lost. With
+  /// [sendLinks], its company is set where the server has none.
+  Future<LoanBook> syncBook(LoanBook book, {bool sendLinks = false}) async {
+    final current = await fetchBook();
+    final owners = await companies();
+    String key(Loan loan) => loan.name.toLowerCase();
+    final byId = {for (final l in current.loans) l.serverId!: l};
+    final byName = {for (final l in current.loans) key(l): l};
+    List<String> rows(Loan loan) => [
+      for (final r in loan.rows)
+        [
+          loanDate(r.due),
+          r.amount,
+          r.received ?? '-',
+          if ((r.received ?? 0) > 0 && r.paidDate != null)
+            loanDate(r.paidDate!),
+        ].join('|'),
+    ]..sort();
+    final taken = {for (final l in book.loans) ?l.serverId};
+    final loans = <Loan>[];
+    for (final loan in book.loans) {
+      final sent = loan.serverId != null;
+      final remote = sent ? byId[loan.serverId] : byName[key(loan)];
+      final id = remote?.serverId;
+      if (remote == null ||
+          id == null ||
+          (!sent &&
+              (!listEquals(rows(loan), rows(remote)) || !taken.add(id)))) {
+        loans.add(loan);
+        continue;
+      }
+      var company = owners[id];
+      final local = loan.companyId;
+      if (company == null &&
+          !sent &&
+          sendLinks &&
+          _uuid.hasMatch(local ?? '')) {
+        await linkCompany(id, local);
+        company = local;
+      }
+      loans.add(
+        Loan(loan.source, remote.rows, agreement: loan.agreement)
+          ..companyId = company
+          ..serverId = id,
+      );
+    }
+    return LoanBook(
+      loans,
+      drafts: book.drafts,
+      review: book.review,
+      excluded: book.excluded,
+    );
   }
 
   Future<LoanRow> detail(String id) =>

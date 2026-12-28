@@ -105,4 +105,36 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test(
+    'server number wins, and is claimed once before the local one',
+    () async {
+      final claimed = <String>[];
+      var refuse = true;
+      final invoice = await OutgoingInvoiceNumber.preview(
+        [],
+        local: local,
+        businessYear: 2026,
+        serverSerial: 100,
+        claim: (n) async {
+          if (refuse) throw const FormatException('taken');
+          claimed.add(n);
+        },
+      );
+      expect(invoice.number, '2026-001/002/01');
+      await expectLater(invoice.reserve(), throwsFormatException);
+      refuse = false;
+      await invoice.reserve();
+      await invoice.reserve();
+      expect(claimed, ['2026-001/002/01']);
+      // This till printed further than the server knows.
+      final ahead = await OutgoingInvoiceNumber.preview(
+        [],
+        local: local,
+        businessYear: 2026,
+        serverSerial: 50,
+      );
+      expect(ahead.number, '2026-001/002/02');
+    },
+  );
 }

@@ -83,7 +83,17 @@ extension _DailyReports on _PosShellState {
 /// One order query and register snapshot for a whole catch-up batch. Branch
 /// selection on the checkout screen must never narrow a daily export.
 class _DaySource {
-  _DaySource(this.api, this.rows, this.branches, this.payments, this.loans);
+  _DaySource(
+    this.api,
+    this.rows,
+    this.branches,
+    this.payments,
+    this.loans, {
+    this.server = false,
+  });
+
+  /// The admin system builds the whole day from its own register.
+  final bool server;
   final OyudentApi api;
   final List<_Dispatch> rows;
   final List<RecordRow> branches;
@@ -100,7 +110,17 @@ class _DaySource {
   ) async {
     if (loans == null)
       throw const FormatException('Зээлийн бүртгэл уншигдсангүй.');
-    final register = await _openRegister(actor, dir);
+    final register = await _openRegister(actor, dir, api);
+    if (register is ServerRegister) {
+      return _DaySource(
+        api,
+        const [],
+        branches,
+        _InvoicePayments([], null, null),
+        loans,
+        server: true,
+      );
+    }
     final snapshot = await register.read();
     final ids = {
       for (final b in branches)
@@ -160,7 +180,29 @@ class _DaySource {
     );
   }
 
+  Future<RecordRow> _serverReport(String day, DailyAgent agent) async {
+    final data = (await api.get('/pos/daily-report?day=$day'))['data'];
+    final ids = {
+      for (final b in branches) _field(b, ['id']),
+    };
+    final reports = data is Map && data['date'] == day
+        ? loanRows(data['branches'])
+              .where((b) => ids.contains(b['branchId']))
+              .toList()
+        : const <RecordRow>[];
+    if (reports.isEmpty)
+      throw const FormatException('Серверийн өдрийн тайлан дутуу байна.');
+    return {
+      'branches': reports,
+      'invoiceScope': data['invoiceScope'],
+      'receiptScope': data['receiptScope'],
+      'warnings': data['warnings'],
+      'localLoanBook': dailyLoans(loans, day, parseLoanDate(agent.today)!),
+    };
+  }
+
   Future<RecordRow> build(String day, DailyAgent agent) async {
+    if (server) return _serverReport(day, agent);
     final orders = rows.where((d) => reportInvoiceDay(d.row) == day).toList();
     final reports = <RecordRow>[];
     for (final branch in branches) {

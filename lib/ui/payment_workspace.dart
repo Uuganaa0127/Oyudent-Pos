@@ -11,21 +11,6 @@ String _paymentError(Object e) => e is FormatException
 
 File _registerConfig(String actor, Directory? dir) =>
     _posFile('register-settings', [actor], directory: dir);
-Future<PaymentRegister> _openRegister(String actor, Directory? dir) async {
-  final config = _registerConfig(actor, dir);
-  if (await config.exists()) {
-    final saved = jsonDecode(await config.readAsString());
-    return PaymentRegister(Directory(saved['path']), actor, shared: true)
-      ..identity = saved['identity'] as String;
-  }
-  final local = PaymentRegister(
-    Directory('${config.path}.local'),
-    actor,
-    shared: false,
-  );
-  await local.initialize();
-  return local;
-}
 
 enum _FinanceTab {
   receipts('Төлбөр', Icons.payments_outlined),
@@ -320,7 +305,11 @@ class _FinancePageState extends State<_FinancePage> {
     try {
       if (widget.actor.isEmpty || widget.branch.isEmpty)
         throw const FormatException('Салбар сонгож дахин нэвтэрнэ үү.');
-      final source = await _openRegister(widget.actor, widget.directory);
+      final source = await _openRegister(
+        widget.actor,
+        widget.directory,
+        widget.api,
+      );
       final snapshot = await source.read();
       final rows = await _salesDispatches(
         widget.api,
@@ -411,6 +400,23 @@ class _FinancePageState extends State<_FinancePage> {
       closingNote = '';
     });
     if (mounted) await load();
+  }
+
+  Future<void> upload() async {
+    final source = register;
+    final file = source is ServerRegister ? source.legacy : source;
+    if (file == null || file is ServerRegister) return;
+    if (!await confirm(
+      'Админ системд шилжүүлэх',
+      'Энэ кассын төлбөр, залруулга, өдрийн хаалтын бүртгэлийг админ системд нэг удаа хуулна. Дараа нь бүх касс нэг бүртгэл ашиглана. Хуучин файл устахгүй.',
+      accept: 'Шилжүүлэх',
+    ))
+      return;
+    RegisterUpload? result;
+    await perform(() async => result = await uploadRegister(file, widget.api));
+    if (!mounted || result == null) return;
+    await load();
+    if (mounted) await _showUpload(context, result!);
   }
 
   InvoicePayment status(RecordRow r) {
@@ -1060,6 +1066,7 @@ class _FinancePageState extends State<_FinancePage> {
             const Text('Салбарын шилжүүлэг', style: TextStyle(color: violet)),
           if (payment != null) _PaymentBadge(payment),
           if (payment != null &&
+              register is! ServerRegister &&
               (payment.shared || payment.local) &&
               InvoicePayment.hasEvidence(r))
             const Text(
@@ -1218,7 +1225,7 @@ class _FinancePageState extends State<_FinancePage> {
             style: const TextStyle(color: green, fontWeight: FontWeight.bold),
           ),
           const Text(
-            'Баримтын өдрөөр борлуулалтыг, төлсөн өдрөөр ПОС-д бүртгэсэн орлогыг харуулна. Админ болон зээлийн төлөлт ороогүй.',
+            'Баримтын өдрөөр борлуулалтыг, төлсөн өдрөөр ПОС-д бүртгэсэн орлогыг харуулна. Зээлийн төлөлт ороогүй.',
             style: TextStyle(color: muted),
           ),
           for (final e in tenders.entries)
@@ -1293,19 +1300,20 @@ class _FinancePageState extends State<_FinancePage> {
             "${widget.branchName} · ${offline
                 ? 'Холболтгүй'
                 : register?.shared == true
-                ? 'Дундын бүртгэл · 15 сек'
+                ? '${register!.label} · 15 сек'
                 : 'Зөвхөн энэ төхөөрөмж'}",
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Tooltip(
-              message: 'Олон касс нэг сүлжээнд төлбөр, өдрийн хаалт, баримтын дугаараа хуваалцана. Нэг компьютерт тохируулах шаардлагагүй.',
-              child: TextButton.icon(
-                onPressed: busy ? null : connect,
-                icon: const Icon(Icons.folder_shared_outlined),
-                label: const Text('Дундын хавтас'),
+            if (register is! ServerRegister)
+              Tooltip(
+                message: 'Олон касс нэг сүлжээнд төлбөр, өдрийн хаалт, баримтын дугаараа хуваалцана. Нэг компьютерт тохируулах шаардлагагүй.',
+                child: TextButton.icon(
+                  onPressed: busy ? null : connect,
+                  icon: const Icon(Icons.folder_shared_outlined),
+                  label: const Text('Дундын хавтас'),
+                ),
               ),
-            ),
             IconButton(
               onPressed: busy ? null : load,
               tooltip: 'Шинэчлэх',
@@ -1315,6 +1323,13 @@ class _FinancePageState extends State<_FinancePage> {
         ),
       ),
       if (busy) const LinearProgressIndicator(),
+      if (register case final source?
+          when source.uploadable ||
+              (source is ServerRegister && source.pending > 0))
+        _UploadBanner(
+          pending: source is ServerRegister ? source.pending : null,
+          onUpload: busy ? null : upload,
+        ),
       if (evidence.loansUnavailable)
         const Text(
           'Зээлийн үлдэгдлийг бүрэн ачаалж чадсангүй.',
@@ -1322,7 +1337,7 @@ class _FinancePageState extends State<_FinancePage> {
         ),
       if (offline && issue == null)
         const Text(
-          'Дундын бүртгэл холбогдоогүй. Сүүлийн мэдээлэл харагдаж байна.',
+          'Төлбөрийн бүртгэл холбогдоогүй. Сүүлийн мэдээлэл харагдаж байна.',
           style: TextStyle(color: errorInk),
         ),
       if (issue != null)

@@ -42,7 +42,9 @@ bool eligibleBankInvoice(RecordRow r) =>
           const {'true', '1'}.contains(r[field]?.toString().toLowerCase()),
     ) &&
     (invoiceTotal(r) ?? 0) > 0 &&
-    (!InvoicePayment.hasEvidence(r) ||
+    // These flags repeat the admin register, whose entries are read directly.
+    (r['payment_source'] == 'ledger' ||
+        !InvoicePayment.hasEvidence(r) ||
         InvoicePayment.read(r).state == PaymentState.unpaid);
 
 const tenders = {'cash': 'Бэлэн', 'bank': 'Шилжүүлэг', 'card': 'Карт'};
@@ -53,7 +55,7 @@ bool validBankNumber(String raw) =>
     RegExp(r'^(?:MN\d{18}|\d{6,24})$').hasMatch(cleanBankNumber(raw));
 
 class RegisterSnapshot {
-  RegisterSnapshot(this.entries) {
+  RegisterSnapshot(this.entries, {this.server = false}) {
     for (final e in entries) {
       if (e['kind'] == 'close') {
         closed[(e['branch'] as String, e['day'] as String)] = e;
@@ -81,6 +83,7 @@ class RegisterSnapshot {
     }
   }
   final List<RecordRow> entries;
+  final bool server;
   final byOrder = <String, List<RecordRow>>{};
   final reversed = <String>{}, bankKeys = <String>{};
   final _withoutTime = <String>{};
@@ -93,7 +96,9 @@ class RegisterSnapshot {
       records(row).fold(0, (s, e) => s + (e['amount'] as int));
   int? due(RecordRow row) => eligibleInvoice(row) ? bankDue(row) : null;
   int? bankDue(RecordRow row) {
+    // A file register cannot see payments the admin system already holds.
     if (!eligibleBankInvoice(row) ||
+        (!server && row['payment_source'] == 'ledger') ||
         records(row).any((e) => e['stamp'] != invoiceStamp(row)))
       return null;
     final balance = invoiceTotal(row)! - received(row);
@@ -154,8 +159,12 @@ class PaymentRegister {
   final Directory directory;
   final String actor;
   final bool shared;
+
+  /// The admin system is ready to take over this file.
+  bool uploadable = false;
+  String get label => shared ? 'Дундын бүртгэл' : 'Зөвхөн энэ төхөөрөмж';
   File get file => File('${directory.path}/oyudent-payments-v1.jsonl');
-  static String _id() => List.generate(
+  static String newId() => List.generate(
     16,
     (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
   ).join();
@@ -192,7 +201,7 @@ class PaymentRegister {
     if (!await file.exists()) {
       await file.create(exclusive: true);
       await file.writeAsString(
-        '${jsonEncode({'format': 'oyudent-1', 'id': _id()})}\n',
+        '${jsonEncode({'format': 'oyudent-1', 'id': newId()})}\n',
         flush: true,
       );
     }
@@ -226,27 +235,33 @@ class PaymentRegister {
   }
 
   Future<RegisterSnapshot> read() => _locked(_read);
-  Future<RegisterSnapshot> _append(
-    String branch,
-    String day,
-    int revision,
-    RecordRow Function(RegisterSnapshot) make,
-  ) => _locked(() async {
-    final book = await _read();
-    if (book.entries.length != revision)
-      throw const FormatException(
-        'Өөр касс бүртгэлийг шинэчилсэн байна. Дахин ачаална уу.',
-      );
+  RegisterSnapshot checkDay(RegisterSnapshot book, String branch, String day) {
     if (branch.isEmpty ||
         parseLoanDate(day) == null ||
         day.compareTo(businessDay()) > 0)
       throw const FormatException('Салбар эсвэл огноог шалгана уу.');
     if (book.closed.containsKey((branch, day)))
       throw const FormatException('Энэ өдөр хаагдсан.');
+    return book;
+  }
+
+  Future<RegisterSnapshot> append(
+    String branch,
+    String day,
+    int revision,
+    RecordRow Function(RegisterSnapshot) make, {
+    RecordRow? order,
+  }) => _locked(() async {
+    final book = await _read();
+    if (book.entries.length != revision)
+      throw const FormatException(
+        'Өөр касс бүртгэлийг шинэчилсэн байна. Дахин ачаална уу.',
+      );
+    checkDay(book, branch, day);
     final row = <String, dynamic>{
       ...make(book),
       'seq': revision + 1,
-      'id': _id(),
+      'id': newId(),
       'branch': branch,
       'day': day,
       'actor': actor,
@@ -269,56 +284,65 @@ class PaymentRegister {
     String? bankEventKey,
     String bankNumber = '',
     String bankName = '',
-  }) => _append(order['branch_id']?.toString() ?? '', day, revision, (book) {
-    final date = DateTime.tryParse(order['invoice_date']?.toString() ?? '');
-    if (date != null && day.compareTo(loanDate(date)) < 0)
-      throw const FormatException('Төлөлтийн өдөр баримтын өдрөөс өмнө байна.');
-    final due = method == 'bank' && bankKey != null
-        ? book.bankDue(order)
-        : book.due(order);
-    if (due == null ||
-        due <= 0 ||
-        amount < 0 ||
-        amount > due ||
-        (method == 'unpaid'
-            ? amount != 0 || book.records(order).isNotEmpty
-            : !tenders.containsKey(method) || amount == 0)) {
-      throw const FormatException(
-        'Баримтын төлөв эсвэл үлдэгдлийг шалгана уу.',
-      );
-    }
-    final number = cleanBankNumber(bankNumber);
-    if ((method == 'bank' && bankKey == null && number.isEmpty) ||
-        (number.isNotEmpty && (method != 'bank' || !validBankNumber(number))) ||
-        (bankName.isNotEmpty && number.isEmpty) ||
-        bankName.trim().length > 64) {
-      throw const FormatException('Хүлээн авсан дансны дугаарыг шалгана уу.');
-    }
-    if (bankKey != null &&
-        (method != 'bank' ||
-            bankKey.isEmpty ||
-            book.hasBankPayment(bankKey, bankEventKey)))
-      throw const FormatException('Банкны гүйлгээ өмнө бүртгэгдсэн.');
-    return {
-      'kind': method == 'unpaid' ? 'unpaid' : 'payment',
-      'order': orderKey(order),
-      'stamp': invoiceStamp(order),
-      'number': order['invoice_number'],
-      'amount': amount,
-      'method': method,
-      if (number.isNotEmpty) 'bankNumber': number,
-      if (number.isNotEmpty && bankName.trim().isNotEmpty)
-        'bankName': bankName.trim(),
-      if (bankKey != null) 'bankKey': bankKey,
-      if (bankKey != null && bankEventKey != null && bankEventKey != bankKey)
-        'bankEventKey': bankEventKey,
-    };
-  });
+  }) => append(
+    order['branch_id']?.toString() ?? '',
+    day,
+    revision,
+    order: {'id': order['id'], 'total_minor': invoiceTotal(order)},
+    (book) {
+      final date = DateTime.tryParse(order['invoice_date']?.toString() ?? '');
+      if (date != null && day.compareTo(loanDate(date)) < 0)
+        throw const FormatException(
+          'Төлөлтийн өдөр баримтын өдрөөс өмнө байна.',
+        );
+      final due = method == 'bank' && bankKey != null
+          ? book.bankDue(order)
+          : book.due(order);
+      if (due == null ||
+          due <= 0 ||
+          amount < 0 ||
+          amount > due ||
+          (method == 'unpaid'
+              ? amount != 0 || book.records(order).isNotEmpty
+              : !tenders.containsKey(method) || amount == 0)) {
+        throw const FormatException(
+          'Баримтын төлөв эсвэл үлдэгдлийг шалгана уу.',
+        );
+      }
+      final number = cleanBankNumber(bankNumber);
+      if ((method == 'bank' && bankKey == null && number.isEmpty) ||
+          (number.isNotEmpty &&
+              (method != 'bank' || !validBankNumber(number))) ||
+          (bankName.isNotEmpty && number.isEmpty) ||
+          bankName.trim().length > 64) {
+        throw const FormatException('Хүлээн авсан дансны дугаарыг шалгана уу.');
+      }
+      if (bankKey != null &&
+          (method != 'bank' ||
+              bankKey.isEmpty ||
+              book.hasBankPayment(bankKey, bankEventKey)))
+        throw const FormatException('Банкны гүйлгээ өмнө бүртгэгдсэн.');
+      return {
+        'kind': method == 'unpaid' ? 'unpaid' : 'payment',
+        'order': orderKey(order),
+        'stamp': invoiceStamp(order),
+        'number': order['invoice_number'],
+        'amount': amount,
+        'method': method,
+        if (number.isNotEmpty) 'bankNumber': number,
+        if (number.isNotEmpty && bankName.trim().isNotEmpty)
+          'bankName': bankName.trim(),
+        if (bankKey != null) 'bankKey': bankKey,
+        if (bankKey != null && bankEventKey != null && bankEventKey != bankKey)
+          'bankEventKey': bankEventKey,
+      };
+    },
+  );
   Future<RegisterSnapshot> reverse(
     RecordRow entry,
     int revision,
     String reason,
-  ) => _append(entry['branch'], entry['day'], revision, (book) {
+  ) => append(entry['branch'], entry['day'], revision, (book) {
     if (reason.trim().isEmpty ||
         !book.entries.any(
           (e) =>
@@ -339,7 +363,7 @@ class PaymentRegister {
     int revision,
     Map<String, int> actual,
     String note,
-  ) => _append(branch, day, revision, (book) {
+  ) => append(branch, day, revision, (book) {
     final expected = book.totals(branch, day);
     if (tenders.keys.any((t) => (actual[t] ?? -1) < 0) ||
         (tenders.keys.any((t) => expected[t] != actual[t]) &&

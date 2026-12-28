@@ -63,6 +63,7 @@ void main() {
       }
       Future<http.Response> respond(http.Request r) async {
         final path = r.url.path.replaceFirst('/admin/api/v1', '');
+        if (path.startsWith('/pos/')) return http.Response('', 404);
         if (r.method == 'POST' && path == '/order/') {
           posted.add(jsonDecode(r.body));
           return http.Response(

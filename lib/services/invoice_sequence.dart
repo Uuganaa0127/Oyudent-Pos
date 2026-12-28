@@ -5,14 +5,17 @@ import 'dart:math';
 /// A preview is provisional until the first print or PDF export. The same
 /// preview may be sent to the printer more than once without advancing again.
 class OutgoingInvoiceNumber {
-  OutgoingInvoiceNumber._(this._counters, this._serial, this.year);
+  OutgoingInvoiceNumber._(this._counters, this._serial, this.year, this._claim);
 
   static final _pattern = RegExp(r'^(\d{4})-(\d{3})/(\d{3})/(\d{2})$');
   static const _limit = 999 * 999 * 99;
   final int year;
   final List<String> _counters;
   final int _serial;
-  bool _reserved = false;
+  bool _reserved = false, _claimed = false;
+
+  /// Reserves the number for every till in the admin system.
+  final Future<void> Function(String number)? _claim;
 
   String get number {
     final n = _serial - 1;
@@ -27,6 +30,8 @@ class OutgoingInvoiceNumber {
     required Directory local,
     Directory? shared,
     int? businessYear,
+    int serverSerial = 0,
+    Future<void> Function(String number)? claim,
   }) async {
     final year =
         businessYear ??
@@ -48,15 +53,18 @@ class OutgoingInvoiceNumber {
       if (shared != null && shared.absolute.path != local.absolute.path)
         '${shared.path}/$filename',
     ];
+    highest = max(highest, serverSerial - 1);
     highest = max(highest, await _access(counters));
     if (highest >= _limit) {
       throw FormatException('Баримтын дугаар $year-999/999/99 хүрсэн байна.');
     }
-    return OutgoingInvoiceNumber._(counters, highest + 1, year);
+    return OutgoingInvoiceNumber._(counters, highest + 1, year, claim);
   }
 
   Future<void> reserve() async {
     if (_reserved) return;
+    if (!_claimed) await _claim?.call(number);
+    _claimed = true;
     await _access(_counters, _serial);
     _reserved = true;
   }

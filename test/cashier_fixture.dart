@@ -16,9 +16,13 @@ Future<void> withCashier(
   List<Map<String, dynamic>> orders = const [],
   bool Function(String id, String status)? onChangeStatus,
   DateTime Function()? reportClock,
+  // Answers /pos requests. Without it the server predates the register.
+  Object? Function(String method, Uri url, Map<String, dynamic> body)? pos,
+  void Function(Directory dir)? prepare,
 }) async {
   final dir = Directory.systemTemp.createTempSync('oyudent-cashier-test');
   addTearDown(() => dir.deleteSync(recursive: true));
+  prepare?.call(dir);
   await http.runWithClient(
     () async {
       await tester.pumpWidget(
@@ -46,6 +50,22 @@ Future<void> withCashier(
         return http.Response(
           ok ? '{"status":"success"}' : '{"message":"failed"}',
           ok ? 200 : 409,
+        );
+      }
+      if (path.startsWith('/pos/')) {
+        final data = pos?.call(
+          request.method,
+          request.url,
+          request.body.isEmpty ? {} : jsonDecode(request.body),
+        );
+        return http.Response(
+          jsonEncode(
+            data == null
+                ? {'message': 'not found'}
+                : {'status': 'success', 'data': data},
+          ),
+          data == null ? 404 : 200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }
       expect(request.method, 'GET');

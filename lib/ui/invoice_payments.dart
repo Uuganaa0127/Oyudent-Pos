@@ -25,13 +25,15 @@ class _InvoicePayments {
   bool loading = false, notesUnavailable = false, loansUnavailable = false;
   RegisterSnapshot? register;
   bool shared = false, registerUnavailable = false;
-  Future<void> readRegister(String? actor, Directory? directory) async {
+  Future<void> readRegister(
+    String? actor,
+    Directory? directory,
+    OyudentApi api,
+  ) async {
     if (actor == null || actor.isEmpty) return;
-    final config = _registerConfig(actor, directory);
-    if (!config.existsSync() && !Directory('${config.path}.local').existsSync())
-      return;
     try {
-      final source = await _openRegister(actor, directory);
+      final source = await _findRegister(actor, directory, api);
+      if (source == null) return;
       register = await source.read();
       shared = source.shared;
     } catch (_) {

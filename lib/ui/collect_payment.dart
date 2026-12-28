@@ -211,7 +211,9 @@ Future<RegisterSnapshot?> _collectPayment(
                     style: TextStyle(color: valid ? green : errorInk),
                   ),
                   Text(
-                    '${register.shared ? 'Дундын бүртгэл' : 'Зөвхөн энэ төхөөрөмж'} · Админ системд илгээхгүй.',
+                    register is ServerRegister
+                        ? 'Админ системд бүртгэнэ. Бүх касст харагдана.'
+                        : '${register.label} · Админ системд илгээхгүй.',
                     style: const TextStyle(color: muted),
                   ),
                   if (tx == null && method == 'bank')
