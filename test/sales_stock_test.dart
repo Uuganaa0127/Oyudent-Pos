@@ -256,6 +256,13 @@ void main() {
         expect(posted, isEmpty);
         acceptPrint = true;
         await printAndWait('Захиалга хадгалагдлаа');
+        expect(posted, isEmpty);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('sync-all')));
+        await tester.pumpAndSettle();
+        expect(posted, isEmpty);
+        await tester.tap(find.byKey(const ValueKey('sync-all-confirm')));
+        await tester.pumpAndSettle();
         expect(posted, hasLength(1));
         expect(
           posted.single['invoiceNumber'],

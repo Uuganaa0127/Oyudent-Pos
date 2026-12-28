@@ -42,7 +42,7 @@ class Product {
       source['barCode'],
       source['product_code'],
       // Nested variants may carry their own labels and scan codes.
-      for (final variant in _asMapList(source['variants']))
+      for (final variant in _searchVariants(source['variants']))
         for (final key in const [
           'variant_name',
           'variantName',
@@ -76,6 +76,7 @@ class Product {
       source['warehouse_name'],
       source['invoice_number'],
       source['lot_no'],
+      source['batch_number'],
       source['note'],
       source['expiration_date'],
       source['size'],
@@ -150,6 +151,7 @@ class Product {
       lotNumber:
           (stock['lot_number'] ??
                   stock['lot_no'] ??
+                  stock['batch_number'] ??
                   stock['expiration_date'] ??
                   '')
               .toString(),
@@ -236,7 +238,11 @@ List<Map<String, dynamic>> _asMapList(
   if (value is List) {
     return value
         .whereType<Map>()
-        .map((item) => Map<String, dynamic>.from(item))
+        .map(
+          (item) => requiredList && item is Map<String, dynamic>
+              ? item
+              : Map<String, dynamic>.from(item),
+        )
         .toList();
   }
   if (value is Map) {
@@ -296,10 +302,23 @@ bool _hasOrderIds(Map<String, dynamic> row) => [
   'warehouse_id',
 ].every((field) => row[field]?.toString().trim().isNotEmpty == true);
 
+// Search only reads the nested rows. Avoid copying each variant map once
+// for every lot of the same catalogue product.
+Iterable<Map> _searchVariants(dynamic value) {
+  if (value is List) return value.whereType<Map>();
+  if (value is Map) {
+    for (final key in ['items', 'data', 'rows']) {
+      if (value.containsKey(key)) return _searchVariants(value[key]);
+    }
+  }
+  return const [];
+}
+
+final _termSeparator = RegExp(r'\s+');
 List<String> _searchTerms(String text) => text
     .toLowerCase()
     .trim()
-    .split(RegExp(r'\s+'))
+    .split(_termSeparator)
     .where((s) => s.isNotEmpty)
     .toList();
 
@@ -309,17 +328,33 @@ class _ProductGroup {
   Product get product => lines.first;
   bool get multiple => lines.length > 1;
   late final branchQuantity = lines.fold<num>(0, (sum, p) => sum + p.quantity);
-  late final _search = {for (final p in lines) p: p.searchText};
-  bool matches(String query) {
-    final terms = _searchTerms(query);
-    return _search.values.any((s) => terms.every(s.contains));
+  late final _search = List<String?>.filled(lines.length, null);
+
+  bool _matchesLine(int index, List<String> terms) {
+    final text = _search[index] ??= lines[index].searchText;
+    for (final term in terms) {
+      if (!text.contains(term)) return false;
+    }
+    return true;
+  }
+
+  bool matchesTerms(List<String> terms) {
+    for (var i = 0; i < lines.length; i++) {
+      // Match all terms on one stock line. Once a card qualifies, leave its
+      // remaining lots unindexed until another query or the picker needs them.
+      if (_matchesLine(i, terms)) return true;
+    }
+    return false;
   }
 
   List<Product> choices(String query) {
     final terms = _searchTerms(query);
     return terms.isEmpty
         ? lines
-        : lines.where((p) => terms.every(_search[p]!.contains)).toList();
+        : [
+            for (var i = 0; i < lines.length; i++)
+              if (_matchesLine(i, terms)) lines[i],
+          ];
   }
 
   static Object variantKey(Product p) {

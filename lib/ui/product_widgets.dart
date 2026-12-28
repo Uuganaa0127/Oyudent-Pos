@@ -613,7 +613,9 @@ class _ProductImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(radius),
-    child: imageUrl == null
+    child:
+        imageUrl == null ||
+            context.findAncestorStateOfType<_PosShellState>()?._offline == true
         ? _placeholder
         : Image.network(
             imageUrl!,
@@ -803,11 +805,6 @@ class _CartLine extends StatelessWidget {
                     _receiptVariant(product.apiStock),
                     style: const TextStyle(color: muted, fontSize: 10),
                   ),
-                  if (quantity > stock)
-                    Text(
-                      'Зарлагын дараах үлдэгдэл: ${_stockText(stock - quantity)}',
-                      style: const TextStyle(color: warningInk, fontSize: 10),
-                    ),
                   const SizedBox(height: 4),
                 ],
               ),
@@ -842,6 +839,46 @@ class _CartLine extends StatelessWidget {
             ),
           ],
         ),
+        if (quantity > stock)
+          Container(
+            margin: const EdgeInsets.only(top: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+            decoration: BoxDecoration(
+              color: warningSurface,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  color: warningInk,
+                  size: 17,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Сөрөг үлдэгдэл · ${_stockText(stock)} → ${_stockText(stock - quantity)}',
+                        style: const TextStyle(
+                          color: warningInk,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if ((_orderInvoiceId(product.apiStock)?.toString() ?? '')
+                          .isEmpty)
+                        const Text(
+                          'Синк хийхэд NEG-STOCK падаан үүсэж болно.',
+                          style: TextStyle(color: warningInk, fontSize: 11),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         Row(
           children: [
             Expanded(

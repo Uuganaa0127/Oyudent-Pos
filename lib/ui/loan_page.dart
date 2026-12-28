@@ -34,7 +34,9 @@ class _BuyerLoans extends StatelessWidget {
 
 class _PosLoans extends StatefulWidget {
   const _PosLoans({
+    super.key,
     required this.api,
+    this.accountId,
     this.seller = '',
     required this.products,
     required this.settingsFile,
@@ -49,6 +51,7 @@ class _PosLoans extends StatefulWidget {
     required this.save,
   });
   final LoanBook book;
+  final String? accountId;
   final OyudentApi api;
   final String seller;
   final List<Product> products;
@@ -67,6 +70,11 @@ class _PosLoans extends StatefulWidget {
 class _PosLoansState extends State<_PosLoans> {
   bool busy = false;
   bool aiEnabled = false;
+  String? syncStatus;
+  bool offline = false;
+  _LoanTab get scope =>
+      context.dependOnInheritedWidgetOfExactType<_LoanScope>()?.mode ??
+      _LoanTab.local;
   void setAi(bool value) {
     final file = widget.settingsFile;
     if (file == null) return;
@@ -89,20 +97,19 @@ class _PosLoansState extends State<_PosLoans> {
   @override
   void initState() {
     super.initState();
-    try {
-      final file = widget.settingsFile;
-      if (file != null && file.existsSync()) {
-        aiEnabled = jsonDecode(file.readAsStringSync())['localAi'] == true;
-      }
-    } catch (_) {
-      aiEnabled = false;
-    }
+    aiEnabled = _loanAiEnabled(widget.settingsFile);
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
       final now = loanToday();
       if (now != today) setState(() => today = now);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && book.loans.any((l) => l.serverId != null)) run(syncLoans);
+      if (mounted &&
+          widget.server != null &&
+          widget.available &&
+          !widget.readError &&
+          book.lastSyncedAt == null) {
+        run(downloadLoans);
+      }
     });
   }
 
@@ -148,127 +155,16 @@ class _PosLoansState extends State<_PosLoans> {
     });
   }
 
-  Future<void> readServer() async {
-    if (widget.server == null || book.loans.isNotEmpty) return;
-    final copy = await widget.server!.fetchBook();
-    final owners = await widget.server!.companies().then<Map<String, String>?>(
-      (v) => v,
-      onError: (Object _) => null, // Link by name in the preview instead.
-    );
-    for (final loan in copy.loans) {
-      loan.companyId = owners?[loan.serverId];
-      // This computer's copy is separate until the cashier sends it back.
-      loan.serverId = null;
-    }
-    if (!mounted || book.loans.isNotEmpty) return;
-    await previewImport(
-      copy,
-      'Серверийн төлөлтийн хуулбар · Автоматаар шинэчлэгдэхгүй',
-    );
-  }
+  void refreshSync(VoidCallback update) => setState(update);
 
-  Future<void> previewImport(LoanBook next, String source) async {
-    if (!mounted) return;
-    next.reconcile(book);
-    final suggestions = suggestLoanCompanies(next, {
-      for (final row in widget.companies)
-        if (row['id'] != null) row['id'].toString(): _refName(row),
-    });
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: const Text('Зээлийн хуваарь оруулах'),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(source, style: const TextStyle(color: muted)),
-              const SizedBox(height: 14),
-              Text(
-                '${next.loans.length} гэрээ   ·   ${next.rowCount} төлөлт',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              Text('Ойрын 7 хоногт   ${_loanMoney(next.week(today))}'),
-              Text('Нийтэд ороогүй хуваарь   ${next.heldCount}'),
-              const SizedBox(height: 12),
-              if (aiEnabled)
-                _LoanAiCheck.ledger(
-                  LoanOverview(next.loans, today),
-                  next.heldCount,
-                ),
-              const Text(
-                'Мэдээлэл энэ компьютерт таны бүртгэлээр хадгалагдана. Борлуулалт, барааны үлдэгдэл өөрчлөгдөхгүй.',
-              ),
-
-              if (suggestions.isNotEmpty)
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: Text(
-                    'Нэр таарсан байгууллага (${suggestions.length})',
-                  ),
-                  subtitle: const Text('Зөвхөн сонгосон байгууллагыг холбоно.'),
-                  children: [
-                    for (final entry in suggestions.entries)
-                      StatefulBuilder(
-                        builder: (context, refresh) => CheckboxListTile(
-                          value: entry.key.companyId == entry.value,
-                          title: Text(entry.key.name),
-                          subtitle: Text(companyName(entry.value)),
-                          onChanged: (checked) => refresh(
-                            () => entry.key.companyId = checked == true
-                                ? entry.value
-                                : null,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Болих'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Оруулах'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirm != true) return;
-    if (widget.save(next)) {
-      setState(() {
-        company = null;
-        filter = 'Бүгд';
-        query = '';
-        search.clear();
-      });
-      _notice(context, '${next.loans.length} гэрээг хадгаллаа.');
-    }
-  }
-
-  Future<void> editDraft([LoanDraft? draft]) async {
+  Future<void> editDraft([LoanDraft? draft, LoanImportItem? original]) async {
     if (!widget.available || widget.readError) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _LoanDraftEditor(
-        draft: draft,
-        products: widget.products,
-        seller: widget.seller == '—' ? '' : widget.seller,
-        companies: widget.companies,
-        initialCompany: company,
-        chooseCompany: widget.chooseCompany,
-        save: (value, confirm) {
-          final next = book.saveDraft(value);
-          return widget.save(confirm ? next.confirmDraft(value.id) : next);
-        },
-      ),
+    final confirmed = await _editLocalDraft(
+      context,
+      widget,
+      draft,
+      company,
+      original: original,
     );
     if (!mounted || confirmed == null) return;
     setState(() {
@@ -300,7 +196,7 @@ class _PosLoansState extends State<_PosLoans> {
       }
       await run(() async {
         await server.linkCompany(serverId, id);
-        await syncLoans();
+        await downloadLoans();
       });
       return;
     }
@@ -309,14 +205,40 @@ class _PosLoansState extends State<_PosLoans> {
     if (!widget.save(book)) loan.companyId = old;
   }
 
-  Future<void> payment(Installment row, {bool markPaid = false}) async {
+  Future<void> payment(
+    Loan loan,
+    Installment row, {
+    bool markPaid = false,
+  }) async {
+    final before = book;
+    final pending = book.pendingFor(loan, row);
+    if (pending?.attempted == true) {
+      await resolvePending(pending!);
+      return;
+    }
     final result = await showDialog<(int?, DateTime?)>(
       context: context,
       builder: (_) => _LoanReceiptDialog(row, markPaid: markPaid),
     );
-    if (!mounted || result == null) return;
+    if (!mounted || result == null || !identical(before, book)) return;
     final previous = (row.received, row.paidDate);
     try {
+      if (loan.serverId != null) {
+        if (access?.mark != true) return;
+        final next = queueLoanPayment(before, loan, row, result.$1, result.$2);
+        if (widget.save(next))
+          _notice(
+            context,
+            next.pendingFor(
+                      next.loans.firstWhere((l) => l.serverId == loan.serverId),
+                      row,
+                    ) ==
+                    null
+                ? 'Төлөлт серверийн дүнтэй ижил байна.'
+                : 'Энэ компьютерт хадгаллаа. “Синк хийх” үед серверт илгээнэ.',
+          );
+        return;
+      }
       row.recordPayment(result.$1, result.$2, loanToday());
       if (!widget.save(book)) {
         row.received = previous.$1;
@@ -328,7 +250,12 @@ class _PosLoansState extends State<_PosLoans> {
   }
 
   Widget installment(Loan loan, Installment row, Installment? next) {
-    final sent = loan.serverId != null;
+    final editable =
+        !busy &&
+        widget.available &&
+        !widget.readError &&
+        (loan.serverId == null || access?.mark == true);
+    final queued = book.pendingFor(loan, row);
     final paid = row.open == 0;
     final partial = !paid && (row.received ?? 0) > 0;
     return _LoanInstallmentTile(
@@ -341,14 +268,21 @@ class _PosLoansState extends State<_PosLoans> {
           tristate: true,
           value: partial ? null : paid,
           activeColor: partial ? warningInk : _checkoutGreen,
-          onChanged: busy
-              ? null
-              : (_) =>
-                    sent ? openServerLoan(loan) : payment(row, markPaid: !paid),
+          onChanged: editable
+              ? (_) => payment(loan, row, markPaid: !paid)
+              : null,
         ),
       ),
-      trailing: const Icon(Icons.edit_outlined, size: 18),
-      onTap: busy ? null : () => sent ? openServerLoan(loan) : payment(row),
+      trailing: queued != null
+          ? IconButton(
+              tooltip: 'Синк хүлээж буй төлөлтийг сервертэй тулгах',
+              icon: const Icon(Icons.sync_problem, color: warningInk),
+              onPressed: busy ? null : () => resolvePending(queued),
+            )
+          : editable
+          ? const Icon(Icons.edit_outlined, size: 18)
+          : null,
+      onTap: editable ? () => payment(loan, row) : null,
     );
   }
 
@@ -363,7 +297,7 @@ class _PosLoansState extends State<_PosLoans> {
         side: const BorderSide(color: lineColor),
       ),
       child: ExpansionTile(
-        key: PageStorageKey(loan),
+        key: PageStorageKey(loan.serverId ?? loan.source),
         shape: const Border(),
         collapsedShape: const Border(),
         title: Text(
@@ -381,6 +315,19 @@ class _PosLoansState extends State<_PosLoans> {
                 const Text(
                   'Серверт хадгалсан',
                   style: TextStyle(color: violet, fontWeight: FontWeight.w600),
+                )
+              else
+                const Text(
+                  'Дотоод гэрээ',
+                  style: TextStyle(color: muted, fontWeight: FontWeight.w600),
+                ),
+              if (book.hasPending(loan))
+                const Text(
+                  'Синк хүлээж байна',
+                  style: TextStyle(
+                    color: warningInk,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               if (loan.companyId != null)
                 Text(
@@ -393,6 +340,8 @@ class _PosLoansState extends State<_PosLoans> {
           ),
         ),
         children: [
+          if (book.originalFor(loan) case final ref?)
+            widget.originalActions(ref),
           if (loan.agreement case final agreement?) ...[
             ListTile(
               title: Text(
@@ -430,7 +379,8 @@ class _PosLoansState extends State<_PosLoans> {
                   label: const Text('Ноорог хэвлэх'),
                 ),
               OutlinedButton.icon(
-                onPressed: busy || widget.companies.isEmpty
+                onPressed:
+                    busy || widget.companies.isEmpty || book.hasPending(loan)
                     ? null
                     : () => link(loan),
                 icon: const Icon(Icons.link),
@@ -442,7 +392,9 @@ class _PosLoansState extends State<_PosLoans> {
               ),
               if (loan.companyId != null)
                 TextButton(
-                  onPressed: busy ? null : () => link(loan, unlink: true),
+                  onPressed: busy || book.hasPending(loan)
+                      ? null
+                      : () => link(loan, unlink: true),
                   child: const Text('Холбоос салгах'),
                 ),
             ],
@@ -458,7 +410,12 @@ class _PosLoansState extends State<_PosLoans> {
   Widget build(BuildContext context) {
     final next = {for (final loan in book.loans) loan: loan.next(today)};
     final last = DateTime.utc(2200);
+    final mode = scope;
+    final serverOnly = mode == _LoanTab.contracts;
+    final localOnly = mode == _LoanTab.local && widget.server != null;
     final scoped = book.loans.where((l) {
+      if (serverOnly && l.serverId == null || localOnly && l.serverId != null)
+        return false;
       if (company != null && l.companyId != company) return false;
       final linked = l.companyId == null ? '' : companyName(l.companyId!);
       final number =
@@ -488,7 +445,7 @@ class _PosLoansState extends State<_PosLoans> {
         });
     final held = book.excluded.map((r) => r.first).toSet();
     return ListView(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.all(16),
       children: [
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -514,6 +471,31 @@ class _PosLoansState extends State<_PosLoans> {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (widget.server != null && !widget.readError)
+                  FilledButton.icon(
+                    key: const ValueKey('loan-sync'),
+                    onPressed: busy ? null : synchronize,
+                    icon: const Icon(Icons.sync, size: 18),
+                    label: const Text('Синк хийх'),
+                  ),
+                if (widget.accountId != null)
+                  _LoanUnlockSetting(
+                    accountId: widget.accountId,
+                    access: widget.access,
+                    signedIn: widget.api.token.isNotEmpty,
+                  ),
+                if (widget.server != null && !localOnly)
+                  OutlinedButton.icon(
+                    key: const ValueKey('loan-word-excel'),
+                    onPressed: busy || widget.readError
+                        ? null
+                        : () => run(() async {
+                            if (await _wordImport(context, widget) && mounted)
+                              await downloadLoans();
+                          }),
+                    icon: const Icon(Icons.upload_file_outlined, size: 18),
+                    label: const Text('Word → Excel'),
+                  ),
                 Tooltip(
                   message:
                       'Зөвхөн энэ компьютер дээр гэрээний хуваарийг шалгана',
@@ -559,34 +541,30 @@ class _PosLoansState extends State<_PosLoans> {
                   icon: const Icon(Icons.upload_file_outlined),
                   label: const Text('Тайлан импортлох'),
                 ),
-                if (canUpload && unsent.isNotEmpty)
-                  OutlinedButton.icon(
-                    key: const ValueKey('loan-upload'),
-                    onPressed: busy ? null : uploadLoans,
-                    icon: const Icon(Icons.cloud_upload_outlined),
-                    label: Text('Серверт илгээх (${unsent.length})'),
-                  ),
                 OutlinedButton.icon(
                   key: const ValueKey('loan-companies'),
                   onPressed: busy || book.loans.isEmpty ? null : showCompanies,
                   icon: const Icon(Icons.domain_outlined),
                   label: const Text('Байгууллагын үлдэгдэл'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: busy || !widget.available || widget.readError
-                      ? null
-                      : () => run(
-                          () => _reviewDriveLoans(
-                            context,
-                            widget.book,
-                            editDraft,
-                            widget.seller,
-                            aiEnabled,
-                            loadCompanies,
+                Tooltip(
+                  message: 'Word → Excel · Энэ компьютерт хадгална. “Синк хийх” үед серверт илгээнэ. JSON тайланг нээнэ.',
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('loan-check-agreements'),
+                    onPressed: busy || !widget.available || widget.readError
+                        ? null
+                        : () => run(
+                            () => _reviewDriveLoans(
+                              context,
+                              widget,
+                              editDraft,
+                              aiEnabled,
+                              loadCompanies,
+                            ),
                           ),
-                        ),
-                  icon: const Icon(Icons.folder_open_outlined),
-                  label: const Text('Гэрээ шалгах'),
+                    icon: const Icon(Icons.folder_open_outlined),
+                    label: const Text('Гэрээ шалгах'),
+                  ),
                 ),
               ],
             ),
@@ -594,13 +572,17 @@ class _PosLoansState extends State<_PosLoans> {
         ),
         const SizedBox(height: 18),
         if (busy) const LinearProgressIndicator(),
+        if (widget.server != null ||
+            book.lastSyncedAt != null ||
+            book.pending.isNotEmpty)
+          syncBanner(),
         if (aiEnabled && book.loans.isNotEmpty)
           _LoanAiCheck.ledger(data, book.heldCount),
         if (aiEnabled && book.loans.isEmpty)
           const Padding(
             padding: EdgeInsets.only(bottom: 10),
             child: Text(
-              'Local AI асаалттай. “Гэрээ шалгах” хэсгээс AI шалгалт хийнэ үү.',
+              'Local AI асаалттай. Word файл оруулах үед хуваарийг энэ компьютер дээр шалгана.',
               style: TextStyle(color: violet, fontSize: 13),
             ),
           ),
@@ -611,24 +593,10 @@ class _PosLoansState extends State<_PosLoans> {
           ),
         if (!widget.available)
           const Text('Хуваарь оруулахын тулд POS бүртгэлээрээ нэвтэрнэ үү.'),
-        if (book.drafts.isNotEmpty)
-          _LoanDraftList(
-            drafts: book.drafts,
-            enabled: !busy && widget.available && !widget.readError,
-            onOpen: editDraft,
-          ),
-        if (book.loans.isEmpty && book.drafts.isEmpty) ...[
+        if (!serverOnly && held.isNotEmpty) heldSchedules(held),
+        if (book.loans.isEmpty && book.drafts.isEmpty && held.isEmpty) ...[
           _LoanDashboard(data),
           const SizedBox(height: 12),
-          if (widget.server != null && !widget.readError && widget.available)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: busy ? null : () => run(readServer),
-                icon: const Icon(Icons.cloud_download_outlined),
-                label: const Text('Серверийн хуваарийг энэ компьютерт авах'),
-              ),
-            ),
           const Card(
             child: Padding(
               padding: EdgeInsets.all(30),
@@ -656,34 +624,23 @@ class _PosLoansState extends State<_PosLoans> {
             ),
           ),
         ] else if (book.loans.isNotEmpty) ...[
-          _LoanDashboard(
-            data,
-            filter: filter,
-            onSelect: (v) => setState(() => filter = v),
-          ),
-          const SizedBox(height: 12),
-          if (held.isNotEmpty)
-            ExpansionTile(
-              title: Text(
-                'Нийтэд ороогүй хуваарь (${held.length})',
-                style: const TextStyle(color: warningInk, fontSize: 14),
-              ),
-              children: [
-                for (final name in held)
-                  ListTile(
-                    title: Text('$name'),
-                    subtitle: Text(
-                      book.review
-                              .where((r) => r.first == name)
-                              .firstOrNull
-                              ?.last
-                              ?.toString() ??
-                          'Тусдаа',
-                    ),
-                  ),
-              ],
+          ExpansionTile(
+            initiallyExpanded:
+                widget.server == null && book.lastSyncedAt == null,
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              '${scoped.length} гэрээ   ·   Нийт ${_loanMoney(scoped.fold<int>(0, (n, l) => n + l.total))}   ·   Төлсөн ${_loanMoney(scoped.fold<int>(0, (n, l) => n + l.paid))}',
             ),
-          const SizedBox(height: 12),
+            leading: const Icon(Icons.bar_chart_rounded, color: violet),
+            children: [
+              _LoanDashboard(
+                data,
+                filter: filter,
+                onSelect: (v) => setState(() => filter = v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           TextField(
             controller: search,
             onChanged: (s) => setState(() => query = s.toLowerCase().trim()),
@@ -723,6 +680,13 @@ class _PosLoansState extends State<_PosLoans> {
           if (visible.isEmpty) const Text('Тохирох гэрээ олдсонгүй.'),
           for (final loan in visible) contract(loan, next[loan]),
         ],
+        if (!serverOnly && book.drafts.isNotEmpty)
+          _LoanDraftList(
+            drafts: book.drafts,
+            source: widget,
+            enabled: !busy && widget.available && !widget.readError,
+            onOpen: editDraft,
+          ),
       ],
     );
   }
@@ -866,22 +830,29 @@ class _LoanCheckpoints extends StatelessWidget {
     final late = loan.overdue(today);
     final since = loan.overdueSince(today);
     final paidDate = loan.lastPaidDate;
+    final outstanding = loan.rows.where((r) => r.open > 0).toList()
+      ..sort((a, b) => a.due.compareTo(b.due));
+    final first = outstanding.firstOrNull;
     return Wrap(
       spacing: 18,
       runSpacing: 6,
       children: [
         Text(
           next == null
-              ? 'Дараагийн тов байхгүй'
+              ? first == null
+                    ? 'Бүрэн төлсөн'
+                    : 'Эхний үлдсэн тов   ${loanDate(first.due)}   ${_loanMoney(first.open)}'
               : 'Дараагийн   ${loanDate(next.due)}   ${_loanMoney(next.open)}',
           style: const TextStyle(color: green, fontWeight: FontWeight.w700),
         ),
         Text('Хуваарийн үлдэгдэл   ${_loanMoney(loan.recordedBalance)}'),
-        if (loan.rows.any((r) => r.received != null))
-          Text(
-            'Төлсөн   ${_loanMoney(loan.paid)}',
-            style: const TextStyle(color: _checkoutGreen),
-          ),
+        Text(
+          '${loan.rows.length - outstanding.length}/${loan.rows.length} төлөлт',
+        ),
+        Text(
+          'Төлсөн   ${_loanMoney(loan.paid)}',
+          style: const TextStyle(color: _checkoutGreen),
+        ),
         if (loan.paid > 0)
           Text(
             paidDate == null

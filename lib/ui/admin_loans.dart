@@ -94,6 +94,15 @@ Future<(int, String)?> _orderTerms(
   );
 }
 
+enum _LoanTab { all, contracts, payments, local, orders, dueToday }
+
+class _LoanScope extends InheritedWidget {
+  const _LoanScope(this.mode, {required super.child});
+  final _LoanTab mode;
+  @override
+  bool updateShouldNotify(_LoanScope oldWidget) => oldWidget.mode != mode;
+}
+
 class _LoanWorkspace extends StatefulWidget {
   const _LoanWorkspace({
     super.key,
@@ -103,24 +112,35 @@ class _LoanWorkspace extends StatefulWidget {
   });
   final OyudentApi api;
   final LoanAccess? access;
-  final Widget local;
+  final _PosLoans local;
   @override
   State<_LoanWorkspace> createState() => _LoanWorkspaceState();
 }
 
 class _LoanWorkspaceState extends State<_LoanWorkspace> {
-  int tab = 4;
+  _LoanTab? selected;
   @override
   Widget build(BuildContext context) {
     final rights = widget.access;
     if (widget.api.token.isEmpty) return widget.local;
+    final combined =
+        widget.local.server != null &&
+        widget.local.available &&
+        !widget.local.readError;
     final tabs = {
-      4: 'Энэ компьютер',
-      if (rights?.loans == true) 0: 'Серверийн гэрээ',
-      if (rights?.loans == true && rights?.payments == true) 1: 'Төлөлт',
-      2: 'Захиалгын зээл',
-      3: 'Өнөөдөр төлөх',
+      if (combined) _LoanTab.all: 'Бүх гэрээ',
+      if (rights?.loans == true) _LoanTab.contracts: 'Серверийн гэрээ',
+      if (rights?.payments == true) _LoanTab.payments: 'Төлөлт',
+      _LoanTab.local: 'Энэ компьютер',
+      _LoanTab.orders: 'Захиалгын зээл',
+      _LoanTab.dueToday: 'Өнөөдөр төлөх',
     };
+    // Checkout links to a buyer in the local ledger. Normal navigation
+    // opens the first tracker view this account can read.
+    final initial = widget.local.initialCompany != null
+        ? _LoanTab.local
+        : tabs.keys.first;
+    final tab = tabs.containsKey(selected) ? selected! : initial;
     return Column(
       children: [
         Container(
@@ -139,11 +159,12 @@ class _LoanWorkspaceState extends State<_LoanWorkspace> {
                   showCheckmark: false,
                   avatar: Icon(
                     switch (e.key) {
-                      0 => Icons.cloud_outlined,
-                      1 => Icons.payments_outlined,
-                      2 => Icons.receipt_long_outlined,
-                      3 => Icons.today_outlined,
-                      _ => Icons.computer_outlined,
+                      _LoanTab.all => Icons.folder_copy_outlined,
+                      _LoanTab.contracts => Icons.cloud_outlined,
+                      _LoanTab.payments => Icons.payments_outlined,
+                      _LoanTab.orders => Icons.receipt_long_outlined,
+                      _LoanTab.dueToday => Icons.today_outlined,
+                      _LoanTab.local => Icons.computer_outlined,
                     },
                     size: 17,
                     color: tab == e.key ? Colors.white : violet,
@@ -155,19 +176,23 @@ class _LoanWorkspaceState extends State<_LoanWorkspace> {
                   ),
                   label: Text(e.value),
                   selected: tab == e.key,
-                  onSelected: (_) => setState(() => tab = e.key),
+                  onSelected: (_) => setState(() => selected = e.key),
                 ),
             ],
           ),
         ),
         Expanded(
-          child: tab == 4
-              ? widget.local
+          child:
+              tab == _LoanTab.local ||
+                  tab == _LoanTab.all ||
+                  (combined && tab == _LoanTab.contracts)
+              ? _LoanScope(tab, child: widget.local)
               : _ServerLoans(
                   key: ValueKey(tab),
                   mode: tab,
                   api: LoanApi(widget.api),
                   access: rights,
+                  wordSource: widget.local,
                 ),
         ),
       ],
@@ -179,10 +204,12 @@ class _ServerLoans extends StatefulWidget {
   const _ServerLoans({
     super.key,
     required this.mode,
+    required this.wordSource,
     required this.api,
     required this.access,
   });
-  final int mode;
+  final _LoanTab mode;
+  final _PosLoans wordSource;
   final LoanApi api;
   final LoanAccess? access;
   @override
@@ -198,8 +225,9 @@ class _ServerLoansState extends State<_ServerLoans> {
   LoanRow? summary;
   List<LoanRow> rows = [];
   final selected = <LoanRow>{};
-  bool get payments => widget.mode == 1;
-  bool get orders => widget.mode >= 2;
+  bool get payments => widget.mode == _LoanTab.payments;
+  bool get orders =>
+      widget.mode == _LoanTab.orders || widget.mode == _LoanTab.dueToday;
   @override
   void initState() {
     super.initState();
@@ -218,6 +246,7 @@ class _ServerLoansState extends State<_ServerLoans> {
     setState(() {
       loading = true;
       error = null;
+      summary = null;
       selected.clear();
       rows = [];
       if (reset) page = 1;
@@ -226,7 +255,6 @@ class _ServerLoansState extends State<_ServerLoans> {
       if (from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0)
         throw const FormatException('Огнооны дарааллыг шалгана уу.');
       if (!orders && widget.access?.summary == true) {
-        summary = null;
         widget.api.summary().then((v) {
           if (mounted && revision == epoch) setState(() => summary = v);
         }, onError: (Object _) {});
@@ -242,7 +270,7 @@ class _ServerLoansState extends State<_ServerLoans> {
               to: to,
             );
       final list = result == null
-          ? await widget.api.orderList(today: widget.mode == 3)
+          ? await widget.api.orderList(today: widget.mode == _LoanTab.dueToday)
           : loanRows(result['items']);
       if (!mounted || revision != epoch) return;
       rows = list;
@@ -274,19 +302,38 @@ class _ServerLoansState extends State<_ServerLoans> {
       );
   }
 
+  Future<void> importWord() async {
+    if (sending) return;
+    setState(() => sending = true);
+    try {
+      final sent = await _wordImport(context, widget.wordSource);
+      if (mounted && sent) await load(reset: true);
+    } catch (e) {
+      if (mounted) _notice(context, _loanTransferError(e), failed: true);
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  bool canEdit(String? id) =>
+      widget.access?.mark == true &&
+      (orders || !widget.wordSource.book.pending.any((p) => p.loanId == id));
+
   Future<void> detail(String id) async {
     await _openLoanDetail(
       context,
       widget.api,
       id,
       order: orders,
-      canMark: widget.access?.mark == true,
+      canMark: canEdit(id),
     );
     if (mounted) await load();
   }
 
-  Future<void> mark(List<LoanRow> items) async {
-    if (await _editServerPayment(context, widget.api, items) && mounted)
+  Future<void> mark(List<LoanRow> items, {bool paid = false}) async {
+    if (items.any((r) => !canEdit(r['loanId']?.toString()))) return;
+    if (await _editServerPayment(context, widget.api, items, markPaid: paid) &&
+        mounted)
       await load();
   }
 
@@ -389,6 +436,15 @@ class _ServerLoansState extends State<_ServerLoans> {
                   icon: const Icon(Icons.bar_chart_rounded),
                   label: const Text('График'),
                 ),
+              if (widget.mode == _LoanTab.contracts)
+                FilledButton.icon(
+                  key: const ValueKey('loan-word-excel'),
+                  onPressed: sending || widget.wordSource.readError
+                      ? null
+                      : importWord,
+                  icon: const Icon(Icons.upload_file_outlined, size: 18),
+                  label: const Text('Word → Excel'),
+                ),
             ],
           ),
         ),
@@ -417,6 +473,11 @@ class _ServerLoansState extends State<_ServerLoans> {
             ),
           ),
         if (sending || loading) const LinearProgressIndicator(),
+        if (payments && widget.wordSource.book.pending.isNotEmpty)
+          const Text(
+            'Дотоод өөрчлөлттэй гэрээг “Бүх гэрээ” хэсгээс синк хийнэ үү.',
+            style: TextStyle(color: warningInk),
+          ),
         if (selected.isNotEmpty)
           TextButton.icon(
             icon: const Icon(Icons.edit),
@@ -439,22 +500,27 @@ class _ServerLoansState extends State<_ServerLoans> {
                     if (payments)
                       return _paymentTile(
                         row,
-                        edit: widget.access?.mark == true
+                        edit: canEdit(id?.toString())
                             ? () => mark([row])
                             : null,
+                        markPaid: canEdit(id?.toString())
+                            ? () => mark([row], paid: true)
+                            : null,
                         selected: selected.contains(row),
-                        toggle: (v) => setState(() {
-                          if (v == true) {
-                            selected.add(row);
-                          } else {
-                            selected.remove(row);
-                          }
-                        }),
+                        toggle: !canEdit(id?.toString())
+                            ? null
+                            : (v) => setState(() {
+                                if (v == true) {
+                                  selected.add(row);
+                                } else {
+                                  selected.remove(row);
+                                }
+                              }),
                         open: id != null && widget.access?.detail == true
                             ? () => detail('$id')
                             : null,
                       );
-                    final due = widget.mode == 3;
+                    final due = widget.mode == _LoanTab.dueToday;
                     final name = orders
                         ? '${row['company_name'] ?? '—'}   ·   ${row['invoice_number'] ?? '—'}'
                         : '${row['name']}';
@@ -483,7 +549,7 @@ class _ServerLoansState extends State<_ServerLoans> {
                   },
                 ),
         ),
-        if (!orders)
+        if (!orders && error == null && !loading)
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -530,10 +596,25 @@ Widget _paymentTile(
   final trailing =
       actions ??
       (editable
-          ? IconButton(
-              tooltip: 'Төлөлт засах',
-              onPressed: edit,
-              icon: const Icon(Icons.edit_outlined),
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (toggle != null &&
+                    markPaid != null &&
+                    item != null &&
+                    item.open > 0)
+                  TextButton.icon(
+                    key: ValueKey('tracker-paid-${row['id']}'),
+                    onPressed: markPaid,
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    label: const Text('Төлсөн'),
+                  ),
+                IconButton(
+                  tooltip: 'Төлөлт засах',
+                  onPressed: edit,
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+              ],
             )
           : null);
   if (item == null) {
@@ -601,6 +682,7 @@ Future<bool> _editServerPayment(
   bool order = false,
   bool edit = false,
   bool markPaid = false,
+  ValueChanged<Installment>? onMarked,
 }) async {
   final first = rows.first;
   final single = rows.length == 1;
@@ -619,7 +701,9 @@ Future<bool> _editServerPayment(
     final previous = current?.paidDate;
     date = previous == null ? '' : loanDate(previous);
   }
-  var note = single && (!order || edit) ? first['note']?.toString() ?? '' : '';
+  var note = single && (!order || edit)
+      ? current?.note ?? first['note']?.toString() ?? ''
+      : '';
   String? error;
   bool busy = false;
   final result = await showDialog<bool>(
@@ -654,7 +738,14 @@ Future<bool> _editServerPayment(
                 note: note,
               );
             } else {
-              await api.mark(rows, action, date, note, amount: amount);
+              final expected = await api.mark(
+                rows,
+                action,
+                date,
+                note,
+                amount: amount,
+              );
+              if (expected != null) onMarked?.call(expected);
             }
             if (ctx.mounted) Navigator.pop(ctx, true);
           } catch (e) {

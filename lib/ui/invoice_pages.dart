@@ -1,18 +1,35 @@
 part of '../main.dart';
 
+String _orderListPath(String? branch) {
+  const path = '/order/list?no_paginate=1&sort=-created_at,-id';
+  return branch == null
+      ? path
+      : '$path&branch_id=${Uri.encodeQueryComponent(branch)}';
+}
+
 class ZarlagaInvoicePage extends StatefulWidget {
   final String apiToken;
+  final OyudentApi? sessionApi;
+  final Future<List<StockRow>?>? initialHistory;
   final String? accountId;
   final String? branchId;
   final Directory? directory;
   final List<Map<String, dynamic>> branches;
+  final bool offline;
+  final List<Map<String, dynamic>> localOrders;
+  final ValueChanged<Map<String, dynamic>>? onLocalOpen;
   const ZarlagaInvoicePage({
     super.key,
     required this.apiToken,
+    this.sessionApi,
+    this.initialHistory,
     this.accountId,
     this.branchId,
     this.directory,
     this.branches = const [],
+    this.offline = false,
+    this.localOrders = const [],
+    this.onLocalOpen,
   });
 
   @override
@@ -20,7 +37,9 @@ class ZarlagaInvoicePage extends StatefulWidget {
 }
 
 class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
-  OyudentApi get api => OyudentApi(widget.apiToken);
+  OyudentApi get api => widget.sessionApi?.token == widget.apiToken
+      ? widget.sessionApi!
+      : OyudentApi(widget.apiToken);
   static const labels = <String, String>{
     'ORDER_STATUS_PENDING': 'Хүлээгдэж буй',
     'ORDER_STATUS_PROCESSING': 'Бэлтгэж байна',
@@ -61,13 +80,90 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   PaymentState? filter;
   bool loading = true;
   String? error;
+  String? cacheNotice;
+  DateTime? cachedAt;
+  bool showingCache = false;
+  bool get offline => widget.offline || widget.apiToken.isEmpty;
+  bool get readOnly => offline || showingCache || loading;
+  static const _missingDetail =
+      'Барааны мөр хадгалагдаагүй. Холбогдоод захиалгыг нээнэ үү.';
+  final _detailAvailability = <LoanRow, bool>{};
+  int revision = 0;
+  InvoiceCache? get cache {
+    final account = widget.accountId;
+    final branch = widget.branchId;
+    if (account == null ||
+        account.trim().isEmpty ||
+        branch == null ||
+        branch.trim().isEmpty)
+      return null;
+    return InvoiceCache(
+      _posFile('invoice-cache', [account, branch], directory: widget.directory),
+      account,
+      branch,
+    );
+  }
+
   String search = '';
   final Set<String> busyOrderIds = {};
 
   @override
   void initState() {
     super.initState();
-    _loadOrders();
+    _start(initialHistory: widget.initialHistory);
+  }
+
+  @override
+  void didUpdateWidget(ZarlagaInvoicePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.accountId != widget.accountId ||
+        oldWidget.branchId != widget.branchId ||
+        oldWidget.directory?.path != widget.directory?.path ||
+        oldWidget.apiToken != widget.apiToken ||
+        oldWidget.offline != widget.offline) {
+      _start();
+    }
+  }
+
+  Future<void> _start({Future<List<StockRow>?>? initialHistory}) async {
+    final scope = ++revision;
+    _detailAvailability.clear();
+    pending.clear();
+    busyOrderIds.clear();
+    orders = [];
+    payments = _InvoicePayments([], null, null);
+    cachedAt = null;
+    showingCache = false;
+    cacheNotice = null;
+    loading = !offline;
+    error = offline ? 'Энэ салбарын зарлагыг эхлээд серверээс татна уу.' : null;
+    try {
+      final source = cache;
+      if (source != null && source.exists) {
+        loading = true;
+        error = null;
+        final saved = await source.readResponsive();
+        if (!mounted || scope != revision) return;
+        orders = saved;
+        cachedAt = source.updatedAt;
+        payments = _InvoicePayments(
+          orders.where(_delivered).toList(),
+          widget.accountId,
+          widget.directory,
+        )..loading = false;
+        showingCache = true;
+        error = null;
+      }
+    } catch (_) {
+      if (!mounted || scope != revision) return;
+      cacheNotice = 'Хадгалсан зарлагыг уншиж чадсангүй. Дахин татна уу.';
+      if (offline) error = cacheNotice;
+    }
+    if (offline) {
+      setState(() => loading = false);
+    } else {
+      await _loadOrders(initialHistory: initialHistory);
+    }
   }
 
   @override
@@ -90,39 +186,70 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     }).toList();
   }
 
-  Future<void> _loadOrders() async {
-    if (mounted) {
-      setState(() {
-        loading = true;
-        error = null;
-      });
-    }
+  Future<void> _loadOrders({Future<List<StockRow>?>? initialHistory}) async {
+    if (!mounted || offline) return;
+    final load = ++revision;
+    setState(() {
+      loading = true;
+      error = null;
+    });
     try {
-      final decoded = await api.get(
-        '/order/list?no_paginate=1&sort=-created_at,-id',
-      );
-      if (mounted) {
-        final rows = _asMapList(decoded, requiredList: true)
+      // Use the in-flight sign-in request once. Later refreshes must see
+      // orders created or edited after the screen opened.
+      List<StockRow>? initial;
+      if (initialHistory != null) {
+        try {
+          initial = await initialHistory;
+        } on Exception {
+          // Retry with the narrower branch request below.
+        }
+        if (!mounted || load != revision) return;
+      }
+      final history =
+          initial ??
+          _asMapList(
+            await api.get(_orderListPath(widget.branchId)),
+            requiredList: true,
+          );
+      if (mounted && revision == load) {
+        final rows = history
             .where(
               (order) =>
                   widget.branchId == null ||
                   _field(order, ['branch_id', 'branchId']) == widget.branchId,
             )
             .toList();
-        for (final row in rows) {
-          final id = row['id']?.toString();
-          if (id != null && marker(id).existsSync()) pending.add(id);
+        try {
+          final source = cache;
+          // A successful initialHistory is published only after the shell
+          // has persisted every branch. Avoid writing this branch twice.
+          if (source != null && (initial == null || !source.exists)) {
+            await source.saveResponsive(
+              rows,
+              active: () => mounted && revision == load,
+            );
+            if (!mounted || revision != load) return;
+          }
+          cachedAt = source?.updatedAt;
+          cacheNotice = null;
+        } catch (_) {
+          if (!mounted || revision != load) return;
+          cacheNotice =
+              'Зарлагын шинэ жагсаалтыг энэ компьютерт хадгалж чадсангүй.';
         }
+        _checkShipmentMarkers(rows);
         final next = _InvoicePayments(
           rows.where(_delivered).toList(),
           widget.accountId,
           widget.directory,
         );
         await next.readRegister(widget.accountId, widget.directory, api);
-        if (!mounted) return;
+        if (!mounted || load != revision) return;
         setState(() {
+          _detailAvailability.clear();
           orders = rows;
           payments = next;
+          showingCache = false;
         });
         if (next.loading) {
           next.loadLoans(LoanApi(api)).then((_) {
@@ -131,11 +258,74 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         }
       }
     } catch (exception) {
-      if (mounted)
-        setState(() => error = '$exception'.replaceFirst('Exception: ', ''));
+      if (!mounted || load != revision) return;
+      setState(() {
+        if (exception is OyudentApiException &&
+            (exception.status == 401 || exception.status == 403)) {
+          orders = [];
+          payments = _InvoicePayments([], null, null);
+          showingCache = false;
+          error = 'Зарлага харах эрхээ шалгаж, дахин нэвтэрнэ үү.';
+        } else if (orders.isNotEmpty || showingCache) {
+          showingCache = true;
+        } else {
+          error = 'Зарлагыг татаж чадсангүй. Холболтоо шалгана уу.';
+        }
+      });
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && load == revision) setState(() => loading = false);
     }
+  }
+
+  bool _canOpen(LoanRow order) =>
+      !readOnly ||
+      _detailAvailability.putIfAbsent(order, () {
+        try {
+          return cache?.readDetail(order) != null;
+        } catch (_) {
+          return false;
+        }
+      });
+
+  Future<({LoanRow data, bool cached})> _details(LoanRow order) async {
+    final scope = revision;
+    if (!readOnly) {
+      try {
+        final id = order['id'].toString();
+        final data = await api.orderDetails(id);
+        if (!mounted || revision != scope)
+          throw const FormatException('Салбар өөрчлөгдсөн.');
+        final branch = _field(data, ['branch_id', 'branchId']);
+        if (data['id'] != null && data['id'].toString() != id ||
+            branch != null &&
+                widget.branchId != null &&
+                branch != widget.branchId) {
+          throw const FormatException('Зарлагын дугаар эсвэл салбар зөрсөн.');
+        }
+        if ((data['items'] as List).isNotEmpty) {
+          try {
+            cache?.saveDetail(order, {'id': id, ...data});
+          } catch (_) {
+            setState(
+              () => cacheNotice = 'Зарлагын мөрүүдийг хадгалж чадсангүй.',
+            );
+          }
+        }
+        return (data: data, cached: false);
+      } catch (e) {
+        if (!mounted ||
+            revision != scope ||
+            e is FormatException ||
+            e is OyudentApiException && e.status < 500)
+          rethrow;
+        setState(() => showingCache = true);
+      }
+    }
+    final stored = cache?.readDetail(order);
+    if (stored == null) {
+      throw const FormatException(_missingDetail);
+    }
+    return (data: stored, cached: true);
   }
 
   Future<void> _openOrder(
@@ -146,9 +336,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     if (id.isEmpty || busyOrderIds.contains(id)) return;
     setState(() => busyOrderIds.add(id));
     try {
-      final data = await api.orderDetails(id);
+      final (:data, :cached) = await _details(order);
       if (!mounted) return;
-      if (_delivered(order) &&
+      if (!cached &&
+          _delivered(order) &&
           _delivered(data) &&
           data['id']?.toString() == id &&
           InvoicePayment.hasEvidence(data)) {
@@ -168,12 +359,15 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           id: id,
           order: data,
           printSummary: order,
-          startEditing: edit && data['status_code'] == 'ORDER_STATUS_RETURNED',
+          readOnly: cached,
+          startEditing:
+              !cached && edit && data['status_code'] == 'ORDER_STATUS_RETURNED',
         ),
       );
       if (saved == true && mounted)
         _notice(context, 'Захиалгын өөрчлөлтийг хадгаллаа.');
-      if (mounted &&
+      if (!cached &&
+          mounted &&
           (saved == true || data['status_code'] != order['status_code']))
         await _loadOrders();
     } catch (exception) {
@@ -189,7 +383,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     if (id == null || busyOrderIds.contains(id)) return;
     setState(() => busyOrderIds.add(id));
     try {
-      final detail = await api.orderDetails(id);
+      final (data: detail, :cached) = await _details(order);
       final saved = receiptOrder(order, detail);
       final branchId = _receiptText([
         detail['branch_id'],
@@ -209,7 +403,12 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           branch ?? (saved['branch'] is Map ? saved['branch'] as Map : null),
         ),
       ]);
-      final phone = await _buyerPhone(api, order: detail, summary: order);
+      final phone = cached
+          ? _receiptText([
+              receiptPhone(saved),
+              if (saved['company'] is Map) receiptPhone(saved['company']),
+            ])
+          : await _buyerPhone(api, order: detail, summary: order);
       if (!mounted) return;
       await showDialog<bool>(
         context: context,
@@ -229,6 +428,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     Map<String, dynamic> order,
     String statusCode,
   ) async {
+    if (readOnly) return;
     final id = order['id']?.toString();
     if (id == null || id.isEmpty || busyOrderIds.contains(id)) return;
     setState(() => busyOrderIds.add(id));
@@ -255,6 +455,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         );
         if (confirmed != true || !mounted) return;
       }
+      if (marker(id).existsSync()) {
+        pending.add(id);
+        throw const FormatException('Зарлагын төлөв шалгана уу.');
+      }
       await api.post('/order/change-status', {
         'id': id,
         'statusCode': statusCode,
@@ -275,9 +479,35 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   }
 
   final pending = <String>{};
-  File marker(String id) => _posFile('shipment-check', [id]);
+  File marker(String id) =>
+      _posFile('shipment-check', [id], directory: widget.directory);
+
+  // There are usually no unconfirmed shipments. Check the directory once
+  // instead of asking Windows for every order's file, even on a cold start.
+  void _checkShipmentMarkers(List<StockRow> rows) {
+    if (rows.isEmpty) return;
+    final directory = marker('').parent;
+    final List<FileSystemEntity> files;
+    try {
+      files = directory.listSync(followLinks: false);
+    } on PathNotFoundException {
+      return;
+    }
+    if (files.isEmpty) return;
+    String key(FileSystemEntity entry) {
+      final name = entry.uri.pathSegments.last;
+      return Platform.isWindows ? name.toLowerCase() : name;
+    }
+
+    final markers = files.map(key).toSet();
+    for (final row in rows) {
+      final id = row['id']?.toString();
+      if (id != null && markers.contains(key(marker(id)))) pending.add(id);
+    }
+  }
 
   bool canCollect(RecordRow row) =>
+      !readOnly &&
       widget.accountId?.isNotEmpty == true &&
       !payments.registerUnavailable &&
       eligibleInvoice(row) &&
@@ -290,12 +520,13 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     if (busyOrderIds.contains(id) || !canCollect(row)) return;
     setState(() => busyOrderIds.add(id));
     try {
-      final source = await _openRegister(
+      final opened = await _openRegister(
         widget.accountId!,
         widget.directory,
         api,
       );
-      final snapshot = await source.read();
+      final source = opened.source;
+      final snapshot = opened.initial ?? await source.read();
       if (!mounted) return;
       if ((snapshot.due(row) ?? 0) <= 0) {
         await _loadOrders();
@@ -397,6 +628,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   }
 
   Future<void> checkShipment(Map<String, dynamic> order) async {
+    if (readOnly) return;
     final id = order['id'].toString();
     if (busyOrderIds.contains(id)) return;
     setState(() => busyOrderIds.add(id));
@@ -442,6 +674,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   }
 
   Future<void> _shipOrder(Map<String, dynamic> order) async {
+    if (readOnly) return;
     final id = order['id']?.toString();
     if (id == null || id.isEmpty || busyOrderIds.contains(id)) return;
     final date = await showDatePicker(
@@ -474,6 +707,11 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     if (confirmed != true || !mounted) return;
     setState(() => busyOrderIds.add(id));
     try {
+      // A second till or window may have left a marker since the list loaded.
+      if (marker(id).existsSync()) {
+        pending.add(id);
+        throw const FormatException('Зарлагын төлөв шалгана уу.');
+      }
       _writeLocal(marker(id), {'pending': true});
       pending.add(id);
       await api.post('/order/$id/ship', {'invoiceDate': _isoDateTime(date)});
@@ -494,9 +732,104 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     }
   }
 
+  List<LoanRow> get _localMatches {
+    if (deliveredOnly ||
+        widget.localOrders.isEmpty ||
+        widget.accountId?.isNotEmpty != true ||
+        widget.branchId == null) {
+      return const [];
+    }
+    final known = {
+      for (final row in orders) row['id'].toString().toLowerCase(),
+    };
+    final query = search.toLowerCase();
+    return widget.localOrders.where((entry) {
+      final body = entry['body'];
+      final receipt = entry['receipt'];
+      if (body is! Map ||
+          receipt is! Map ||
+          body['branchId']?.toString() != widget.branchId)
+        return false;
+      if (entry['sent'] == true &&
+          known.contains(body['requestId']?.toString().toLowerCase())) {
+        return false;
+      }
+      return query.isEmpty ||
+          [
+            body['invoiceNumber'],
+            receipt['buyer'],
+            receipt['register'],
+          ].any((v) => v?.toString().toLowerCase().contains(query) == true);
+    }).toList();
+  }
+
+  Widget _localCard(LoanRow entry) {
+    final body = entry['body'] as LoanRow;
+    final receipt = entry['receipt'] as Map;
+    final issue = entry['issue']?.toString().trim() ?? '';
+    final sent = entry['sent'] == true;
+    return Container(
+      key: ValueKey(body['requestId']),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panelColor,
+        border: Border.all(color: (sent ? green : warningInk).withAlpha(120)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${body['invoiceNumber']}  ·  ${receipt['buyer'] ?? '—'}',
+            style: const TextStyle(
+              color: ink,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            [
+              _displayApiDate(body['invoiceDate']),
+              if (body['items'] is List) '${body['items'].length} мөр',
+              _mnt(invoiceTotal(body)),
+            ].join('   ·   '),
+            style: const TextStyle(color: muted),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 14,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                sent
+                    ? 'Илгээсэн · Шинэчлэлт хүлээж байна'
+                    : 'Энэ компьютер · Синк хүлээж байна',
+                style: TextStyle(
+                  color: sent ? green : warningInk,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (widget.onLocalOpen != null)
+                TextButton.icon(
+                  onPressed: () => widget.onLocalOpen!(entry),
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Хэвлэх / PDF'),
+                ),
+            ],
+          ),
+          if (issue.isNotEmpty)
+            Text(issue, style: const TextStyle(color: errorInk)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final matches = filteredOrders;
+    final local = _localMatches;
+    final showColdStart = loading && orders.isEmpty && local.isEmpty;
     final visible = !deliveredOnly || filter == null
         ? matches
         : matches
@@ -506,10 +839,19 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
       children: [
         _TopBar(
           title: 'Зарлагын баримтууд',
-          subtitle: 'Захиалга, хүргэлт ба төлбөрийн төлөв',
+          subtitle: showingCache || offline
+              ? [
+                  loading ? 'Шинэчилж байна' : 'Офлайн',
+                  if (cachedAt != null)
+                    'Хадгалсан ${_displayApiDate(cachedAt)}',
+                  'Серверийн баримтыг зөвхөн харна',
+                ].join('  ·  ')
+              : 'Захиалга, хүргэлт ба төлбөрийн төлөв',
           trailing: IconButton.filledTonal(
             tooltip: 'Баримтуудыг шинэчлэх',
-            onPressed: loading ? null : _loadOrders,
+            onPressed: offline || loading || busyOrderIds.isNotEmpty
+                ? null
+                : _loadOrders,
             icon: const Icon(Icons.refresh),
           ),
         ),
@@ -540,34 +882,45 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             ),
           ),
         ),
-        if (deliveredOnly && !loading && error == null) _filters(matches),
+        if (loading && !showColdStart) const LinearProgressIndicator(),
+        if (cacheNotice != null && cacheNotice != error)
+          Text(cacheNotice!, style: const TextStyle(color: warningInk)),
+        if (error != null && local.isNotEmpty)
+          Text(error!, style: const TextStyle(color: warningInk)),
+        if (deliveredOnly && error == null && !showColdStart) _filters(matches),
         Expanded(
-          child: loading
+          child: showColdStart
               ? const _BusyBar('Захиалгуудыг ачаалж байна…')
-              : error != null
+              : error != null && local.isEmpty
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(error!, style: const TextStyle(color: muted)),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: _loadOrders,
-                        child: const Text('Дахин оролдох'),
-                      ),
+                      if (!offline) ...[
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: _loadOrders,
+                          child: const Text('Дахин оролдох'),
+                        ),
+                      ],
                     ],
                   ),
                 )
-              : visible.isEmpty
+              : visible.isEmpty && local.isEmpty
               ? const Center(child: Text('Тохирох баримт олдсонгүй.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(26, 8, 26, 26),
                   key: ValueKey((deliveredOnly, filter, search)),
-                  itemCount: visible.length,
+                  itemCount: visible.length + local.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) => deliveredOnly
-                      ? _paymentCard(visible[index])
-                      : _invoiceCard(visible[index]),
+                  itemBuilder: (context, index) {
+                    if (index < local.length) return _localCard(local[index]);
+                    final order = visible[index - local.length];
+                    return deliveredOnly
+                        ? _paymentCard(order)
+                        : _invoiceCard(order);
+                  },
                 ),
         ),
       ],
@@ -665,6 +1018,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   }
 
   Future<void> _schedule(LoanRow row) async {
+    if (readOnly) return;
     final id = row['id'].toString();
     final book = payments;
     final detail = await _openLoanDetail(
@@ -716,12 +1070,18 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           Wrap(
             spacing: 8,
             children: [
-              TextButton.icon(
-                onPressed: busy || id.isEmpty ? null : () => _openOrder(row),
-                icon: const Icon(Icons.receipt_long_outlined),
-                label: const Text('Захиалга харах'),
-              ),
-              if (row['is_loan'] == true && id.isNotEmpty)
+              if (_canOpen(row))
+                TextButton.icon(
+                  onPressed: busy || id.isEmpty ? null : () => _openOrder(row),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('Захиалга харах'),
+                )
+              else if (!loading)
+                const Text(
+                  _missingDetail,
+                  style: TextStyle(color: muted, fontSize: 12),
+                ),
+              if (!readOnly && row['is_loan'] == true && id.isNotEmpty)
                 TextButton.icon(
                   onPressed: busy || payments.loading
                       ? null
@@ -730,7 +1090,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                   label: const Text('Зээлийн хуваарь'),
                 ),
               if (canCollect(row)) payButton(row, busy),
-              if (payments.canNote(row))
+              if (!readOnly && payments.canNote(row))
                 TextButton.icon(
                   onPressed: () => _note(row),
                   icon: const Icon(Icons.edit_note),
@@ -748,6 +1108,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     String status, {
     required bool busy,
   }) {
+    if (readOnly) return const SizedBox.shrink();
     final choices = transitions[status] ?? const <String>[];
     if (choices.isEmpty) return const SizedBox.shrink();
     final id = order['id']?.toString() ?? '';
@@ -909,6 +1270,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     final statusCode = (order['status_code'] ?? 'Тодорхойгүй').toString();
     final orderId = order['id']?.toString() ?? '';
     final rowBusy = busyOrderIds.contains(orderId);
+    final canOpen = _canOpen(order);
     final company = (order['company_name'] ?? 'Байгууллага сонгоогүй')
         .toString();
     final invoiceNumber = (order['invoice_number'] ?? orderId).toString();
@@ -977,8 +1339,17 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             children: [
               if (_delivered(order)) _PaymentBadge(payments.payment(order)),
               if (canCollect(order)) payButton(order, rowBusy),
-              _InvoiceDownload(api, order),
-              if (order['is_loan'] == true && orderId.isNotEmpty)
+              if (canOpen)
+                _InvoiceDownload(
+                  order,
+                  () async => (await _details(order)).data,
+                )
+              else if (!loading)
+                const Text(
+                  _missingDetail,
+                  style: TextStyle(color: muted, fontSize: 12),
+                ),
+              if (!readOnly && order['is_loan'] == true && orderId.isNotEmpty)
                 TextButton.icon(
                   onPressed: rowBusy || (_delivered(order) && payments.loading)
                       ? null
@@ -986,17 +1357,19 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                   icon: const Icon(Icons.calendar_today_outlined),
                   label: const Text('Зээлийн хуваарь'),
                 ),
-              TextButton.icon(
-                onPressed: rowBusy ? null : () => _openOrder(order),
-                icon: const Icon(Icons.receipt_long_outlined),
-                label: const Text('Захиалга харах'),
-              ),
-              TextButton.icon(
-                onPressed: rowBusy ? null : () => _printOrder(order),
-                icon: const Icon(Icons.print_outlined),
-                label: const Text('Хэвлэх / PDF'),
-              ),
-              if (statusCode == 'ORDER_STATUS_SHIPPING')
+              if (canOpen) ...[
+                TextButton.icon(
+                  onPressed: rowBusy ? null : () => _openOrder(order),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('Захиалга харах'),
+                ),
+                TextButton.icon(
+                  onPressed: rowBusy ? null : () => _printOrder(order),
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Хэвлэх / PDF'),
+                ),
+              ],
+              if (!readOnly && statusCode == 'ORDER_STATUS_SHIPPING')
                 TextButton.icon(
                   style: TextButton.styleFrom(foregroundColor: errorInk),
                   onPressed: rowBusy || pending.contains(orderId)
@@ -1005,7 +1378,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                   icon: const Icon(Icons.cancel_outlined),
                   label: const Text('Хүргэлт цуцлах'),
                 ),
-              if (statusCode == 'ORDER_STATUS_RETURNED')
+              if (!readOnly && statusCode == 'ORDER_STATUS_RETURNED')
                 OutlinedButton.icon(
                   onPressed: rowBusy
                       ? null
@@ -1017,7 +1390,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           ),
           Wrap(
             children: [
-              if (pending.contains(orderId))
+              if (!readOnly && pending.contains(orderId))
                 TextButton.icon(
                   onPressed: rowBusy ? null : () => checkShipment(order),
                   icon: const Icon(Icons.sync),

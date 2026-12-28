@@ -160,7 +160,12 @@ class _NavItem extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: SizedBox(
-          height: MediaQuery.sizeOf(context).height < 760 ? 38 : 46,
+          height: switch (MediaQuery.sizeOf(context).height) {
+            < 690 => 31,
+            < 760 => 35,
+            < 850 => 38,
+            _ => 46,
+          },
           child: Row(
             children: [
               Container(

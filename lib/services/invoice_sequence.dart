@@ -37,16 +37,7 @@ class OutgoingInvoiceNumber {
         businessYear ??
         DateTime.now().toUtc().add(const Duration(hours: 8)).year;
     if (year < 1000 || year > 9999) throw RangeError.value(year, 'year');
-    var highest = 0;
-    for (final row in orders) {
-      final value = row['invoice_number'] ?? row['invoiceNumber'];
-      if (value is! String) continue;
-      final m = _pattern.firstMatch(value.trim());
-      if (m == null || m[1] != '$year') continue;
-      final a = int.parse(m[2]!), b = int.parse(m[3]!), c = int.parse(m[4]!);
-      if (a == 0 || b == 0 || c == 0) continue;
-      highest = max(highest, ((a - 1) * 999 + b - 1) * 99 + c);
-    }
+    var highest = highestIssued(orders, year);
     final filename = 'oyudent-invoice-serial-v2-$year.txt';
     final counters = [
       '${local.path}/$filename',
@@ -59,6 +50,20 @@ class OutgoingInvoiceNumber {
       throw FormatException('Баримтын дугаар $year-999/999/99 хүрсэн байна.');
     }
     return OutgoingInvoiceNumber._(counters, highest + 1, year, claim);
+  }
+
+  static int highestIssued(Iterable<Map<String, dynamic>> orders, int year) {
+    var highest = 0;
+    for (final row in orders) {
+      final value = row['invoice_number'] ?? row['invoiceNumber'];
+      if (value is! String) continue;
+      final m = _pattern.firstMatch(value.trim());
+      if (m == null || m[1] != '$year') continue;
+      final a = int.parse(m[2]!), b = int.parse(m[3]!), c = int.parse(m[4]!);
+      if (a == 0 || b == 0 || c == 0) continue;
+      highest = max(highest, ((a - 1) * 999 + b - 1) * 99 + c);
+    }
+    return highest;
   }
 
   Future<void> reserve() async {

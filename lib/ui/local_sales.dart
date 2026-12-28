@@ -35,7 +35,7 @@ extension _SalesRecovery on _PosShellState {
         ], directory: widget.draftDirectory);
 
   void _saveDraft({bool strict = false}) {
-    if (!draftReady || !mounted || !isApiConnected) {
+    if (!draftReady || !mounted || !_hasSales) {
       if (strict) throw StateError('Ноорог хадгалахад бэлэн биш байна.');
       return;
     }
@@ -55,6 +55,7 @@ extension _SalesRecovery on _PosShellState {
                 'loanMonths': orderMonths,
                 'loanStart': orderStart,
                 'printedOrder': printedOrder,
+                if (printedReceipt != null) 'printedReceipt': printedReceipt,
                 'vatAccount': vatAccountController.text,
                 'noVatAccount': noVatAccountController.text,
                 'note': noteController.text,
@@ -88,6 +89,7 @@ extension _SalesRecovery on _PosShellState {
     draftReady = false;
     recoveredDraft = false;
     printedOrder = null;
+    printedReceipt = null;
     final branch = selectedBranchId;
     try {
       final file = _draftFile;
@@ -95,6 +97,20 @@ extension _SalesRecovery on _PosShellState {
       final data = jsonDecode(file.readAsStringSync()) as Map;
       final lines = data['lines'] as List;
       printedOrder = data['printedOrder'] as Map<String, dynamic>?;
+      printedReceipt = data['printedReceipt'] as StockRow?;
+      if (printedReceipt != null && printedOrder != null) {
+        // A power failure between queue write and draft cleanup must not
+        // print or enqueue another receipt with a new number.
+        final committed = _queue(
+          activeDraftUser!,
+          branch!,
+        ).enqueue(printedOrder!, printedReceipt!);
+        _refreshLocalStock(committed);
+        _writeLocal(file, null);
+        printedOrder = null;
+        printedReceipt = null;
+        return;
+      }
       final restore = printedOrder != null
           ? true
           : await showDialog<bool>(
@@ -185,7 +201,8 @@ extension _SalesRecovery on _PosShellState {
       if (mounted)
         _notice(context, 'Ноорог сэргээж чадсангүй: $e', failed: true);
     } finally {
-      if (mounted && branch == selectedBranchId) draftReady = true;
+      if (mounted && branch == selectedBranchId)
+        _updateRegister(() => draftReady = true);
     }
   }
 
@@ -204,17 +221,8 @@ extension _SalesRecovery on _PosShellState {
     final stock = products;
     _scanning = true;
     try {
-      final available = <Product>[];
-      var found = false;
-      for (final (i, product) in stock.indexed) {
-        if (product.barcode.trim() != code) continue;
-        found = true;
-        if (_hasOrderIds(product.apiStock) &&
-            product.quantity >= (cart[i] ?? 0) + 1) {
-          available.add(product);
-        }
-      }
-      if (!found) {
+      final indices = _saleIndex.byBarcode[code];
+      if (indices == null) {
         _applySearch(code);
         _notice(context, 'Баркод олдсонгүй: $code');
         searchController.selection = TextSelection(
@@ -224,13 +232,19 @@ extension _SalesRecovery on _PosShellState {
         return;
       }
       _resetSaleSearch();
+      final available = [
+        for (final i in indices)
+          if (_hasOrderIds(stock[i].apiStock) &&
+              stock[i].quantity >= (cart[i] ?? 0) + 1)
+            i,
+      ];
       if (available.isEmpty) {
         _notice(context, 'Энэ баркодын борлуулах үлдэгдэл хүрэлцэхгүй.');
         return;
       }
       final selected = available.length == 1
           ? available.single
-          : await showDialog<Product>(
+          : await showDialog<int>(
               context: context,
               builder: (ctx) => AlertDialog(
                 title: const Text('Баркодын бараа сонгох'),
@@ -240,7 +254,7 @@ extension _SalesRecovery on _PosShellState {
                   child: ListView.builder(
                     itemCount: available.length,
                     itemBuilder: (_, i) {
-                      final p = available[i];
+                      final p = stock[available[i]];
                       return ListTile(
                         title: Text(p.name),
                         subtitle: Text(
@@ -254,7 +268,7 @@ extension _SalesRecovery on _PosShellState {
                               .where((s) => s.isNotEmpty)
                               .join(' · '),
                         ),
-                        onTap: () => Navigator.pop(ctx, p),
+                        onTap: () => Navigator.pop(ctx, available[i]),
                       );
                     },
                   ),
@@ -276,8 +290,7 @@ extension _SalesRecovery on _PosShellState {
           checkoutBusy ||
           printedOrder != null)
         return;
-      final index = stock.indexOf(selected);
-      if (index < 0 || selected.quantity < (cart[index] ?? 0) + 1) return;
+      if (stock[selected].quantity < (cart[selected] ?? 0) + 1) return;
       _addToCart(selected);
       _highlightScan(selected);
     } catch (error, stack) {

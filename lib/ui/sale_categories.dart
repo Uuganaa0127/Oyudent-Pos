@@ -1,45 +1,138 @@
 part of '../main.dart';
 
-/// Count the same product cards that checkout displays, never lots or variants.
-/// A category remains accessible when the current barcode search has no hits.
+/// Owned by a single stock snapshot. Replacing the product list or category
+/// directory invalidates every derived list together, including search hits.
+class _SaleIndex {
+  _SaleIndex(this.products, this.apiCategories, this.lowStockThreshold);
+  final List<Product> products;
+  final List<StockRow> apiCategories;
+  final int lowStockThreshold;
+  late final _groups = _ProductGroup.byProduct(products);
+  late final lowStock = _groups
+      .where((g) => g.branchQuantity <= lowStockThreshold)
+      .toList();
+  late final options = _categoryOptions();
+
+  // A scanner supplies an exact code. Keep leading zeros and every lot
+  // with that code, then check current cart quantities at scan time.
+  late final byBarcode = _barcodeIndex();
+  Map<String, List<int>> _barcodeIndex() {
+    final positions = <String, List<int>>{};
+    for (final (index, product) in products.indexed) {
+      final code = product.barcode.trim();
+      if (code.isNotEmpty) (positions[code] ??= []).add(index);
+    }
+    return positions;
+  }
+
+  List<MapEntry<String, String>> _categoryOptions() {
+    final options = <MapEntry<String, String>>[];
+    for (final category in apiCategories) {
+      final code = (category['code'] ?? category['id'] ?? '').toString();
+      final name =
+          (category['name'] ??
+                  category['mn_name'] ??
+                  category['additional'] ??
+                  '')
+              .toString();
+      if (name.trim().isNotEmpty)
+        options.add(MapEntry(code.isEmpty ? name : code, name));
+    }
+    if (options.isEmpty) {
+      final seen = <String>{};
+      for (final product in products) {
+        final name = product.categoryName.trim();
+        if (name.isNotEmpty &&
+            seen.add(
+              product.categoryCode.isEmpty ? name : product.categoryCode,
+            )) {
+          options.add(
+            MapEntry(
+              product.categoryCode.isEmpty ? name : product.categoryCode,
+              name,
+            ),
+          );
+        }
+      }
+    }
+    return [const MapEntry('Бүх бараа', 'Бүх бараа'), ...options];
+  }
+
+  // Some stock responses carry only names, even when the directory has codes.
+  late final _byName = {
+    for (final entry in Map<String, String>.fromEntries(options).entries)
+      entry.value.trim().toLowerCase(): entry.key,
+  };
+
+  String _categoryId(Product product) {
+    if (product.categoryCode.isNotEmpty) return product.categoryCode;
+    final name = product.categoryName.trim();
+    return _byName[name.toLowerCase()] ?? name;
+  }
+
+  Map<String, List<_ProductGroup>> _byCategory(List<_ProductGroup> groups) {
+    final buckets = {_SaleCatalog.all: groups};
+    for (final group in groups) {
+      final id = _categoryId(group.product);
+      if (id != _SaleCatalog.all) (buckets[id] ??= []).add(group);
+    }
+    return buckets;
+  }
+
+  late final _unfiltered = _byCategory(_groups);
+  late final _labels = _categoryLabels();
+
+  Map<String, String> _categoryLabels() {
+    final labels = Map<String, String>.fromEntries(options);
+    labels.removeWhere((id, _) => !_unfiltered.containsKey(id));
+    for (final entry in _unfiltered.entries) {
+      // Keep categories that have not yet reached the directory.
+      labels.putIfAbsent(entry.key, () {
+        final name = entry.value.first.product.categoryName.trim();
+        return name.isEmpty ? entry.key : name;
+      });
+    }
+    // Only offer "Uncategorized" when it narrows down this branch's stock.
+    if (labels.length == 2) labels.remove('');
+    return labels;
+  }
+
+  // Hold two result sets at most. Clearing the search or changing category,
+  // cart or VAT never rescans the warehouse.
+  late Map<String, List<_ProductGroup>> _matches = _unfiltered;
+  String _query = '';
+
+  _SaleCatalog filter(String query, String selected) {
+    final normalized = query.trim().toLowerCase();
+    if (_query != normalized) {
+      if (normalized.isEmpty) {
+        _matches = _unfiltered;
+      } else {
+        // Appending text can only narrow the matches, including multi-word
+        // searches. Backspacing and replacements restart from the full list.
+        final candidates = normalized.startsWith(_query)
+            ? _matches[_SaleCatalog.all]!
+            : _groups;
+        final terms = _searchTerms(normalized);
+        _matches = _byCategory([
+          for (final group in candidates)
+            if (group.matchesTerms(terms)) group,
+        ]);
+      }
+      _query = normalized;
+    }
+    return _SaleCatalog(selected, _labels, _matches);
+  }
+}
+
 class _SaleCatalog {
   static const all = 'Бүх бараа';
+  const _SaleCatalog(this.selected, this.labels, this._matches);
   final String selected;
-  final visible = <_ProductGroup>[];
-  final counts = <String, int>{all: 0};
   final Map<String, String> labels;
-
-  _SaleCatalog({
-    required List<MapEntry<String, String>> options,
-    required List<_ProductGroup> groups,
-    required String query,
-    required this.selected,
-  }) : labels = {all: all, ...Map.fromEntries(options)} {
-    final byName = {
-      for (final entry in labels.entries)
-        entry.value.trim().toLowerCase(): entry.key,
-    };
-    final search = query.trim().toLowerCase();
-    for (final group in groups) {
-      final p = group.product;
-      final name = p.categoryName.trim();
-      final code = p.categoryCode;
-      // Some stock responses carry only the category name, even when the
-      // directory supplies codes. Retain new categories missing there too.
-      final id = code.isNotEmpty ? code : byName[name.toLowerCase()] ?? name;
-      if (id != all) {
-        labels.putIfAbsent(id, () => name.isEmpty ? id : name);
-        counts.putIfAbsent(id, () => 0);
-      }
-      if (search.isNotEmpty && !group.matches(search)) continue;
-      counts[all] = counts[all]! + 1;
-      if (id != all) counts[id] = counts[id]! + 1;
-      if (selected == all || selected == id) visible.add(group);
-    }
-    labels.removeWhere((id, _) => !counts.containsKey(id));
-    // Show "Uncategorized" only when it narrows down the branch inventory.
-    if (labels.length == 2) labels.remove('');
-  }
+  final Map<String, List<_ProductGroup>> _matches;
+  List<_ProductGroup> get visible => _matches[selected] ?? const [];
+  int count(String id) => _matches[id]?.length ?? 0;
 }
 
 class _SaleCategories extends StatelessWidget {
@@ -60,7 +153,7 @@ class _SaleCategories extends StatelessWidget {
   };
 
   String count(String id) {
-    final n = catalog.counts[id] ?? 0;
+    final n = catalog.count(id);
     return translate('$n бараа', n == 1 ? '1 product' : '$n products');
   }
 
@@ -179,7 +272,7 @@ class _SaleCategories extends StatelessWidget {
     child: FittedBox(
       fit: BoxFit.scaleDown,
       child: Text(
-        active ? count(id) : '${catalog.counts[id]}',
+        active ? count(id) : '${catalog.count(id)}',
         style: TextStyle(
           color: active ? Colors.white : muted,
           fontSize: 12,

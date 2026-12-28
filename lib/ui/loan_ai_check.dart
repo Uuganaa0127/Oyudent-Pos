@@ -9,7 +9,9 @@ class _LoanAiCheck extends StatefulWidget {
     required this.dates,
     required this.missing,
     required this.other,
+    this.autoRun = false,
   });
+  final bool autoRun;
   final int contracts, rows, schedule, dates, missing, other;
   factory _LoanAiCheck.ledger(LoanOverview data, int held) => _LoanAiCheck(
     contracts: data.contracts,
@@ -54,6 +56,12 @@ class _LoanAiCheck extends StatefulWidget {
 }
 
 class _LoanAiCheckState extends State<_LoanAiCheck> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoRun && widget.contracts > 0) review();
+  }
+
   LocalLoanAi? task;
   String? message;
   bool error = false;

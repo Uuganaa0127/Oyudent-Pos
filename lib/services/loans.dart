@@ -21,7 +21,10 @@ DateTime? parseLoanDate(String value, {bool excel = false}) {
     value
         .trim()
         .replaceAll(RegExp(r'\s+он(?:ы)?\s+'), '.')
-        .replaceAll(RegExp(r'\s+сар(?:ын)?\s+'), '.')
+        .replaceAll(
+          RegExp(r'(?:\s*[-‑–]\s*(?:р|дугаар|дүгээр))?\s*сар(?:ын)?\s*'),
+          '.',
+        )
         .replaceFirst(RegExp(r'\s+өдөр$'), ''),
   );
 
@@ -60,10 +63,14 @@ class Installment {
     this.received,
     this.paidDate,
     this.note = '',
+    this.serverId,
+    this.version,
   });
   final DateTime due;
   final int amount;
   final String note;
+  final String? serverId;
+  final Object? version;
   int? received;
   // Actual date of the latest receipt in the cumulative amount. Legacy
   // payments may be undated. Never substitute the scheduled date for it.
@@ -91,12 +98,34 @@ class Installment {
     if (paidDate != null) loanDate(paidDate!),
   ];
 
+  // Keep IDs and concurrency tokens out of Excel and contract payloads.
+  List<Object?> toLedgerRow() => [
+    ...toRow(),
+    if (serverId != null || version != null) ...[
+      if (paidDate == null) null,
+      serverId,
+      version,
+    ],
+  ];
+
+  Installment copy() => Installment(
+    due,
+    amount,
+    received: received,
+    paidDate: paidDate,
+    note: note,
+    serverId: serverId,
+    version: version,
+  );
+
   factory Installment.fromRow(List row) => Installment(
     parseLoanDate(row[0])!,
     row[1],
     received: row[2],
     note: row[3],
     paidDate: row.length > 4 && row[4] != null ? parseLoanDate(row[4])! : null,
+    serverId: row.length > 5 ? row[5] : null,
+    version: row.length > 6 ? row[6] : null,
   );
 
   String status(DateTime today) {
@@ -245,6 +274,7 @@ class LoanDraft {
     required this.id,
     required this.contractNumber,
     required this.borrower,
+    this.trackerSource,
     this.companyId,
     this.phone = '',
     this.seller = '',
@@ -266,12 +296,15 @@ class LoanDraft {
   final int total, downPayment, months;
   final List<Installment>? customRows;
   int get principal => total - downPayment;
-  String get source => '$borrower №$contractNumber';
+  // Keep the legal borrower separate from the tracker source filename.
+  final String? trackerSource;
+  String get source => trackerSource ?? '$borrower №$contractNumber';
 
   LoanDraft withCompany(String? id) => LoanDraft(
     id: this.id,
     contractNumber: contractNumber,
     borrower: borrower,
+    trackerSource: trackerSource,
     companyId: id,
     phone: phone,
     seller: seller,
@@ -383,6 +416,7 @@ class LoanDraft {
     'id': id,
     'contractNumber': contractNumber,
     'borrower': borrower,
+    if (trackerSource != null) 'trackerSource': trackerSource,
     'companyId': companyId,
     'phone': phone,
     'seller': seller,
@@ -402,6 +436,7 @@ class LoanDraft {
     id: data['id'],
     contractNumber: data['contractNumber'],
     borrower: data['borrower'],
+    trackerSource: data['trackerSource'],
     companyId: data['companyId'],
     phone: data['phone'] ?? '',
     seller: data['seller'] ?? '',
@@ -462,6 +497,15 @@ class Loan {
 
   /// Set once the server has this contract. The local rows are then a copy.
   String? serverId;
+  String? serverSource, serverNumber, serverFile;
+
+  Loan withRows(List<Installment> next) =>
+      Loan(source, next, agreement: agreement)
+        ..companyId = companyId
+        ..serverId = serverId
+        ..serverSource = serverSource
+        ..serverNumber = serverNumber
+        ..serverFile = serverFile;
   int overdue(DateTime today) => rows
       .where((r) => r.received != null && r.due.isBefore(today))
       .fold(0, (sum, r) => sum + r.open);
@@ -525,16 +569,105 @@ Map<Loan, String> suggestLoanCompanies(
   return result;
 }
 
+/// Both receipts survive a restart. The original version must never be
+/// replaced by a newer server version while a cashier's edit is pending.
+class PendingLoanPayment {
+  PendingLoanPayment({
+    required this.loanId,
+    required this.name,
+    required this.companyId,
+    required this.contractNumber,
+    required Installment original,
+    required Installment payment,
+    this.attempted = false,
+  }) : _original = original.copy(),
+       _payment = payment.copy();
+
+  final String loanId, name;
+  final String? companyId, contractNumber;
+  final Installment _original, _payment;
+  final bool attempted;
+  Installment get original => _original.copy();
+  Installment get payment => _payment.copy();
+
+  bool matches(Loan loan, Installment row) =>
+      loan.serverId == loanId &&
+      row.due == _original.due &&
+      row.amount == _original.amount;
+
+  PendingLoanPayment withAttempt() => PendingLoanPayment(
+    loanId: loanId,
+    name: name,
+    companyId: companyId,
+    contractNumber: contractNumber,
+    original: _original,
+    payment: _payment,
+    attempted: true,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'loanId': loanId,
+    'name': name,
+    'companyId': companyId,
+    'contractNumber': contractNumber,
+    'original': _original.toLedgerRow(),
+    'payment': _payment.toLedgerRow(),
+    'attempted': attempted,
+  };
+
+  factory PendingLoanPayment.fromJson(Map data) => PendingLoanPayment(
+    loanId: data['loanId'],
+    name: data['name'],
+    companyId: data['companyId'],
+    contractNumber: data['contractNumber'],
+    original: Installment.fromRow(data['original']),
+    payment: Installment.fromRow(data['payment']),
+    attempted: data['attempted'],
+  );
+}
+
+/// Local references only. Never include the Word bytes or a filesystem path
+/// in a ledger, tracker workbook, API request, or AI prompt.
+typedef LoanWordRef = ({String digest, String filename});
+
 class LoanBook {
   LoanBook(
     this.loans, {
     this.review = const [],
     this.excluded = const [],
     List<LoanDraft> drafts = const [],
-  }) : drafts = List.of(drafts);
+    List<PendingLoanPayment> pending = const [],
+    this.lastSyncedAt,
+    this.originals = const {},
+  }) : drafts = List.of(drafts),
+       pending = List.of(pending);
   final List<Loan> loans;
   final List<LoanDraft> drafts;
+  final List<PendingLoanPayment> pending;
+  final Map<String, LoanWordRef> originals;
+  DateTime? lastSyncedAt;
   final List<List<Object?>> review, excluded;
+  bool hasPending(Loan loan) => pending.any((p) => p.loanId == loan.serverId);
+  PendingLoanPayment? pendingFor(Loan loan, Installment row) =>
+      pending.where((p) => p.matches(loan, row)).firstOrNull;
+
+  LoanBook copyWith({
+    List<Loan>? loans,
+    List<LoanDraft>? drafts,
+    List<PendingLoanPayment>? pending,
+    DateTime? lastSyncedAt,
+    List<List<Object?>>? review,
+    List<List<Object?>>? excluded,
+    Map<String, LoanWordRef>? originals,
+  }) => LoanBook(
+    loans ?? this.loans,
+    drafts: drafts ?? this.drafts,
+    pending: pending ?? this.pending,
+    lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+    review: review ?? this.review,
+    excluded: excluded ?? this.excluded,
+    originals: originals ?? this.originals,
+  );
   int get rowCount => loans.fold(0, (sum, l) => sum + l.rows.length);
   int get heldCount => excluded.map((r) => r.first).toSet().length;
   int week(DateTime today) => loans
@@ -550,7 +683,7 @@ class LoanBook {
     if (next.map((d) => d.id).toSet().length != next.length) {
       throw const FormatException('Нооргийн дугаар давхардлаа.');
     }
-    return LoanBook(loans, review: review, excluded: excluded, drafts: next);
+    return copyWith(drafts: next);
   }
 
   void _checkDraft(LoanDraft draft) {
@@ -586,15 +719,13 @@ class LoanBook {
     final draft = drafts.where((d) => d.id == id).firstOrNull;
     if (draft == null) throw const FormatException('Ноорог олдсонгүй.');
     _checkDraft(draft);
-    return LoanBook(
-      [
+    return copyWith(
+      loans: [
         ...loans,
         Loan(draft.source, draft.rows, agreement: draft)
           ..companyId = draft.companyId,
       ],
       drafts: drafts.where((d) => d.id != id).toList(),
-      review: review,
-      excluded: excluded,
     );
   }
 
@@ -602,13 +733,34 @@ class LoanBook {
   // Dates alone are ambiguous when a source lists the same day twice.
   ({int replaced, int conflicts, int kept}) reconcile(LoanBook previous) {
     // A server snapshot must leave pending local agreements intact.
+    if (identical(previous, this)) return (replaced: 0, conflicts: 0, kept: 0);
+    if (pending.isNotEmpty)
+      throw const FormatException('Хүлээгдэж буй төлөлттэй байна.');
+    pending.addAll(previous.pending);
+    lastSyncedAt ??= previous.lastSyncedAt;
     drafts
       ..clear()
       ..addAll(previous.drafts);
     final old = {for (final loan in previous.loans) loan.source: loan};
+    final held = {
+      for (final loan in previous.loans)
+        if (previous.hasPending(loan)) loan.serverId: loan,
+    };
     int matched = 0, conflicts = 0, kept = 0;
     for (final (index, loan) in loans.indexed) {
-      final existing = old[loan.source];
+      final existing = held[loan.serverId] ?? old[loan.source];
+      if (existing != null && previous.hasPending(existing)) {
+        if (loan.serverId != null && loan.serverId != existing.serverId) {
+          throw const FormatException(
+            'Хүлээгдэж буй төлөлтийн гэрээ зөрж байна.',
+          );
+        }
+        loans[index] = existing;
+        held.remove(existing.serverId);
+        matched++;
+        kept += pending.where((p) => p.loanId == existing.serverId).length;
+        continue;
+      }
       if (existing?.agreement != null && !loan.sameSchedule(existing!)) {
         throw FormatException(
           '${loan.name} гэрээний хуваарь зөрж байна. Импорт хийгдээгүй.',
@@ -635,12 +787,11 @@ class LoanBook {
         }
       }
       if (existing.agreement != null) {
-        loans[index] =
-            Loan(loan.source, loan.rows, agreement: existing.agreement)
-              ..companyId = existing.companyId
-              ..serverId = existing.serverId;
+        loans[index] = existing.withRows(loan.rows);
       }
     }
+    loans.addAll(held.values);
+    matched += held.length;
     final names = loans.map((loan) => loan.source.toLowerCase()).toSet();
     for (final loan in previous.loans.where((l) => l.agreement != null)) {
       if (names.contains(loan.source.toLowerCase())) continue;
@@ -652,6 +803,14 @@ class LoanBook {
 
   Map<String, dynamic> toJson() => {
     'version': 1,
+    if (lastSyncedAt != null)
+      'lastSyncedAt': lastSyncedAt!.toUtc().toIso8601String(),
+    if (pending.isNotEmpty) 'pending': [for (final p in pending) p.toJson()],
+    if (originals.isNotEmpty)
+      'originals': {
+        for (final e in originals.entries)
+          e.key: {'digest': e.value.digest, 'filename': e.value.filename},
+      },
     'drafts': [for (final draft in drafts) draft.toJson()],
     'loans': [
       for (final l in loans)
@@ -659,8 +818,11 @@ class LoanBook {
           'source': l.source,
           'company': l.companyId,
           'server': ?l.serverId,
+          'serverSource': ?l.serverSource,
+          'serverNumber': ?l.serverNumber,
+          'serverFile': ?l.serverFile,
           if (l.agreement != null) 'agreement': l.agreement!.toJson(),
-          'rows': [for (final r in l.rows) r.toRow()],
+          'rows': [for (final r in l.rows) r.toLedgerRow()],
         },
     ],
     'review': review,
@@ -680,7 +842,24 @@ class LoanBook {
                   : LoanDraft.fromJson(entry['agreement']),
             )
             ..companyId = entry['company']
-            ..serverId = entry['server'],
+            ..serverId = entry['server']
+            ..serverSource = entry['serverSource']
+            ..serverNumber = entry['serverNumber']
+            ..serverFile = entry['serverFile'],
+      ],
+      lastSyncedAt: data['lastSyncedAt'] == null
+          ? null
+          : DateTime.parse(data['lastSyncedAt']).toUtc(),
+      originals: {
+        for (final e in (data['originals'] as Map? ?? const {}).entries)
+          e.key: (
+            digest: e.value['digest'] as String,
+            filename: e.value['filename'] as String,
+          ),
+      },
+      pending: [
+        for (final p in data['pending'] ?? const [])
+          PendingLoanPayment.fromJson(p),
       ],
       drafts: [
         for (final d in data['drafts'] ?? const []) LoanDraft.fromJson(d),

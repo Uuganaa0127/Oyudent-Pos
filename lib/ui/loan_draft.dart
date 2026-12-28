@@ -3,10 +3,12 @@ part of '../main.dart';
 class _LoanDraftList extends StatefulWidget {
   const _LoanDraftList({
     required this.drafts,
+    required this.source,
     required this.enabled,
     required this.onOpen,
   });
   final List<LoanDraft> drafts;
+  final _PosLoans source;
   final bool enabled;
   final ValueChanged<LoanDraft> onOpen;
 
@@ -56,7 +58,7 @@ class _LoanDraftListState extends State<_LoanDraftList> {
               ),
             ],
             if (matches.isEmpty) const Text('Илэрц олдсонгүй.'),
-            for (final draft in matches.take(showAll ? matches.length : 4))
+            for (final draft in matches.take(showAll ? matches.length : 4)) ...[
               ListTile(
                 key: ValueKey(draft.id),
                 contentPadding: EdgeInsets.zero,
@@ -78,6 +80,9 @@ class _LoanDraftListState extends State<_LoanDraftList> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: widget.enabled ? () => widget.onOpen(draft) : null,
               ),
+              if (widget.source.book.originals[draft.id] case final ref?)
+                widget.source.originalActions(ref),
+            ],
             if (matches.length > 4)
               TextButton(
                 onPressed: () => setState(() => showAll = !showAll),
@@ -470,6 +475,11 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       id: id,
       contractNumber: number.text.trim(),
       borrower: buyer.text.trim(),
+      trackerSource:
+          widget.draft?.contractNumber == number.text.trim() &&
+              widget.draft?.borrower == buyer.text.trim()
+          ? widget.draft?.trackerSource
+          : null,
       companyId: companyId,
       phone: phone.text.trim(),
       seller: seller.text.trim(),

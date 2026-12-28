@@ -3,6 +3,21 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oyudent_pos/services/loan_docx.dart';
+import 'package:oyudent_pos/services/loan_import.dart';
+import 'package:oyudent_pos/services/loans.dart';
+import 'package:oyudent_pos/services/local_loan_ai.dart';
+
+class _HeadingModel extends LocalLoanAi {
+  _HeadingModel(this.choice);
+  final int? choice;
+  final seen = <({String due, String amount})>[];
+
+  @override
+  Future<int?> pickSchedule(List<({String due, String amount})> pairs) async {
+    seen.addAll(pairs);
+    return choice;
+  }
+}
 
 String _p(String text) => '<w:p><w:r><w:t>$text</w:t></w:r></w:p>';
 String _table(List<List<String>> rows) =>
@@ -20,6 +35,246 @@ Uint8List _doc(String body, {String path = 'word/document.xml'}) {
 }
 
 void main() {
+  test('Held EUR evidence keeps literal receipts and raw dates without fixing the schedule', () {
+    final document = _doc(
+      [
+        _p('2024-12-01 № E-004'),
+        _p('Зээлдэгч: Жишээ'),
+        _p('Нийт үнэ 400 евро'),
+        _table([
+          [
+            'Төлбөр төлөх хугацаа',
+            'Төлөх дүн /Евро/',
+            'Төлсөн дүн',
+            'Төлсөн он сар',
+          ],
+          ['2025 оны 12 сар 15', '100', '30.25', '11.12'],
+          ['2025 оны 01 сар 15', '100', '85', '8/26/2026 10:45:59'],
+          ['2026 оны 02 сар 15', '100', '20', '3/4/2026'],
+          ['2026 оны 03 сар 15', '100', '', ''],
+        ]),
+      ].join(),
+    );
+    final item = LoanImportItem.reviewed(
+      parseLoanDocx(document, 'held.docx'),
+      '',
+    );
+    expect(item.loan, isNull);
+    expect(item.draft, isNull);
+    expect(item.problem, isNotNull);
+    final review = item.review!;
+    expect(review.field('currency'), 'EUR');
+    expect(review.data['total'], 40000);
+    expect(review.rows.map((r) => r['received']), [3025, 8500, 2000, null]);
+    expect(review.rows.map((r) => r['paidDate']), [
+      null,
+      '2026-08-26',
+      null,
+      null,
+    ]);
+    expect(review.rows.map((r) => r['rawPaidDate']), [
+      '11.12',
+      '8/26/2026 10:45:59',
+      '3/4/2026',
+      '',
+    ]);
+    expect(review.rows[1]['rawDue'], '2025 оны 01 сар 15');
+    expect(review.rows[1]['due'], '2025-01-15');
+    expect(item.warnings.any((w) => w.contains('дарааллыг')), isTrue);
+    expect(() => review.draft(''), throwsFormatException);
+  });
+
+  test('Undated evidence cannot confirm a payment on an MNT schedule', () {
+    final document = _doc(
+      [
+        _p('2024-12-01 № M-001'),
+        _p('Зээлдэгч: Жишээ'),
+        _p('Нийт үнэ 100 MNT'),
+        _table([
+          ['Төлөх огноо', 'Төлөх дүн', 'Төлсөн дүн', 'Төлсөн он сар'],
+          ['2025-01-20', '100', '50', '1.09'],
+        ]),
+      ].join(),
+    );
+    final entry = parseLoanDocx(document, 'mnt.docx');
+    expect(entry.field('currency'), 'MNT');
+    expect(entry.rows.single['received'], isNull);
+    expect(entry.rows.single['paidDate'], isNull);
+    expect(entry.draft('').rows.single.received, isNull);
+    expect(entry.messages('warnings'), isNotEmpty);
+  });
+
+  test('Numbered Word agreements keep ordinal months, paid dates and tracker identity', () {
+    final document = _doc(
+      [
+        _p('2025 оны 12-р сарын 26 өдөр     №17    Улаанбаатар хот'),
+        _p(
+          'Нэг талаас Туршилт ХХК /1111111/ нөгөө талаас Жишээ клиник /2222222/ төлөөлж А /Захиалагч гэнэ/ нар дараах',
+        ),
+        _table([
+          ['№', 'Материалын нэр', 'Хэмжээ', 'Үнэ /төгрөг/'],
+          ['1', 'Туршилт', '№1', '2,400,0000'],
+          ['', 'Нийт', '', '2,400,0000'],
+        ]),
+        _p('3.1 Нийт тоног төхөөрөмжийн үнэ 2,400,000 төгрөг'),
+        _table([
+          [
+            '№',
+            'Төлбөр төлөх хугацаа',
+            'Төлөх дүн /Төгрөг/',
+            'Үлдэгдэл /Төгрөг/',
+            'Төлсөн дүн',
+            'Төлсөн он сар',
+          ],
+          [
+            '1',
+            '2026 оны 01 сар 10',
+            '800,000',
+            '1,600,000',
+            '800,000',
+            '2026.03.16',
+          ],
+          [
+            '2',
+            '2026 оны 02 сар 10',
+            '800,000',
+            '800,000',
+            '800,000',
+            '2026.03.16',
+          ],
+          ['3', '2026 оны 03 сар 10', '800,000', '-', '', ''],
+          ['', 'Нийт', '', '2,400,000', '', ''],
+        ]),
+      ].join(),
+    );
+    final entry = parseLoanDocx(
+      document,
+      r'C:\demo\_Example №17         .docx',
+    );
+    expect(entry.messages('warnings'), isEmpty);
+    final draft = entry.draft('');
+    expect(draft.borrower, 'Жишээ клиник');
+    expect(draft.agreementDate, DateTime.utc(2025, 12, 26));
+    expect(draft.source, 'Example №17 .docx');
+    final loan = Loan(draft.source, draft.rows);
+    expect(loan.name, 'Example №17');
+    expect(loan.total, 240000000);
+    expect(loan.paid, 160000000);
+    expect(loan.rows.first.paidDate, DateTime.utc(2026, 3, 16));
+    expect(loan.rows[1].paidDate, loan.rows.first.paidDate);
+    expect(loan.rows.last.received, isNull);
+    expect(
+      LoanDraft.fromJson(draft.withCompany('a').toJson()).source,
+      draft.source,
+    );
+    expect(
+      parseLoanDocx(document, 'Other №18.docx').draft('').source,
+      'Жишээ клиник №17',
+    );
+    expect(parseLoanDate('2026 оны 02-р сарын 30 өдөр'), isNull);
+  });
+
+  test(
+    'AI sees only approved schedule headings, receipts stay literal',
+    () async {
+      final model = _HeadingModel(0);
+      final bytes = _doc(
+        [
+          _p('2025-01-01 № A-045'),
+          _p('Зээлдэгч: Жишээ Эмнэлэг РД 2222222'),
+          _p('Нийт үнэ: 200.50 MNT'),
+          _table([
+            [
+              'Paid date',
+              'Paid amount',
+              'Төлбөрийн тов',
+              'Сарын төлбөр',
+              'Contact 90123456',
+            ],
+            ['2025-01-29', '50.13', '2025-02-01', '100.25', 'Demo'],
+            ['', '', '2025-03-01', '100.25', 'Demo'],
+          ]),
+        ].join(),
+      );
+      expect(() => parseLoanDocx(bytes, 'sample.docx'), throwsFormatException);
+      final entry = await parseLoanDocxWithAi(bytes, 'sample.docx', model);
+      expect(model.seen, [(due: 'төлбөрийн тов', amount: 'сарын төлбөр')]);
+      expect(entry.messages('warnings').single, contains('AI'));
+      final schedule = entry.draft('').rows;
+      expect(schedule.first.toRow(), [
+        '2025-02-01',
+        10025,
+        5013,
+        '',
+        '2025-01-29',
+      ]);
+      expect(schedule.last.toRow(), ['2025-03-01', 10025, null, '']);
+    },
+  );
+
+  test(
+    'AI cannot reinterpret a standard table, bad dates or receipts as dues',
+    () async {
+      final model = _HeadingModel(0);
+      final standard = _doc(
+        _table([
+          ['Төлөх хугацаа', 'Төлөх дүн'],
+          ['2025-01-02', '1000'],
+        ]),
+      );
+      final entry = await parseLoanDocxWithAi(standard, 'normal.docx', model);
+      expect(entry.data, parseLoanDocx(standard, 'normal.docx').data);
+      for (final table in [
+        [
+          ['Paid date', 'Paid amount'],
+          ['2025-01-02', '1000'],
+        ],
+        [
+          ['Due date', 'Amount due'],
+          ['2025-02-30', '1000'],
+        ],
+        [
+          ['Due date', 'Amount due'],
+          ['2025-01-02', 'invalid'],
+        ],
+        [
+          ['Due date', 'Paid amount'],
+          ['2025-01-02', '1000'],
+        ],
+        [
+          ['Due date', 'Amount due Demo'],
+          ['2025-01-02', '1000'],
+        ],
+      ]) {
+        await expectLater(
+          parseLoanDocxWithAi(_doc(_table(table)), 'invalid.docx', model),
+          throwsFormatException,
+        );
+      }
+      expect(model.seen, isEmpty);
+    },
+  );
+
+  test(
+    'No draft is inferred from absent or out-of-range AI selections',
+    () async {
+      final bytes = _doc(
+        _table([
+          ['Due date', 'Amount due'],
+          ['2025-01-02', '1000'],
+        ]),
+      );
+      for (final choice in [null, -1, 1]) {
+        final model = _HeadingModel(choice);
+        await expectLater(
+          parseLoanDocxWithAi(bytes, 'check.docx', model),
+          throwsFormatException,
+        );
+        expect(model.seen, hasLength(1));
+      }
+    },
+  );
+
   test('Selectable PDF text uses POS captions, price fields and separated payment columns', () {
     final report = parseLoanContent(
       lines: const [

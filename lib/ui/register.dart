@@ -203,7 +203,38 @@ extension _RegisterView on _PosShellState {
               ),
             ),
           ),
-        if (stock > 0 && width > 435)
+        if (localSession)
+          TextButton.icon(
+            onPressed: _lockRegister,
+            icon: const Icon(Icons.lock_outline),
+            label: const Text('Офлайн'),
+          )
+        else if (width > 760)
+          OutlinedButton.icon(
+            key: const ValueKey('sales-download'),
+            icon: const Icon(Icons.cloud_download_outlined, size: 18),
+            label: Text(_t('Серверээс авах', 'Get from backend')),
+            onPressed: apiBusy || checkoutBusy ? null : _downloadSales,
+          )
+        else
+          IconButton(
+            key: const ValueKey('sales-download'),
+            icon: const Icon(Icons.cloud_download_outlined),
+            tooltip: _t('Серверээс авах', 'Get from backend'),
+            onPressed: apiBusy || checkoutBusy ? null : _downloadSales,
+          ),
+        if (!localSession &&
+            Platform.isWindows &&
+            widget.verifiedProfile &&
+            activeDraftUser == widget.accountId &&
+            snapshot != null &&
+            width > 460)
+          IconButton(
+            tooltip: 'Windows Hello · Кассын офлайн эрх (24 цаг)',
+            onPressed: apiBusy ? null : _enableOfflineRegister,
+            icon: const Icon(Icons.fingerprint),
+          ),
+        if (stock > 0 && width > 545)
           Tooltip(
             message: _t('Үлдэгдэл багатай бараа', 'Low stock'),
             child: TextButton.icon(
@@ -211,23 +242,29 @@ extension _RegisterView on _PosShellState {
               style: TextButton.styleFrom(foregroundColor: warningInk),
               icon: const Icon(Icons.inventory_2_outlined, size: 17),
               label: Text(
-                width > 760
+                width > 940
                     ? _t('Бага үлдэгдэл · $stock', 'Low stock · $stock')
                     : '$stock',
               ),
             ),
           ),
-        if (width > 635)
+        if (localSession)
+          const SizedBox.shrink()
+        else if (width > 695)
           _ConnectionPill(
             connected: isApiConnected,
             mongolian: _mongolian,
             loading: apiBusy,
-            onTap: _showApiConnection,
+            onTap: usingCache ? _downloadSales : _showApiConnection,
           )
         else
           IconButton(
             tooltip: _t('Холболт', 'Connection'),
-            onPressed: apiBusy ? null : _showApiConnection,
+            onPressed: apiBusy
+                ? null
+                : usingCache
+                ? _downloadSales
+                : _showApiConnection,
             icon: Icon(
               isApiConnected
                   ? Icons.cloud_done_outlined
@@ -309,7 +346,7 @@ extension _RegisterView on _PosShellState {
           ),
           IconButton(
             tooltip: _t('Байгууллага нэмэх', 'Add company'),
-            onPressed: apiBusy ? null : _showAddCompanyDialog,
+            onPressed: apiBusy || _offline ? null : _showAddCompanyDialog,
             icon: const Icon(
               Icons.person_add_alt_1_outlined,
               size: 20,

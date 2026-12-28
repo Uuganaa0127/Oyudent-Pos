@@ -1,8 +1,8 @@
 part of '../main.dart';
 
 class _InvoiceDownload extends StatefulWidget {
-  const _InvoiceDownload(this.api, this.invoice);
-  final OyudentApi api;
+  const _InvoiceDownload(this.invoice, this.loadDetail);
+  final Future<LoanRow> Function() loadDetail;
   final Map<String, dynamic> invoice;
   @override
   State<_InvoiceDownload> createState() => _InvoiceDownloadState();
@@ -15,7 +15,8 @@ class _InvoiceDownloadState extends State<_InvoiceDownload> {
     final id = invoice['id'].toString();
     setState(() => busy = true);
     try {
-      final detail = await widget.api.orderDetails(id);
+      final detail = await widget.loadDetail();
+      if (!mounted) return;
       final lines = _asMapList(detail['items']).map((row) {
         final fields = _readDispatchNote(row['note']).fields;
         return {

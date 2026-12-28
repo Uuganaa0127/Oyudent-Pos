@@ -38,6 +38,23 @@ class ReviewedAgreement {
   String get id => 'docx-${field('id')}';
   String get borrower => field('borrower');
   String get number => field('contractNumber');
+  String? get _trackerSource {
+    // Use a numbered base filename only when it agrees with the contract.
+    // Never forward a directory or a generic upload label.
+    final basename = field('filename')
+        .split(RegExp(r'[/\\]'))
+        .last
+        .replaceFirst(RegExp(r'^[_\s]+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final match = RegExp(
+      r'^(.{1,100}?)№\s*([^№\s]+)\s*\.docx$',
+      caseSensitive: false,
+    ).firstMatch(basename);
+    if (match == null || match[2] != number || match[1]!.trim().isEmpty)
+      return null;
+    return basename;
+  }
+
   List<String> messages(String key) => data[key] is List
       ? (data[key] as List)
             .whereType<String>()
@@ -88,7 +105,13 @@ class ReviewedAgreement {
         );
       }
       payments.add(
-        Installment(due, amount, received: received, paidDate: date),
+        Installment(
+          due,
+          amount,
+          received: received,
+          paidDate: date,
+          note: row['note'] is String ? (row['note'] as String).trim() : '',
+        ),
       );
     }
     // No explicit advance is needed when every minor unit is scheduled.
@@ -104,6 +127,7 @@ class ReviewedAgreement {
       id: id,
       contractNumber: number,
       borrower: borrower,
+      trackerSource: _trackerSource,
       phone: field('phone'),
       seller: field('seller').isEmpty ? seller : field('seller'),
       description: field('description'),

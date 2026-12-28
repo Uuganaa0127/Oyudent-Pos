@@ -19,16 +19,25 @@ class LoanImportItem {
     this.phone = '',
     this.problem,
     this.draft,
+    this.review,
+    this.wordBytes,
     this.warnings = const [],
   });
 
   final String label, borrower, registration, phone;
   final Loan? loan;
   final LoanDraft? draft;
+  final ReviewedAgreement? review;
+  // Present only during an actual DOCX import, never reconstructed from JSON.
+  final Uint8List? wordBytes;
   final String? problem;
   final List<String> warnings;
 
-  factory LoanImportItem.reviewed(ReviewedAgreement record, String seller) {
+  factory LoanImportItem.reviewed(
+    ReviewedAgreement record,
+    String seller, {
+    Uint8List? wordBytes,
+  }) {
     final title = record.field('filename');
     final draft = record.editable(seller);
     final issue = record.issue;
@@ -38,6 +47,8 @@ class LoanImportItem {
       registration: record.field('companyRegister'),
       phone: record.field('phone'),
       draft: draft,
+      review: record,
+      wordBytes: wordBytes,
       problem: issue,
       warnings: record.messages('warnings'),
       loan: issue == null && draft != null
@@ -99,6 +110,7 @@ List<LoanImportItem> parseLoanFile(
       LoanImportItem.reviewed(
         parseLoanDocx(file.bytes, file.name),
         input.seller,
+        wordBytes: file.bytes,
       ),
     ];
   }
@@ -238,10 +250,5 @@ LoanBook appendLoanReport(
   }
   if (loans.length == current.loans.length)
     throw const FormatException('Оруулах гэрээг сонгоно уу.');
-  return LoanBook(
-    loans,
-    drafts: current.drafts,
-    review: current.review,
-    excluded: current.excluded,
-  );
+  return current.copyWith(loans: loans);
 }

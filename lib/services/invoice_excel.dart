@@ -10,7 +10,13 @@ List<Map<String, String>> excelRows(
   String name, {
   int headerRow = 1,
   bool rawColumns = false,
+  bool optional = false,
+  Set<String> requiredHeaders = const {},
+  Set<String> optionalHeaders = const {},
 }) {
+  // A strict report reads literal input columns only, ignoring cached totals.
+  final inputs = {...requiredHeaders, ...optionalHeaders};
+  final strict = inputs.isNotEmpty;
   final archive = ZipDecoder().decodeBytes(bytes);
   XmlDocument document(String path) {
     final entry = archive.findFile(path);
@@ -23,7 +29,7 @@ List<Map<String, String>> excelRows(
   }
 
   final workbook = document('xl/workbook.xml');
-  if (rawColumns &&
+  if ((rawColumns || strict) &&
       workbook
           .findAllElements('workbookPr', namespaceUri: '*')
           .any(
@@ -55,6 +61,7 @@ List<Map<String, String>> excelRows(
         (s) => (rawColumns && name.isEmpty) || s.getAttribute('name') == name,
       )
       .firstOrNull;
+  if (tag == null && optional) return [];
   final target = relations[tag?.getAttribute('r:id')];
   if (target == null)
     throw FormatException(
@@ -65,13 +72,28 @@ List<Map<String, String>> excelRows(
   final headers = <String, String>{};
   var first = true;
   for (final row in document(path).findAllElements('row', namespaceUri: '*')) {
-    if ((int.tryParse(row.getAttribute('r') ?? '') ?? 0) < headerRow) continue;
+    final rowNumber = int.tryParse(row.getAttribute('r') ?? '') ?? 0;
+    if (rowNumber < headerRow) continue;
+    if (strict && first && rowNumber != headerRow) {
+      throw FormatException('$name • $headerRow-р мөрийн гарчиг дутуу байна.');
+    }
     final record = <String, String>{};
+    final seen = <String>{};
     for (final cell in row.findElements('c', namespaceUri: '*')) {
       final col = (cell.getAttribute('r') ?? '').replaceAll(
         RegExp('[0-9]'),
         '',
       );
+      if (strict) {
+        if (!first && !headers.containsKey(col)) continue;
+        if (!seen.add(col) ||
+            cell.getElement('f', namespaceUri: '*') != null ||
+            const {'e', 'b'}.contains(cell.getAttribute('t'))) {
+          throw FormatException(
+            '$name • $col$rowNumber нүдний утгыг шалгана уу.',
+          );
+        }
+      }
       final value = cell.getElement('v', namespaceUri: '*')?.innerText ?? '';
       final text = switch (cell.getAttribute('t')) {
         's' => strings[int.parse(value)],
@@ -85,13 +107,21 @@ List<Map<String, String>> excelRows(
       if (rawColumns) {
         record[col] = text.trim();
       } else if (first) {
-        headers[col] = text;
+        final label = strict ? text.trim() : text;
+        if (strict && !inputs.contains(label)) continue;
+        if (strict && headers.containsValue(label)) {
+          throw FormatException('$name • $label багана давхардсан байна.');
+        }
+        headers[col] = label;
       } else if (headers.containsKey(col) && text.trim().isNotEmpty) {
         record[headers[col]!] = text.trim();
       }
     }
     if ((rawColumns || !first) && record.isNotEmpty) rows.add(record);
     first = false;
+  }
+  if (strict && !headers.values.toSet().containsAll(requiredHeaders)) {
+    throw FormatException('$name • Шаардлагатай багана дутуу байна.');
   }
   return rows;
 }

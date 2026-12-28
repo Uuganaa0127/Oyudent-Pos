@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:oyudent_pos/main.dart';
+import 'package:oyudent_pos/services/loan_api.dart';
 import 'package:oyudent_pos/services/loans.dart';
 
 void main() {
@@ -99,12 +100,13 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      Future<void> login(String account) async {
+      Future<void> login(String account, {LoanAccess? access}) async {
         await tester.pumpWidget(
           MaterialApp(
             home: PosShell(
               key: ValueKey(account),
               accountId: account,
+              loanAccess: access,
               initialToken: 'fixture',
               draftDirectory: dir,
               reportClock: () => DateTime.utc(2026, 12, 27, 1),
@@ -158,10 +160,11 @@ void main() {
           await login('other');
           await tap('Зээл');
           expect(find.text('Sample №1'), findsNothing);
-          await login('one');
+          await login('one', access: LoanAccess({'roleCode': 'SUPER_ADMIN'}));
           expect(find.textContaining('Зээл (1)'), findsOneWidget);
           await tester.tap(find.textContaining('Зээл (1)'));
           await tester.pumpAndSettle();
+          expect(find.text('Серверийн гэрээ'), findsOneWidget);
           expect(find.text('Sample №1'), findsOneWidget);
         },
         () => MockClient((request) async {

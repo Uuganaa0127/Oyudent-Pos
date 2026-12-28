@@ -1,8 +1,10 @@
 part of '../main.dart';
 
-enum _PosPage { sales, invoices, loans, finance, social }
+enum _PosPage { sales, invoices, incoming, loans, finance, social }
 
 class PosShell extends StatefulWidget {
+  final bool verifiedProfile;
+  final OfflineLoanGrant? offlineGrant;
   final String initialToken;
   final String userName;
   final LoanAccess? loanAccess;
@@ -12,6 +14,8 @@ class PosShell extends StatefulWidget {
   final MessengerVault messengerVault;
   const PosShell({
     super.key,
+    this.verifiedProfile = false,
+    this.offlineGrant,
     this.accountId,
     this.loanAccess,
     this.draftDirectory,
@@ -24,7 +28,55 @@ class PosShell extends StatefulWidget {
   State<PosShell> createState() => _PosShellState();
 }
 
-class _PosShellState extends State<PosShell> {
+class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
+  _SaleSnapshot? snapshot;
+  IncomingSnapshot? _incoming;
+  String? _incomingError;
+  int _incomingGeneration = 0;
+  bool _incomingBusy = false;
+  final _incomingGranted = <String>{};
+  final _incomingDenied = <String>{};
+  List<StockRow> localOrders = [];
+  Map<String, int> queueCounts = {};
+  int invoiceRevision = 0;
+  int _historyRevision = 0;
+  Future<List<StockRow>?>? _initialHistory;
+  Future<void>? _numberReady;
+  bool usingCache = false;
+  bool synchronizing = false;
+  bool get localSession => widget.offlineGrant != null;
+  bool get _offline => localSession || usingCache;
+  void _useSavedCatalog() {
+    if (apiBusy ||
+        checkoutBusy ||
+        snapshot == null ||
+        _offline ||
+        loanView.currentState?.busy == true)
+      return;
+    _stopMessenger();
+    _stopDaily();
+    setState(() {
+      _incomingGeneration++;
+      _incomingBusy = false;
+      usingCache = true;
+      page = _PosPage.sales;
+    });
+  }
+
+  bool get _sessionValid =>
+      widget.offlineGrant?.validAt(DateTime.now()) ?? true;
+  Timer? offlineExpiry;
+  void _updateRegister(VoidCallback update) => setState(update);
+  final loanView = GlobalKey<_PosLoansState>();
+  bool get _hasSales =>
+      apiProducts != null && activeDraftUser != null && _sessionValid;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && localSession && !_sessionValid)
+      _lockRegister();
+  }
+
   final _messengerGuard = MessengerSendGuard();
   MessengerAlerts? _alerts;
   MessengerLoginVault? _loginVault;
@@ -43,7 +95,18 @@ class _PosShellState extends State<PosShell> {
       _mongolian ? mongolian : english;
 
   static const lowStockThreshold = 5;
-  OyudentApi get _api => OyudentApi(apiToken);
+  // The server register keeps its incremental cursor on this API instance.
+  // Reset at sign-in even if the credentials happen to be the same.
+  OyudentApi? _sessionApi;
+  http.Client? _reads;
+  OyudentApi get _api =>
+      localSession ? _LocalOnlyApi() : _sessionApi ?? OyudentApi(apiToken);
+  void _endReads() {
+    _reads?.close();
+    _reads = null;
+    _sessionApi = null;
+  }
+
   void _resetSaleSearch() {
     _searchDebounce?.cancel();
     searchController.clear();
@@ -98,6 +161,7 @@ class _PosShellState extends State<PosShell> {
     loanCompanyFilter = null;
     loanBook = LoanBook([]);
     loanReadError = false;
+    if (localSession && widget.offlineGrant!.includeLoans == false) return;
     try {
       final file = loanFile;
       if (file != null && file.existsSync())
@@ -108,6 +172,8 @@ class _PosShellState extends State<PosShell> {
   }
 
   bool _storeLoans(LoanBook next) {
+    if (!_sessionValid || (localSession && !widget.offlineGrant!.includeLoans))
+      return false;
     try {
       final file = loanFile;
       if (file == null) throw const FileSystemException();
@@ -134,7 +200,7 @@ class _PosShellState extends State<PosShell> {
       // A Tab suffix should still navigate normally for ordinary text searches.
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
         final code = searchController.text.trim();
-        if (code.isNotEmpty && products.any((p) => p.barcode.trim() == code)) {
+        if (code.isNotEmpty && _saleIndex.byBarcode.containsKey(code)) {
           _scanSale(code);
           return KeyEventResult.handled;
         }
@@ -147,7 +213,7 @@ class _PosShellState extends State<PosShell> {
 
   void _searchChanged(String value) {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 80), () {
+    _searchDebounce = Timer(const Duration(milliseconds: 45), () {
       if (mounted && searchController.text == value) {
         _applySearch(value);
       }
@@ -156,9 +222,10 @@ class _PosShellState extends State<PosShell> {
 
   late String? activeDraftUser = widget.accountId;
   Map<String, dynamic>? printedOrder;
+  StockRow? printedReceipt;
   bool checkoutBusy = false;
   bool invoiceDocument = false;
-  Product? recentScan;
+  int? recentScan;
   Timer? scanTimer;
   bool draftReady = false, recoveredDraft = false;
   void _editCart(VoidCallback change) {
@@ -226,6 +293,17 @@ class _PosShellState extends State<PosShell> {
     super.initState();
     _restoreLoans();
     noteController.addListener(_saveDraft);
+    if (localSession) {
+      WidgetsBinding.instance.addObserver(this);
+      offlineExpiry = Timer(
+        widget.offlineGrant!.expires.difference(DateTime.now()),
+        _lockRegister,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openOfflineRegister();
+      });
+      return;
+    }
     if (Platform.isMacOS || Platform.isWindows) {
       _checkPosRelease().then((release) {
         if (mounted && release.installer != null)
@@ -238,48 +316,18 @@ class _PosShellState extends State<PosShell> {
   }
 
   List<Product> get products => apiProducts ?? const [];
-  List<Product>? _groupedSource;
-  List<_ProductGroup> _groups = [];
-  List<_ProductGroup> get productGroups {
-    if (!identical(_groupedSource, products)) {
-      _groupedSource = products;
-      _groups = _ProductGroup.byProduct(products);
+  _SaleIndex? _index;
+  _SaleIndex get _saleIndex {
+    final current = _index;
+    if (current == null ||
+        !identical(current.products, products) ||
+        !identical(current.apiCategories, apiCategories)) {
+      return _index = _SaleIndex(products, apiCategories, lowStockThreshold);
     }
-    return _groups;
+    return current;
   }
 
-  List<MapEntry<String, String>> get categoryOptions {
-    final options = <MapEntry<String, String>>[];
-    for (final category in apiCategories) {
-      final code = (category['code'] ?? category['id'] ?? '').toString();
-      final name =
-          (category['name'] ??
-                  category['mn_name'] ??
-                  category['additional'] ??
-                  '')
-              .toString();
-      if (name.trim().isNotEmpty)
-        options.add(MapEntry(code.isEmpty ? name : code, name));
-    }
-    if (options.isEmpty) {
-      final seen = <String>{};
-      for (final product in products) {
-        final name = product.categoryName.trim();
-        if (name.isNotEmpty &&
-            seen.add(
-              product.categoryCode.isEmpty ? name : product.categoryCode,
-            )) {
-          options.add(
-            MapEntry(
-              product.categoryCode.isEmpty ? name : product.categoryCode,
-              name,
-            ),
-          );
-        }
-      }
-    }
-    return [const MapEntry('Бүх бараа', 'Бүх бараа'), ...options];
-  }
+  List<MapEntry<String, String>> get categoryOptions => _saleIndex.options;
 
   double _lineAmount(int index, int quantity, {bool withTax = false}) =>
       double.parse(
@@ -318,12 +366,12 @@ class _PosShellState extends State<PosShell> {
         .toString();
   }
 
-  bool get isApiConnected => apiToken.isNotEmpty && apiProducts != null;
-  List<_ProductGroup> get lowStockProducts => productGroups
-      .where((group) => group.branchQuantity <= lowStockThreshold)
-      .toList();
+  bool get isApiConnected =>
+      !usingCache && apiToken.isNotEmpty && apiProducts != null;
+  List<_ProductGroup> get lowStockProducts => _saleIndex.lowStock;
 
   Future<void> _showApiConnection() async {
+    if (localSession) return _lockRegister();
     final controller = TextEditingController(text: apiToken);
     final token = await showDialog<String>(
       context: context,
@@ -373,6 +421,7 @@ class _PosShellState extends State<PosShell> {
     if (token == null || token.isEmpty) return;
     _saveDraft();
     draftReady = false;
+    LoanUnlock().clear();
     activeDraftUser = null;
     access = null;
     _restoreLoans();
@@ -380,6 +429,13 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<void> _connectApi(String token) async {
+    _endReads();
+    _resetIncoming(session: true);
+    _reads = http.Client();
+    _sessionApi = OyudentApi(token, reads: _reads);
+    final revision = ++_historyRevision;
+    _initialHistory = null;
+    _numberReady = null;
     _stopMessenger();
     _stopDaily();
     draftReady = false;
@@ -387,6 +443,10 @@ class _PosShellState extends State<PosShell> {
       _clearCart();
       apiToken = token;
       apiProducts = null;
+      snapshot = null;
+      localOrders = [];
+      queueCounts = {};
+      usingCache = false;
       apiBranches = [];
       apiCompanies = [];
       apiCategories = [];
@@ -398,6 +458,8 @@ class _PosShellState extends State<PosShell> {
     try {
       if (activeDraftUser == null) {
         final profile = (await _api.get('/admin-user/info'))['data'];
+        if (!mounted || token != apiToken || revision != _historyRevision)
+          return;
         if (profile is LoanRow) access = LoanAccess(profile);
         if (profile is Map)
           activeDraftUser =
@@ -405,41 +467,45 @@ class _PosShellState extends State<PosShell> {
                   ?.toString();
         if (mounted) setState(_restoreLoans);
       }
-      final responses = await Future.wait([
-        _api.get('/company/ref'),
-        _api.get('/branch/ref'),
-        _api.get('/ref-data/PRODUCT_CATEGORY'),
-        _api.get('/product/list?no_paginate=1&sort=-created_at,-id'),
-      ]);
-      apiCompanies = _asMapList(responses[0]['data']);
-      final seen = <String>{};
-      apiBranches = _asMapList(responses[1]['data']).where((branch) {
-        final id = _field(branch, ['id']);
-        return id != null && seen.add(id);
-      }).toList();
-      apiCategories = _asMapList(responses[2]['data']);
-      apiCatalog = _asMapList(responses[3]);
-      selectedApiCompanyId ??= apiCompanies.isEmpty
-          ? null
-          : apiCompanies.first['id']?.toString();
-      selectedBranchId ??= apiBranches.isEmpty
-          ? null
-          : apiBranches.first['id']?.toString();
-      selectedCategory = 'Бүх бараа';
-      if (selectedBranchId != null) {
-        if (mounted && token == apiToken) {
-          _startDaily();
-          _startMessenger();
-        }
-        await _loadApiStock();
-        if (mounted) {
-          setState(() => apiBusy = false);
-          await _offerDraft();
-        }
+      final user = activeDraftUser;
+      if (user == null || user.isEmpty)
+        throw const FormatException('Дахин нэвтэрнэ үү.');
+      _SaleSnapshot data;
+      var cached = false;
+      final history = _tryOrders();
+      final serial = _readServerSerial(user);
+      try {
+        data = await _fetchCatalog(user);
+      } catch (e) {
+        if (!_canUseCache(e)) rethrow;
+        final id = _SaleSnapshot.last(user, widget.draftDirectory);
+        if (id == null) rethrow;
+        data = _SaleSnapshot.read(user, id, widget.draftDirectory);
+        cached = true;
       }
-      if (mounted) setState(() {});
+      if (!mounted ||
+          token != apiToken ||
+          user != activeDraftUser ||
+          revision != _historyRevision)
+        return;
+      _installCatalog(data, cached: cached, selectBuyer: true);
+      selectedCategory = 'Бүх бараа';
+      if (page == _PosPage.incoming) unawaited(_loadIncoming());
+      if (!cached) {
+        _warmHistory(data, history, serial, revision);
+        _startDaily();
+        _startMessenger();
+      } else {
+        _notice(
+          context,
+          'Офлайн · Хадгалсан бараа болон зарлагыг ашиглаж байна.',
+        );
+      }
+      if (!mounted) return;
+      setState(() => apiBusy = false);
+      await _offerDraft();
     } catch (error) {
-      if (mounted) {
+      if (mounted && revision == _historyRevision) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Оюудентийн системд холбогдож чадсангүй: $error'),
@@ -447,7 +513,8 @@ class _PosShellState extends State<PosShell> {
         );
       }
     } finally {
-      if (mounted) setState(() => apiBusy = false);
+      if (mounted && revision == _historyRevision && apiBusy)
+        setState(() => apiBusy = false);
     }
   }
 
@@ -455,6 +522,8 @@ class _PosShellState extends State<PosShell> {
     tooltip: 'Хэрэглэгчийн мэдээлэл',
     onSelected: (value) {
       if (value == 'sign_out') _signOut();
+      if (value == 'offline') _useSavedCatalog();
+      if (value == 'online') _downloadSales();
       if (value == 'update') _showPosUpdate(context);
     },
     itemBuilder: (context) => [
@@ -462,14 +531,33 @@ class _PosShellState extends State<PosShell> {
         enabled: false,
         child: Text('Нэвтэрсэн хэрэглэгч: ${widget.userName}'),
       ),
-      const PopupMenuItem<String>(
-        value: 'update',
-        child: ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.download_outlined),
-          title: Text('Шинэчлэлт шалгах'),
+      if (!localSession && snapshot != null)
+        PopupMenuItem<String>(
+          key: const ValueKey('sales-offline-toggle'),
+          value: usingCache ? 'online' : 'offline',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              usingCache
+                  ? Icons.cloud_download_outlined
+                  : Icons.cloud_off_outlined,
+            ),
+            title: Text(
+              usingCache
+                  ? _t('Серверээс авах', 'Get from backend')
+                  : _t('Офлайн ажиллах', 'Work offline'),
+            ),
+          ),
         ),
-      ),
+      if (!localSession)
+        const PopupMenuItem<String>(
+          value: 'update',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.download_outlined),
+            title: Text('Шинэчлэлт шалгах'),
+          ),
+        ),
       const PopupMenuDivider(),
       const PopupMenuItem<String>(
         value: 'sign_out',
@@ -486,10 +574,14 @@ class _PosShellState extends State<PosShell> {
   );
 
   void _signOut() {
+    _historyRevision++;
+    _resetIncoming(session: true);
+    _endReads();
     _stopMessenger();
     _stopDaily();
     _saveDraft();
     draftReady = false;
+    LoanUnlock().clear();
     apiToken = '';
     apiProducts = null;
     apiBranches.clear();
@@ -563,19 +655,67 @@ class _PosShellState extends State<PosShell> {
     // is ready. A failed fetch or draft write must leave the order usable.
     setState(() => apiBusy = true);
     try {
-      final next = await _stockFor(id, SalesWarehouse.forBranch(target));
+      if (user == null) return;
+      _SaleSnapshot next;
+      bool cached = _offline;
+      try {
+        if (_offline) {
+          if (!_SaleSnapshot.file(
+            user,
+            id,
+            widget.draftDirectory,
+          ).existsSync()) {
+            throw const FormatException(
+              'Энэ салбарын үлдэгдлийг онлайнаар эхлээд татна уу.',
+            );
+          }
+          next = _SaleSnapshot.read(user, id, widget.draftDirectory);
+        } else {
+          final rows = await _saleStock(
+            _api,
+            id,
+            SalesWarehouse.forBranch(target),
+          );
+          next = _SaleSnapshot(
+            account: user,
+            branch: id,
+            downloaded: DateTime.now(),
+            branches: apiBranches,
+            companies: apiCompanies,
+            categories: apiCategories,
+            catalog: apiCatalog,
+            stock: rows,
+          );
+        }
+      } catch (e) {
+        if (localSession ||
+            !_canUseCache(e) ||
+            !_SaleSnapshot.file(user, id, widget.draftDirectory).existsSync())
+          rethrow;
+        next = _SaleSnapshot.read(user, id, widget.draftDirectory);
+        cached = true;
+      }
       if (!mounted ||
           previousBranch != selectedBranchId ||
           user != activeDraftUser ||
           checkoutBusy ||
-          printedOrder != null)
+          printedOrder != null ||
+          !_sessionValid)
         return;
       if (cart.isNotEmpty) _saveDraft(strict: true);
+      final queue = _queue(user, id).read();
+      final stock = next.available(queue);
+      if (!cached) next.save(widget.draftDirectory);
       draftReady = false;
       _clearCart();
       selectedBranchId = id;
+      _resetIncoming();
       _resetSocialPage();
-      apiProducts = next;
+      snapshot = next;
+      usingCache = cached;
+      localOrders = queue;
+      apiProducts = stock;
+      _readQueueCounts();
       selectedApiCompanyId = null;
       selectedCategory = 'Бүх бараа';
       _showCompactOrder = false;
@@ -587,6 +727,7 @@ class _PosShellState extends State<PosShell> {
       noteController.clear();
       apiBusy = false;
       _resetSaleSearch();
+      if (page == _PosPage.incoming) unawaited(_loadIncoming());
       await _offerDraft();
     } catch (error) {
       if (mounted) {
@@ -709,7 +850,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<String> _sendPrintedOrder(Map<String, dynamic> body) async {
-    final response = await _api.post('/order/', body);
+    final response = await _api.post('/order/', SaleQueue.uploadBody(body));
     final data = response['data'];
     final id = body['requestId'];
     final number = data is Map
@@ -748,37 +889,29 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<OutgoingInvoiceNumber> _nextOutgoingInvoiceNumber() async {
-    final config = _registerConfig(activeDraftUser!, widget.draftDirectory);
+    final account = activeDraftUser!;
+    if (!_offline) await _numberReady;
+    if (!mounted || account != activeDraftUser || !_sessionValid) {
+      throw const FormatException('Дахин нэвтэрнэ үү.');
+    }
+    final config = _registerConfig(account, widget.draftDirectory);
     final shared = config.existsSync()
         ? Directory(jsonDecode(config.readAsStringSync())['path'] as String)
         : null;
-    try {
-      final next = (await _api.get('/pos/invoice-number'))['data'];
-      return await OutgoingInvoiceNumber.preview(
-        const [],
-        local: config.parent.parent,
-        shared: shared,
-        businessYear: next['year'] as int,
-        serverSerial: next['serial'] as int,
-        claim: (number) async {
-          try {
-            await _api.post('/pos/invoice-number/reserve', {'number': number});
-          } on OyudentApiException catch (e) {
-            throw FormatException(e.message);
-          }
-        },
-      );
-    } on OyudentApiException catch (e) {
-      // Older servers do not number receipts, and still refuse duplicates.
-      if (e.status != 404 && e.status != 403) rethrow;
-    }
-    final response = await _api.get(
-      '/order/list?no_paginate=1&sort=-created_at,-id',
-    );
+    final local = config.parent.parent..createSync(recursive: true);
+    final serial = _posFile('sale-sequence', [
+      account,
+    ], directory: widget.draftDirectory);
+    final seed = serial.existsSync()
+        ? jsonDecode(serial.readAsStringSync()) as Map
+        : null;
+    final year = DateTime.now().toUtc().add(const Duration(hours: 8)).year;
     return OutgoingInvoiceNumber.preview(
-      _asMapList(response, requiredList: true),
-      local: config.parent.parent,
+      [for (final entry in localOrders) entry['body'] as StockRow],
+      local: local,
       shared: shared,
+      businessYear: year,
+      serverSerial: seed?['year'] == year ? seed!['next'] as int : 0,
     );
   }
 
@@ -945,13 +1078,12 @@ class _PosShellState extends State<PosShell> {
             context: context,
             builder: (_) => _StockOptions(group: group, query: searchQuery),
           );
-    if (mounted && product != null && products.contains(product))
-      _addToCart(product);
+    if (mounted && product != null) _addToCart(products.indexOf(product));
   }
 
-  void _highlightScan(Product product) {
+  void _highlightScan(int index) {
     scanTimer?.cancel();
-    setState(() => recentScan = product);
+    setState(() => recentScan = index);
     scanTimer = Timer(const Duration(milliseconds: 1800), () {
       if (mounted) setState(() => recentScan = null);
     });
@@ -959,9 +1091,9 @@ class _PosShellState extends State<PosShell> {
 
   int get count => cart.values.fold(0, (a, b) => a + b);
 
-  void _addToCart(Product product) {
-    final productIndex = products.indexOf(product);
-    if (apiBusy || productIndex < 0) return;
+  void _addToCart(int productIndex) {
+    if (apiBusy || productIndex < 0 || productIndex >= products.length) return;
+    final product = products[productIndex];
     if (!_hasOrderIds(product.apiStock)) {
       _notice(
         context,
@@ -975,6 +1107,9 @@ class _PosShellState extends State<PosShell> {
 
   @override
   void dispose() {
+    _endReads();
+    offlineExpiry?.cancel();
+    if (localSession) WidgetsBinding.instance.removeObserver(this);
     _stopMessenger();
     _stopDaily();
     scanTimer?.cancel();
@@ -995,6 +1130,11 @@ class _PosShellState extends State<PosShell> {
         page = next;
         loanCompanyFilter = null;
       });
+      if (next == _PosPage.incoming &&
+          !_incomingBusy &&
+          (_incoming == null || _incomingError != null)) {
+        unawaited(_loadIncoming());
+      }
     }
 
     return Material(
@@ -1027,88 +1167,104 @@ class _PosShellState extends State<PosShell> {
               ),
             ),
             Expanded(
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
-                  _NavItem(
-                    icon: Icons.point_of_sale_outlined,
-                    label: _t('Борлуулалт', 'Point of sale'),
-                    selected: page == _PosPage.sales,
-                    onTap: () => selectPage(_PosPage.sales),
-                  ),
-                  _NavItem(
-                    icon: Icons.receipt_long_outlined,
-                    label: _t('Зарлага', 'Stock out'),
-                    selected: page == _PosPage.invoices,
-                    onTap: () => selectPage(_PosPage.invoices),
-                  ),
-                  _NavItem(
-                    icon: Icons.forum_outlined,
-                    label: _t('AI хариу', 'AI replies'),
-                    selected: page == _PosPage.social,
-                    onTap: () => selectPage(_PosPage.social),
-                  ),
-                  _NavSection(
-                    _t('ХАРИЛЦАГЧ БА ЗЭЭЛ', 'CUSTOMERS & LOANS'),
-                    _customerTint,
-                  ),
-                  _NavItem(
-                    tint: _customerTint,
-                    icon: Icons.people_outline,
-                    label: _t('Харилцагч', 'Customers'),
-                    selected:
-                        page == _PosPage.finance &&
-                        financeTab == _FinanceTab.customers,
-                    onTap: () {
-                      financeTab = _FinanceTab.customers;
-                      selectPage(_PosPage.finance);
-                    },
-                  ),
-                  _NavItem(
-                    tint: _customerTint,
-                    icon: Icons.account_balance_wallet_outlined,
-                    label: _t('Зээл', 'Loans'),
-                    selected: page == _PosPage.loans,
-                    onTap: () => selectPage(_PosPage.loans),
-                  ),
-                  _NavSection(_t('САНХҮҮ', 'FINANCE'), _financeTint),
-                  for (final tab in [
-                    _FinanceTab.receipts,
-                    _FinanceTab.bank,
-                    _FinanceTab.closing,
-                  ])
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
                     _NavItem(
-                      tint: _financeTint,
-                      icon: tab == _FinanceTab.closing
-                          ? Icons.lock_clock_outlined
-                          : tab.icon,
-                      label: _t(tab.label, switch (tab) {
-                        _FinanceTab.receipts => 'Payments',
-                        _FinanceTab.bank => 'Bank matching',
-                        _FinanceTab.customers => 'Customers',
-                        _FinanceTab.closing => 'Daily closing',
-                      }),
-                      selected: page == _PosPage.finance && financeTab == tab,
-                      onTap: () {
-                        financeTab = tab;
-                        selectPage(_PosPage.finance);
-                      },
+                      icon: Icons.point_of_sale_outlined,
+                      label: _t('Борлуулалт', 'Point of sale'),
+                      selected: page == _PosPage.sales,
+                      onTap: () => selectPage(_PosPage.sales),
                     ),
-                ],
+                    _NavItem(
+                      icon: Icons.receipt_long_outlined,
+                      label: _t('Зарлага', 'Stock out'),
+                      selected: page == _PosPage.invoices,
+                      onTap: () => selectPage(_PosPage.invoices),
+                    ),
+                    if (!_offline || _canReadIncomingCache)
+                      _NavItem(
+                        icon: Icons.move_to_inbox_outlined,
+                        label: _t('Орлогын падаан', 'Stock in'),
+                        selected: page == _PosPage.incoming,
+                        onTap: () => selectPage(_PosPage.incoming),
+                      ),
+                    if (!_offline)
+                      _NavItem(
+                        icon: Icons.forum_outlined,
+                        label: _t('AI хариу', 'AI replies'),
+                        selected: page == _PosPage.social,
+                        onTap: () => selectPage(_PosPage.social),
+                      ),
+                    _NavSection(
+                      _t('ХАРИЛЦАГЧ БА ЗЭЭЛ', 'CUSTOMERS & LOANS'),
+                      _customerTint,
+                    ),
+                    if (!_offline)
+                      _NavItem(
+                        tint: _customerTint,
+                        icon: Icons.people_outline,
+                        label: _t('Харилцагч', 'Customers'),
+                        selected:
+                            page == _PosPage.finance &&
+                            financeTab == _FinanceTab.customers,
+                        onTap: () {
+                          financeTab = _FinanceTab.customers;
+                          selectPage(_PosPage.finance);
+                        },
+                      ),
+                    if (!localSession || widget.offlineGrant!.includeLoans)
+                      _NavItem(
+                        tint: _customerTint,
+                        icon: Icons.account_balance_wallet_outlined,
+                        label: _t('Зээл', 'Loans'),
+                        selected: page == _PosPage.loans,
+                        onTap: () => selectPage(_PosPage.loans),
+                      ),
+                    if (!_offline)
+                      _NavSection(_t('САНХҮҮ', 'FINANCE'), _financeTint),
+                    if (!_offline)
+                      for (final tab in [
+                        _FinanceTab.receipts,
+                        _FinanceTab.bank,
+                        _FinanceTab.closing,
+                      ])
+                        _NavItem(
+                          tint: _financeTint,
+                          icon: tab == _FinanceTab.closing
+                              ? Icons.lock_clock_outlined
+                              : tab.icon,
+                          label: _t(tab.label, switch (tab) {
+                            _FinanceTab.receipts => 'Payments',
+                            _FinanceTab.bank => 'Bank matching',
+                            _FinanceTab.customers => 'Customers',
+                            _FinanceTab.closing => 'Daily closing',
+                          }),
+                          selected:
+                              page == _PosPage.finance && financeTab == tab,
+                          onTap: () {
+                            financeTab = tab;
+                            selectPage(_PosPage.finance);
+                          },
+                        ),
+                  ],
+                ),
               ),
             ),
 
             const Divider(color: Color(0x353D6478), height: 1),
-            _NavItem(
-              tint: _financeTint,
-              icon: Icons.schedule_send_outlined,
-              label: _t('Өдрийн тайлан', 'Daily report'),
-              selected: false,
-              onTap: () {
-                if (drawer) Navigator.pop(context);
-                _openDailyAgent();
-              },
-            ),
+            _syncButton(drawer),
+            if (!_offline)
+              _NavItem(
+                tint: _financeTint,
+                icon: Icons.schedule_send_outlined,
+                label: _t('Өдрийн тайлан', 'Daily report'),
+                selected: false,
+                onTap: () {
+                  if (drawer) Navigator.pop(context);
+                  _openDailyAgent();
+                },
+              ),
             _profileMenu(
               child: Padding(
                 padding: EdgeInsets.symmetric(
@@ -1167,7 +1323,7 @@ class _PosShellState extends State<PosShell> {
   bool _listMode = false;
   void _switchLanguage() => setState(() => _mongolian = !_mongolian);
   bool get _canReview =>
-      isApiConnected &&
+      _hasSales &&
       selectedApiCompanyId != null &&
       count > 0 &&
       !apiBusy &&
@@ -1201,6 +1357,7 @@ class _PosShellState extends State<PosShell> {
 
   @override
   Widget build(BuildContext context) {
+    final loanAccount = activeDraftUser;
     final compact = MediaQuery.sizeOf(context).width < 1060;
     final lowStock = lowStockProducts;
     return AbsorbPointer(
@@ -1245,6 +1402,24 @@ class _PosShellState extends State<PosShell> {
               Expanded(
                 child: Column(
                   children: [
+                    if (synchronizing)
+                      const LinearProgressIndicator(minHeight: 3),
+                    if (usingCache && page != _PosPage.loans)
+                      Container(
+                        width: double.infinity,
+                        color: warningSurface,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        child: Text(
+                          'Офлайн · ${snapshot == null ? "" : _displayApiDate(snapshot!.downloaded.toIso8601String())} · Хадгалсан үлдэгдэл. Борлуулалтыг энэ компьютерт хадгална.',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: warningInk,
+                          ),
+                        ),
+                      ),
                     if (page == _PosPage.invoices && lowStock.isNotEmpty)
                       _GlobalStockWarning(
                         company: currentBusinessName,
@@ -1319,22 +1494,49 @@ class _PosShellState extends State<PosShell> {
                           onCustomer: _sellTo,
                         ),
                         _PosPage.invoices => ZarlagaInvoicePage(
-                          key: ValueKey((activeDraftUser, selectedBranchId)),
+                          key: ValueKey((
+                            activeDraftUser,
+                            selectedBranchId,
+                            invoiceRevision,
+                          )),
+                          offline: _offline,
+                          sessionApi: _api,
+                          initialHistory: _initialHistory,
+                          localOrders: localOrders,
+                          onLocalOpen: _openLocalReceipt,
                           branchId: selectedBranchId,
                           accountId: activeDraftUser,
                           directory: widget.draftDirectory,
                           apiToken: apiToken,
                           branches: apiBranches,
                         ),
+                        _PosPage.incoming => _IncomingPage(
+                          key: ValueKey((activeDraftUser, selectedBranchId)),
+                          data: _incoming,
+                          stock: snapshot,
+                          branchName: currentWarehouse,
+                          mongolian: _mongolian,
+                          offline: _offline,
+                          busy: _incomingBusy,
+                          error: _incomingError,
+                          refresh: () => _loadIncoming(refreshStock: true),
+                        ),
                         _PosPage.loans => _LoanWorkspace(
-                          key: ValueKey(activeDraftUser),
+                          key: ValueKey((activeDraftUser, loanCompanyFilter)),
                           access: access,
-                          api: _api,
+                          api: _offline ? _LocalOnlyApi() : _api,
                           local: _PosLoans(
-                            api: _api,
+                            key: loanView,
+                            api: _offline ? _LocalOnlyApi() : _api,
+                            accountId:
+                                widget.verifiedProfile &&
+                                    activeDraftUser == widget.accountId
+                                ? activeDraftUser
+                                : null,
                             access: access,
                             server:
-                                access?.loans == true &&
+                                !_offline &&
+                                    access?.loans == true &&
                                     access?.payments == true
                                 ? LoanApi(_api)
                                 : null,
@@ -1351,7 +1553,12 @@ class _PosShellState extends State<PosShell> {
                             companies: apiCompanies,
                             chooseCompany: _chooseCompany,
                             initialCompany: loanCompanyFilter,
-                            save: _storeLoans,
+                            save: (next) =>
+                                mounted &&
+                                loanAccount != null &&
+                                activeDraftUser == loanAccount &&
+                                !loanReadError &&
+                                _storeLoans(next),
                           ),
                         ),
                       },
@@ -1454,12 +1661,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   Widget _salesCatalog() {
-    final categories = _SaleCatalog(
-      options: categoryOptions,
-      groups: productGroups,
-      query: searchQuery,
-      selected: selectedCategory,
-    );
+    final categories = _saleIndex.filter(searchQuery, selectedCategory);
     final visible = categories.visible;
     final ordered = {for (final e in cart.entries) products[e.key]: e.value};
     return Padding(
@@ -1533,14 +1735,13 @@ class _PosShellState extends State<PosShell> {
               ),
             ],
           ),
-          if (recentScan != null &&
-              cart.containsKey(products.indexOf(recentScan!)))
+          if (recentScan != null && cart.containsKey(recentScan))
             Semantics(
               liveRegion: true,
               child: Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  'Уншуулсан: ${recentScan!.name} · Сагсанд ${cart[products.indexOf(recentScan!)]} ш',
+                  'Уншуулсан: ${products[recentScan!].name} · Сагсанд ${cart[recentScan]} ш',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -1563,7 +1764,7 @@ class _PosShellState extends State<PosShell> {
                     child: Text(
                       apiBusy
                           ? _t('Ачаалж байна…', 'Loading…')
-                          : !isApiConnected
+                          : !_hasSales
                           ? _t(
                               'Салбарын бараа ачаалагдаагүй байна.',
                               'Branch stock unavailable.',
@@ -1745,7 +1946,7 @@ class _PosShellState extends State<PosShell> {
           final e = entries[index];
           return _CartLine(
             key: ObjectKey(products[e.key]),
-            highlighted: identical(recentScan, products[e.key]),
+            highlighted: recentScan == e.key,
             product: products[e.key],
             quantity: e.value,
             withVat: withVat && !products[e.key].vatExempt,
@@ -1763,7 +1964,7 @@ class _PosShellState extends State<PosShell> {
                 cart[e.key] = e.value - 1;
               }
             }),
-            onPlus: () => _addToCart(products[e.key]),
+            onPlus: () => _addToCart(e.key),
             fields: lineDispatchFields[e.key],
             editFields: apiBusy || checkoutBusy
                 ? null
@@ -1843,7 +2044,7 @@ class _PosShellState extends State<PosShell> {
               ),
             ),
             const SizedBox(height: 9),
-            if (isApiConnected) ...[
+            if (_hasSales) ...[
               TextField(
                 readOnly: true,
                 onTap: _pickInvoiceDate,
@@ -1940,7 +2141,7 @@ class _PosShellState extends State<PosShell> {
     required bool includeVat,
     required String documentTitle,
   }) async {
-    if (!isApiConnected ||
+    if (!_hasSales ||
         selectedBranchId == null ||
         apiBusy ||
         checkoutBusy ||
@@ -1950,18 +2151,35 @@ class _PosShellState extends State<PosShell> {
     setState(() => checkoutBusy = true);
     try {
       _saveDraft(strict: true);
-      if (recoveredDraft) {
+      if (recoveredDraft && isApiConnected) {
         final branch = selectedBranchId!;
-        final rows = await _saleStock(_api, branch, _salesLocation);
+        List<StockRow> rows;
+        try {
+          rows = await _saleStock(_api, branch, _salesLocation);
+        } on Exception catch (e) {
+          if (!_canUseCache(e)) rethrow;
+          usingCache = true;
+          rows = [for (final p in products) p.apiStock];
+        }
         if (!mounted || branch != selectedBranchId) return;
+        final byLot = <String, StockRow?>{};
+        for (final row in rows) {
+          final key = _stockLineKey(row);
+          byLot[key] = byLot.containsKey(key) ? null : row;
+        }
         for (final entry in cart.entries) {
           final product = products[entry.key];
           final key = _stockLineKey(product.apiStock);
-          final matches = rows.where((r) => _stockLineKey(r) == key).toList();
-          if (matches.length != 1 ||
-              (num.tryParse('${matches.first['quantity']}') ?? 0) <
-                  entry.value ||
-              Product.fromApi({...product.apiStock, ...matches.first}).price !=
+          final match = byLot[key];
+          final available = num.tryParse('${match?['quantity']}');
+          final originalId = _SaleStockCheck.rowId(product.apiStock);
+          if (match == null ||
+              available == null ||
+              !available.isFinite ||
+              available < math.min(product.quantity, entry.value) ||
+              (originalId != null &&
+                  _SaleStockCheck.rowId(match) != originalId) ||
+              Product.fromApi({...product.apiStock, ...match}).price !=
                   product.price) {
             _notice(
               context,
@@ -1977,6 +2195,10 @@ class _PosShellState extends State<PosShell> {
         final stock = product.apiStock;
         return {
           'name': product.name,
+          'stockKey': _stockLineKey(stock),
+          'stockRowId': _SaleStockCheck.rowId(stock),
+          'stockAtSale': product.quantity,
+          'backorder': entry.value > product.quantity,
           'variant': _receiptVariant(stock),
           'unit': stock['unit_name'] ?? stock['unit_of_measure'],
           'code': product.reference,
@@ -1995,11 +2217,15 @@ class _PosShellState extends State<PosShell> {
       );
       final companyName = company == null ? '—' : _refName(company);
       final seller = _receiptSeller(currentBranch);
-      final buyerPhone = await _buyerPhone(
-        _api,
-        company: company,
-        buyerId: selectedApiCompanyId,
-      );
+      // Current /company/ref includes the contact field even when blank.
+      // Only older responses need the separate company lookup.
+      final buyerPhone = usingCache || company?['contactPhoneNumber'] is String
+          ? _receiptText([receiptPhone(company)])
+          : await _buyerPhone(
+              _api,
+              company: company,
+              buyerId: selectedApiCompanyId,
+            );
       if (!mounted) return;
       final invoice = await _nextOutgoingInvoiceNumber();
       if (!mounted) return;
@@ -2024,6 +2250,7 @@ class _PosShellState extends State<PosShell> {
         total: receiptTotal,
         note: noteController.text,
       );
+      String? manualPhone;
       final printed = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -2031,22 +2258,15 @@ class _PosShellState extends State<PosShell> {
           receipt,
           checkout: true,
           beforeOutput: invoice.reserve,
+          onPhone: (value) => manualPhone = value,
         ),
       );
       if (printed != true || !mounted) return;
+      if (!_sessionValid) return;
       printedOrder = body;
+      printedReceipt = receipt.toLocal(manualPhone);
       _saveDraft(strict: true);
-      late final String savedNumber;
-      try {
-        savedNumber = await _sendPrintedOrder(body);
-      } on OyudentApiException catch (error) {
-        if (error.status == 422 && mounted) {
-          setState(() => printedOrder = null);
-          _saveDraft(strict: true);
-        }
-        rethrow;
-      }
-      if (mounted) await _completeSale(savedNumber);
+      _finishLocalSale();
     } catch (e) {
       if (mounted)
         _notice(
@@ -2067,6 +2287,12 @@ class _PosShellState extends State<PosShell> {
     final number = body['invoiceNumber'].toString();
     setState(() => checkoutBusy = true);
     try {
+      if (printedReceipt != null) {
+        _finishLocalSale();
+        return;
+      }
+      if (localSession)
+        throw const FormatException('Өмнөх баримтыг онлайнаар шалгана уу.');
       final rows = _asMapList(
         await _api.get('/order/list?no_paginate=1&sort=-created_at,-id'),
       );
@@ -2083,7 +2309,7 @@ class _PosShellState extends State<PosShell> {
           matches.single['id'].toString(),
         );
         final row = {...matches.single, ...details};
-        if (_samePrintedOrder(body, row)) {
+        if (SaleQueue.samePrintedOrder(body, row)) {
           if (mounted)
             await _completeSale(
               (row['invoice_number'] ?? row['invoiceNumber'] ?? number)
@@ -2133,45 +2359,6 @@ class _PosShellState extends State<PosShell> {
     } finally {
       if (mounted) setState(() => checkoutBusy = false);
     }
-  }
-
-  bool _samePrintedOrder(Map<String, dynamic> body, Map<String, dynamic> row) {
-    String signature(Map line, bool saved) {
-      final lot = saved
-          ? _orderInvoiceId(Map<String, dynamic>.from(line))
-          : line['inInvoiceId'];
-      return jsonEncode([
-        for (final key
-            in saved
-                ? ['product_id', 'variant_id', 'warehouse_id']
-                : ['productId', 'variantId', 'warehouseId'])
-          line[key]?.toString(),
-        lot?.toString() ?? '',
-        _readDispatchNote(line['note']).fields.expiry,
-        _readDispatchNote(line['note']).fields.lot,
-        _orderNumber(line['quantity']),
-        _orderNumber(
-          saved
-              ? (line['gross_unit_price'] ?? line['unit_price'])
-              : line['grossUnitPrice'],
-        ).toStringAsFixed(2),
-      ]);
-    }
-
-    final expected = [for (final l in body['items']) signature(l, false)]
-      ..sort();
-    final actual = [
-      for (final l in _asMapList(row['items'])) signature(l, true),
-    ]..sort();
-    return row['branch_id']?.toString() == body['branchId']?.toString() &&
-        row['company_id']?.toString() == body['companyId']?.toString() &&
-        (_orderNumber(
-                      row['total_gross'] ?? row['total_amount'] ?? row['total'],
-                    ) -
-                    _orderNumber(body['total']))
-                .abs() <
-            0.01 &&
-        jsonEncode(expected) == jsonEncode(actual);
   }
 }
 

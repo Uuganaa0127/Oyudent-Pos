@@ -1,9 +1,13 @@
 part of '../main.dart';
 
+// Discovery already reads the server ledger. Return that snapshot with the
+// selected source for first display only. Writes and polls still call read().
+typedef _OpenedRegister = ({PaymentRegister source, RegisterSnapshot? initial});
+
 /// Chooses the register for this cashier. The admin system is used as soon as
 /// it offers one and older entries are uploaded. A till that has used it never
 /// falls back to a file, because two registers would both accept a payment.
-Future<PaymentRegister?> _findRegister(
+Future<_OpenedRegister?> _findRegister(
   String actor,
   Directory? dir,
   OyudentApi api,
@@ -19,10 +23,13 @@ Future<PaymentRegister?> _findRegister(
   } else if (local.existsSync()) {
     legacy = PaymentRegister(local, actor, shared: false);
   }
+  final RegisterSnapshot initial;
   try {
-    await ServerRegister(api, actor).read();
+    initial = await ServerRegister(api, actor).read();
   } on OyudentApiException catch (e) {
-    if (e.status == 404 && !marker.existsSync()) return legacy;
+    if (e.status == 404 && !marker.existsSync()) {
+      return legacy == null ? null : (source: legacy, initial: null);
+    }
     throw FormatException(
       e.status == 404
           ? 'Серверийн төлбөрийн бүртгэл олдсонгүй. Админд мэдэгдэнэ үү.'
@@ -33,9 +40,11 @@ Future<PaymentRegister?> _findRegister(
   if (legacy != null) {
     try {
       final done = await uploadedEntries(legacy);
-      final entries = (await legacy.read()).entries.length;
+      final previous = await legacy.read();
+      final entries = previous.entries.length;
       if (done == null && entries > 0 && !marker.existsSync()) {
-        return legacy..uploadable = true;
+        legacy.uploadable = true;
+        return (source: legacy, initial: previous);
       }
       pending = math.max(0, entries - (done ?? 0));
     } catch (_) {
@@ -44,10 +53,13 @@ Future<PaymentRegister?> _findRegister(
     }
   }
   if (!marker.existsSync()) _writeLocal(marker, {'version': 1});
-  return ServerRegister(api, actor, legacy: legacy, pending: pending);
+  return (
+    source: ServerRegister(api, actor, legacy: legacy, pending: pending),
+    initial: initial,
+  );
 }
 
-Future<PaymentRegister> _openRegister(
+Future<_OpenedRegister> _openRegister(
   String actor,
   Directory? dir,
   OyudentApi api,
@@ -60,7 +72,7 @@ Future<PaymentRegister> _openRegister(
     shared: false,
   );
   await local.initialize();
-  return local;
+  return (source: local, initial: null);
 }
 
 class _UploadBanner extends StatelessWidget {

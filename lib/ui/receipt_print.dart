@@ -107,6 +107,38 @@ class _Receipt {
       note;
   final List<Map<String, dynamic>> lines;
   final double tax, total, discount;
+  StockRow toLocal(String? override) => {
+    'includeVat': includeVat,
+    'title': title,
+    'number': number,
+    'seller': seller,
+    'buyer': buyer,
+    'phone': override ?? phone,
+    'date': date,
+    'register': register,
+    'account': account,
+    'lines': lines,
+    'tax': tax,
+    'total': total,
+    'note': note,
+    'discount': discount,
+  };
+  factory _Receipt.local(StockRow row) => _Receipt(
+    includeVat: row['includeVat'],
+    title: row['title'],
+    number: row['number'],
+    seller: row['seller'],
+    buyer: row['buyer'],
+    phone: row['phone'],
+    date: row['date'],
+    register: row['register'],
+    account: row['account'],
+    lines: (row['lines'] as List).cast<StockRow>(),
+    tax: (row['tax'] as num).toDouble(),
+    total: (row['total'] as num).toDouble(),
+    note: row['note'],
+    discount: (row['discount'] as num).toDouble(),
+  );
   String get heading =>
       '${includeVat ? 'ЗАРЛАГЫН БАРИМТ' : settlementSheetTitle} № $number';
   String get sellerBlock => includeVat ? '$seller\n$date' : 'Огноо: $date';
@@ -610,7 +642,13 @@ Uint8List _receiptPdf(List<_ReceiptPage> pages) {
 }
 
 class _ReceiptPreview extends StatefulWidget {
-  const _ReceiptPreview(this.doc, {this.checkout = false, this.beforeOutput});
+  const _ReceiptPreview(
+    this.doc, {
+    this.checkout = false,
+    this.beforeOutput,
+    this.onPhone,
+  });
+  final ValueChanged<String?>? onPhone;
   final _Receipt doc;
   final bool checkout;
   final Future<void> Function()? beforeOutput;
@@ -624,7 +662,7 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
   String? feedback;
   String? phoneOverride;
   late Future<List<_ReceiptPage>> pages = _renderReceipt(widget.doc, paper);
-  Future<void> output(bool print) async {
+  Future<void> output(bool print, {bool saveOnly = false}) async {
     if (busy) return;
     setState(() {
       busy = true;
@@ -636,7 +674,9 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
       if (!mounted) return;
       await widget.beforeOutput?.call();
       if (!mounted) return;
-      if (print) {
+      if (saveOnly) {
+        accepted = true;
+      } else if (print) {
         accepted =
             await const MethodChannel('oyudent/printing')
                 .invokeMethod<bool>('print', {
@@ -668,7 +708,10 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
     }
     if (!mounted) return;
     setState(() => busy = false);
-    if (accepted) Navigator.pop(context, true);
+    if (accepted) {
+      widget.onPhone?.call(phoneOverride);
+      Navigator.pop(context, true);
+    }
   }
 
   @override
@@ -750,6 +793,13 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
                 icon: const Icon(Icons.picture_as_pdf),
                 label: const Text('PDF хадгалах'),
               ),
+              if (widget.checkout)
+                OutlinedButton.icon(
+                  key: const ValueKey('sale-save-offline'),
+                  onPressed: busy ? null : () => output(false, saveOnly: true),
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('Хэвлэхгүй хадгалах'),
+                ),
               FilledButton.icon(
                 onPressed: busy ? null : () => output(true),
                 icon: const Icon(Icons.print),

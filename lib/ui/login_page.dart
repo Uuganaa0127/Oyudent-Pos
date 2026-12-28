@@ -83,14 +83,22 @@ class _LoginPageState extends State<LoginPage> {
                   userMap['email'] ??
                   username)
               .toString();
+      final accountId = (userMap['id'] ?? username).toString();
+      final access = LoanAccess(userMap);
+      await LoanUnlock().clearIfDifferent(
+        userMap['id']?.toString() ?? '',
+        access: access,
+      );
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => PosShell(
             initialToken: accessToken,
             userName: displayName,
-            loanAccess: LoanAccess(userMap),
-            accountId: (userMap['id'] ?? username).toString(),
+            loanAccess: access,
+            verifiedProfile:
+                userMap['id']?.toString().trim().isNotEmpty == true,
+            accountId: accountId,
           ),
         ),
       );
@@ -217,6 +225,7 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                   ),
                 ),
+                _OfflineLoanButton(enabled: !loginBusy),
               ],
             ),
           ),

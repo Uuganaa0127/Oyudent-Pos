@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:oyudent_pos/services/loan_overview.dart';
@@ -36,35 +39,44 @@ void main() {
   });
 
   testWidgets(
-    'Local contracts are the landing page and remember AI on and off without starting a model',
+    'Offline cashier opens local contracts and remembers the saved AI preference',
     (tester) async {
       tester.view.physicalSize = const Size(1180, 760);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-      await withCashier(tester, () async {
-        Future<void> tap(Finder f) async {
-          await tester.tap(f.first);
-          await tester.pumpAndSettle();
-        }
+      await withCashier(
+        tester,
+        () async {
+          Future<void> tap(Finder f) async {
+            await tester.tap(f.first);
+            await tester.pumpAndSettle();
+          }
 
-        final loans = find.text('Зээл');
-        final toggle = find.byKey(const ValueKey('local-loan-ai'));
-        await tap(loans);
-        expect(find.text('Зээлийн гэрээ'), findsOneWidget);
-        expect(find.textContaining('Excel'), findsNothing);
-        expect(find.text('Төлөх сараар'), findsOneWidget);
-        expect(tester.widget<Switch>(toggle).value, isFalse);
-        await tap(toggle);
-        expect(tester.widget<Switch>(toggle).value, isTrue);
-        await tap(find.text('Борлуулалт'));
-        await tap(loans);
-        expect(tester.widget<Switch>(toggle).value, isTrue);
-        await tap(toggle);
-        expect(tester.widget<Switch>(toggle).value, isFalse);
-        expect(find.textContaining('AI асаалттай'), findsNothing);
-        expect(tester.takeException(), isNull);
-      });
+          final loans = find.text('Зээл');
+          final toggle = find.byKey(const ValueKey('local-loan-ai'));
+          await tap(loans);
+          expect(find.text('Зээлийн гэрээ'), findsOneWidget);
+          expect(find.textContaining('Excel'), findsNothing);
+          expect(find.text('Төлөх сараар'), findsOneWidget);
+          expect(tester.widget<Switch>(toggle).value, isFalse);
+          await tap(toggle);
+          expect(tester.widget<Switch>(toggle).value, isTrue);
+          await tap(find.text('Борлуулалт'));
+          await tap(loans);
+          expect(tester.widget<Switch>(toggle).value, isTrue);
+          await tap(toggle);
+          expect(tester.widget<Switch>(toggle).value, isFalse);
+          expect(find.textContaining('AI асаалттай'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+        prepare: (dir) {
+          final key = base64Url.encode(utf8.encode(jsonEncode(['cashier'])));
+          File('${dir.path}/loan-settings/$key.json')
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync('{"localAi":false}');
+        },
+      );
     },
   );
 }

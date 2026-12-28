@@ -8,14 +8,17 @@ The POS reads product categories, branch stock, variants and lots for sales. It 
 
 | Function | Connected routes | Behavior |
 | --- | --- | --- |
-| Зээл → Зээлийн гэрээ | GET `/loan-tracker/summary`, `/loan-tracker/loans`, `/loan-tracker/loans/:id` | Search, date and status filters, summary, schedules and change history |
-| Төлөлт | GET `/loan-tracker/payments`, POST `/loan-tracker/payments/mark` | Paged tracker, individual amounts and bulk status changes using row IDs and versions. Refresh after a conflict. |
+| Зээл → Бүх гэрээ | GET `/loan-tracker/loans`, `/loan-tracker/payments` | Full paginated snapshots are cached by POS account. Initial download and manual sync require both read permissions. Offline restart is an optional Windows Hello feature. |
+| Гэрээ шалгах, Синк хийх, Word → Excel | POST `/loan-tracker/import/preview`, `/loan-tracker/import/commit` | Гэрээ шалгах saves locally. Manual sync sends one verified MNT workbook per agreement, checks live duplicates, commits only the preview token and verifies the resulting record. Word → Excel also permits a manual preview and confirmation. EUR and USD stay local. |
+| Төлөлт | GET `/loan-tracker/payments`, POST `/loan-tracker/payments/mark` | Paged tracker, individual amounts and bulk status changes using row IDs and versions. Local edits queue until manual sync. Original ID, version and receipt must match before posting. An ambiguous response requires verification before another write. |
 | Loan charts and local copy | GET `/loan-tracker/payments` | Reads all pages of active schedules, including known receipt dates. |
-| Зээл → Серверт илгээх | POST `/loan-tracker/contracts`, `/loan-tracker/loans/:id/company` | Sends reviewed contracts with their receipts and company. Existing names are not changed. |
+| Зээл → Синк хийх | POST `/loan-tracker/contracts`, `/loan-tracker/loans/:id/company` | Reviewed Word agreements use Excel when import permissions are available. Other contracts use JSON. Linking selected companies is a separate authorized operation. |
 | Төлбөр, Өдөр хаах | GET `/pos/register`, POST `/pos/payments`, `/pos/payments/reverse`, `/pos/day-close`, `/pos/register/import` | Server payment register shared by all tills. A 404 keeps the file register. |
-| Падааны дугаар | GET `/pos/invoice-number`, POST `/pos/invoice-number/reserve` | Suggests and reserves the next number. A 404 keeps the suggestion from the order list. |
+| Падааны дугаар | GET `/pos/invoice-number`, GET `/order/list` | Download seeds the receipt counter. Offline checkout uses the local and configured shared counters. Manual sync blocks duplicate numbers. |
+| Борлуулалт → Серверээс авах | GET `/product/list`, `/branch/ref`, `/company/ref`, `/ref-data/PRODUCT_CATEGORY`, `/order/get-available-stocks`, `/order/list` | Refreshes local reference data without sending transactions. |
+| Бүгдийг синк хийх | GET `/order/list`, `/order/detail/:id`, `/order/get-available-stocks`, POST `/order/`, loan tracker endpoints | Confirms selected queued sales by request ID and refreshes orders, inventory and loan schedules. |
 | Өдрийн тайлан | GET `/pos/daily-report` | Server totals for the branch and day. |
-| Зээлээр борлуулах | GET `/company/ref`, POST `/order/` | Eligible buyers only. Sends isLoan, loanMonths and loanStart at checkout. |
+| Зээлээр борлуулах | GET `/company/ref`, POST `/order/` | Eligible buyers only. Saves isLoan, loanMonths and loanStart locally at checkout and sends them on sync. |
 | Захиалгын зээл and Өнөөдөр төлөх | GET `/order-loan/list`, `/order-loan/due-today`, `/order-loan/detail/:id`, `/order-loan/by-order/:orderId` | Lists and schedules for financed orders, separate from imported contracts |
 | Delivered invoices in Зарлага | GET `/order/list`, `/order/detail/:id`, `/order-loan/list`, `/order-loan/by-order/:orderId` | Uses explicit payment data when present. Loan rows match by order ID. Missing or conflicting data needs review. |
 | Order installments | POST `/order-loan/pay`, `/order-loan/schedule/edit` | Record a full payment or edit an unpaid schedule. No automatic payment posting. |

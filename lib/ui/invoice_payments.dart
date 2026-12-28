@@ -32,10 +32,10 @@ class _InvoicePayments {
   ) async {
     if (actor == null || actor.isEmpty) return;
     try {
-      final source = await _findRegister(actor, directory, api);
-      if (source == null) return;
-      register = await source.read();
-      shared = source.shared;
+      final opened = await _findRegister(actor, directory, api);
+      if (opened == null) return;
+      register = opened.initial ?? await opened.source.read();
+      shared = opened.source.shared;
     } catch (_) {
       registerUnavailable = true;
     }

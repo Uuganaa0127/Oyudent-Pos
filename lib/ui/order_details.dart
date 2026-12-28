@@ -173,12 +173,14 @@ class _OrderDetails extends StatefulWidget {
     required this.startEditing,
     required this.branches,
     this.printSummary,
+    this.readOnly = false,
   });
   final OyudentApi api;
   final String id;
   final Map<String, dynamic> order;
   final Map<String, dynamic>? printSummary;
   final bool startEditing;
+  final bool readOnly;
   final List<StockRow> branches;
 
   @override
@@ -211,7 +213,7 @@ class _ReturnLine {
 }
 
 class _OrderDetailsState extends State<_OrderDetails> {
-  late bool editing = widget.startEditing;
+  late bool editing = !widget.readOnly && widget.startEditing;
   late final order = widget.order;
   late final original = List<Map<String, dynamic>>.from(order['items']);
   late final vat =
@@ -230,7 +232,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
     try {
       final printed = receiptOrder(widget.printSummary, order);
       final includeVat = receiptIncludesVat(printed);
-      final buyerPhone = includeVat
+      final buyerPhone = includeVat || widget.readOnly
           ? null
           : await _buyerPhone(
               widget.api,
@@ -284,6 +286,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
   }
 
   Future<void> addProduct() async {
+    if (widget.readOnly) return;
     final branch = order['branch_id']?.toString() ?? '';
     if (loadingStock || saving || branch.isEmpty) return;
     setState(() {
@@ -349,7 +352,8 @@ class _OrderDetailsState extends State<_OrderDetails> {
   }
 
   Future<void> save() async {
-    if (saving ||
+    if (widget.readOnly ||
+        saving ||
         lines.isEmpty ||
         loadingStock ||
         status != 'ORDER_STATUS_RETURNED' ||
@@ -462,6 +466,11 @@ class _OrderDetailsState extends State<_OrderDetails> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (widget.readOnly)
+                const Text(
+                  'Офлайн · Хадгалсан хувилбар',
+                  style: TextStyle(color: warningInk),
+                ),
               _DeliveryProgress(status),
               const Divider(height: 24),
               Text(
@@ -613,7 +622,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
         onPressed: saving ? null : () => Navigator.pop(context),
         child: Text(editing ? 'Болих' : 'Хаах'),
       ),
-      if (status == 'ORDER_STATUS_RETURNED')
+      if (!widget.readOnly && status == 'ORDER_STATUS_RETURNED')
         FilledButton(
           onPressed: saving || loadingStock || (editing && lines.isEmpty)
               ? null

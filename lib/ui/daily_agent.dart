@@ -110,7 +110,7 @@ class _DaySource {
   ) async {
     if (loans == null)
       throw const FormatException('Зээлийн бүртгэл уншигдсангүй.');
-    final register = await _openRegister(actor, dir, api);
+    final register = (await _openRegister(actor, dir, api)).source;
     if (register is ServerRegister) {
       return _DaySource(
         api,

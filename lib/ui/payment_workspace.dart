@@ -66,9 +66,7 @@ Future<List<_Dispatch>> _salesDispatches(
   List<RecordRow> branches, {
   String? branch,
 }) async {
-  final response = await api.get(
-    '/order/list?no_paginate=1&sort=-created_at,-id',
-  );
+  final response = await api.get(_orderListPath(branch));
   final companies = {
     for (final c in buyers)
       if (c['id'] != null) c['id'].toString(): c,
@@ -305,12 +303,13 @@ class _FinancePageState extends State<_FinancePage> {
     try {
       if (widget.actor.isEmpty || widget.branch.isEmpty)
         throw const FormatException('Салбар сонгож дахин нэвтэрнэ үү.');
-      final source = await _openRegister(
+      final opened = await _openRegister(
         widget.actor,
         widget.directory,
         widget.api,
       );
-      final snapshot = await source.read();
+      final source = opened.source;
+      final snapshot = opened.initial ?? await source.read();
       final rows = await _salesDispatches(
         widget.api,
         widget.companies,

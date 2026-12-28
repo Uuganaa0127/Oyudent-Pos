@@ -252,6 +252,8 @@ void main() {
           expect(r.method, 'GET');
           if (r.url.path.endsWith('/summary'))
             return success({'unconfirmed': 0});
+          if (r.url.path.endsWith('/loan-tracker/loans'))
+            return success({'total': 0, 'items': []});
           if (r.url.path.endsWith('/loan-tracker/payments')) {
             return success({
               'total': 2,
@@ -273,7 +275,62 @@ void main() {
   );
 
   testWidgets(
-    'Account permissions and server tabs stay separate from local files',
+    'Payments-only users open live payments and can retry a failed read',
+    (tester) async {
+      tester.view.physicalSize = const Size(1366, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('oyudent-live-payments');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final reads = <String>[];
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: PosShell(
+                initialToken: 'fixture',
+                accountId: 'payments',
+                draftDirectory: dir,
+                reportClock: () => DateTime.utc(2026, 12, 27, 1),
+                loanAccess: LoanAccess({
+                  'perms': ['GET_API_V1_LOAN_TRACKER_PAYMENTS'],
+                }),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Зээл').first);
+          await tester.pumpAndSettle();
+          expect(find.text('Серверийн гэрээ'), findsNothing);
+          expect(find.textContaining('Tracker unavailable'), findsOneWidget);
+          expect(find.text('Шинэ зээл'), findsNothing);
+          expect(find.text('Энэ компьютер'), findsOneWidget);
+          await tester.tap(find.byTooltip('Серверээс шинэчлэх'));
+          await tester.pumpAndSettle();
+          expect(find.text('Зээл А'), findsOneWidget);
+          expect(find.byTooltip('Төлөлт засах'), findsNothing);
+          expect(reads, ['payments', 'payments']);
+        },
+        () => MockClient((r) async {
+          if (!r.url.path.contains('/loan-tracker/')) return success([]);
+          expect(r.method, 'GET');
+          expect(r.headers['Authorization'], 'Bearer fixture');
+          expect(r.url.queryParameters['page'], '1');
+          reads.add(r.url.pathSegments.last);
+          if (reads.length == 1) {
+            return http.Response('{"message":"Tracker unavailable"}', 503);
+          }
+          return success({
+            'items': [row],
+            'total': 1,
+          });
+        }),
+      );
+    },
+  );
+
+  testWidgets(
+    'Unified and filtered contracts use one cached, permission-aware schedule',
     (tester) async {
       tester.view.physicalSize = const Size(1366, 768);
       tester.view.devicePixelRatio = 1;
@@ -299,6 +356,7 @@ void main() {
         true,
       );
       Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label).first);
         await tester.tap(find.text(label).first);
         await tester.pumpAndSettle();
       }
@@ -318,22 +376,29 @@ void main() {
           );
           await tester.pumpAndSettle();
           await tap('Зээл');
-          expect(find.textContaining('Excel'), findsNothing);
-          expect(find.text('Зээл А'), findsNothing);
-          final localCopy = find.text(
-            'Серверийн хуваарийг энэ компьютерт авах',
-          );
-          await tester.ensureVisible(localCopy);
-          await tester.pumpAndSettle();
-          await tester.tap(localCopy);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.text('Зээл А'), findsOneWidget);
+          final contracts = find.widgetWithText(ChoiceChip, 'Серверийн гэрээ');
+          expect(tester.widget<ChoiceChip>(contracts).selected, isFalse);
           expect(
-            find.textContaining('Автоматаар шинэчлэгдэхгүй'),
+            tester
+                .widget<ChoiceChip>(
+                  find.widgetWithText(ChoiceChip, 'Бүх гэрээ'),
+                )
+                .selected,
+            isTrue,
+          );
+          expect(
+            find.textContaining('Сүүлийн төлөлт   2025-11-12'),
             findsOneWidget,
           );
-          await tap('Болих');
+          expect(
+            tester.getTopLeft(contracts).dx,
+            lessThan(tester.getTopLeft(find.text('Төлөлт')).dx),
+          );
+          await tap('Энэ компьютер');
+          expect(find.textContaining('Excel'), findsNothing);
           expect(find.text('Зээл А'), findsNothing);
+          expect(find.byKey(const ValueKey('loan-sync')), findsOneWidget);
           await tap('Серверийн гэрээ');
           expect(find.text('Зээл А'), findsOneWidget);
           await tap('Зээл А');
@@ -342,12 +407,14 @@ void main() {
             findsOneWidget,
           );
           expect(find.textContaining('хоног хэтэрсэн'), findsOneWidget);
-          expect(find.byTooltip('Төлөлт засах'), findsNothing);
-          await tap('Хаах');
-          await tap('График');
-          expect(find.text('Серверийн зээлийн тойм'), findsOneWidget);
-          expect(find.text('₮200.10'), findsWidgets);
-          await tap('Хаах');
+          expect(
+            tester
+                .widgetList<Checkbox>(find.byType(Checkbox))
+                .every((c) => c.onChanged == null),
+            isTrue,
+          );
+          await tap('Зээл А');
+          expect(find.textContaining('₮200.10'), findsWidgets);
           expect(find.text('Excel серверт шалгах'), findsNothing);
           await tap('Төлөлт');
           expect(find.byTooltip('Төлөлт засах'), findsNothing);
@@ -378,6 +445,26 @@ void main() {
               ],
             });
           }
+          if (path.endsWith('/loan-tracker/loans'))
+            return success({
+              'items': [
+                {'id': 'a', 'name': 'Зээл А'},
+              ],
+              'total': 1,
+            });
+          if (path.endsWith('/loan-tracker/payments'))
+            return success({
+              'items': [
+                {
+                  ...row,
+                  'paidAmount': '200.10',
+                  'paidDate': '2025-11-12',
+                  'dueDate': '2025-11-30',
+                },
+                {...row, 'id': 2, 'paidAmount': 0, 'dueDate': '2025-12-31'},
+              ],
+              'total': 2,
+            });
           if (path.contains('/loan-tracker/'))
             return success({
               'items': [row],

@@ -8,35 +8,42 @@ File _loanSidecar(String file) => File(
 
 Future<void> _reviewDriveLoans(
   BuildContext context,
-  LoanBook book,
+  _PosLoans local,
   Future<void> Function(LoanDraft) editDraft,
-  String seller,
   bool aiEnabled,
   Future<LoanCompanyDirectory> Function() loadCompanies,
 ) async {
   try {
-    final access = context.findAncestorStateOfType<_PosShellState>()?.access;
     final prepared = _loanSidecar('loan-review.json');
-    String raw;
-    if ((access?.loans == true || access?.upload == true) &&
-        await prepared.exists()) {
-      if (await prepared.length() > 12 * 1024 * 1024)
-        throw const FormatException('Файл хэт том байна.');
-      raw = await prepared.readAsString();
-    } else {
-      final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-        withData: true,
-        dialogTitle: 'Орон нутгийн шалгалтын файл нээх',
-      );
-      if (picked == null) return;
-      final bytes = picked.files.single.bytes;
-      if (bytes == null || bytes.length > 12 * 1024 * 1024)
-        throw const FormatException('Файл буруу байна.');
-      raw = utf8.decode(bytes);
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['docx', 'json'],
+      allowMultiple: true,
+      lockParentWindow: true,
+      initialDirectory: await prepared.exists() ? prepared.parent.path : null,
+      dialogTitle: 'Word → Excel · Энэ компьютерт хадгалах эсвэл JSON нээх',
+    );
+    if (picked == null || picked.files.isEmpty || !context.mounted) return;
+    if (picked.files.every((f) => f.name.toLowerCase().endsWith('.docx'))) {
+      final items = await _readWordFiles(context, local, picked, aiEnabled);
+      if (context.mounted) await _saveCheckedWord(context, local, items);
+      return;
     }
-    final source = LoanReview.parse(raw);
+    if (picked.files.length != 1 ||
+        !picked.files.single.name.toLowerCase().endsWith('.json')) {
+      throw const FormatException(
+        'Нэг JSON тайлан эсвэл Word (.docx) гэрээнүүдийг тусад нь сонгоно уу.',
+      );
+    }
+    final file = picked.files.single;
+    if (file.size <= 0 || file.size > loanFileLimit)
+      throw const FormatException('12 МБ хүртэлх JSON файл сонгоно уу.');
+    final bytes =
+        file.bytes ??
+        (file.path == null ? null : await File(file.path!).readAsBytes());
+    if (bytes == null || bytes.length > loanFileLimit)
+      throw const FormatException('Файл буруу байна.');
+    final source = LoanReview.parse(utf8.decode(bytes));
     if (!context.mounted) return;
     final directory = await loadCompanies();
     if (!context.mounted) return;
@@ -45,8 +52,8 @@ Future<void> _reviewDriveLoans(
       builder: (_) => _AgreementInbox(
         directory: directory,
         review: source,
-        book: book,
-        seller: seller,
+        book: local.book,
+        seller: local.seller,
         aiEnabled: aiEnabled,
       ),
     );

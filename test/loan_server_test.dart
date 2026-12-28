@@ -180,8 +180,12 @@ void main() {
         await t.pumpAndSettle();
         await t.tap(find.text('Зээл').first);
         await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('loan-sync')), findsOneWidget);
+        expect(saved().serverId, isNull);
+        await t.tap(find.text('Энэ компьютер'));
+        await t.pumpAndSettle();
         Future<void> send() async {
-          await t.tap(find.byKey(const ValueKey('loan-upload')));
+          await t.tap(find.byKey(const ValueKey('loan-sync')));
           await t.pumpAndSettle();
           await t.tap(find.byKey(const ValueKey('loan-upload-confirm')));
           await t.pumpAndSettle();
@@ -194,7 +198,9 @@ void main() {
         await send();
         expect(saved().serverId, 'loan-1');
         expect(saved().paid, 50000);
-        expect(find.byKey(const ValueKey('loan-upload')), findsNothing);
+        expect(find.text('A №1'), findsNothing);
+        await t.tap(find.text('Бүх гэрээ'));
+        await t.pumpAndSettle();
         expect(find.text('Серверт хадгалсан'), findsOneWidget);
       }, () => MockClient(server.call));
     },

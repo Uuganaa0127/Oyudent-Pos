@@ -6,10 +6,50 @@ import 'package:xml/xml.dart';
 
 import 'loan_review.dart';
 import 'loans.dart';
+import 'local_loan_ai.dart';
+
+typedef _Document = ({
+  List<String> lines,
+  List<List<List<String>>> tables,
+  String filename,
+  String digest,
+});
+typedef _Schedule = ({
+  int table,
+  int due,
+  int amount,
+  int paidDate,
+  int paidAmount,
+});
+
+const _missingSchedule = FormatException(
+  'Төлөх огноо, дүн бүхий зээлийн хуваарь олдсонгүй.',
+);
 
 /// Read a single Word agreement into the same review format as the Drive
 /// importer. Only the cashier can confirm it or attach it to a company.
-ReviewedAgreement parseLoanDocx(List<int> bytes, String filename) {
+ReviewedAgreement parseLoanDocx(List<int> bytes, String filename) =>
+    _parse(_word(bytes, filename));
+
+/// Normal agreements never need inference. Only ask the offline model about
+/// alternative schedule headings when the standard reader found no schedule.
+Future<ReviewedAgreement> parseLoanDocxWithAi(
+  List<int> bytes,
+  String filename,
+  LocalLoanAi ai,
+) async {
+  final document = _word(bytes, filename);
+  try {
+    return _parse(document);
+  } on FormatException catch (error) {
+    if (!identical(error, _missingSchedule)) rethrow;
+  }
+  final match = await _pickSchedule(document.tables, ai);
+  if (match == null) throw _missingSchedule;
+  return _parse(document, match);
+}
+
+_Document _word(List<int> bytes, String filename) {
   if (bytes.isEmpty || bytes.length > 12 * 1024 * 1024) {
     throw const FormatException('Word файл хоосон эсвэл 12 МБ-аас том байна.');
   }
@@ -33,7 +73,7 @@ ReviewedAgreement parseLoanDocx(List<int> bytes, String filename) {
     }
   }
 
-  return parseLoanContent(
+  return (
     lines: lines,
     tables: tables,
     filename: filename,
@@ -48,40 +88,136 @@ ReviewedAgreement parseLoanContent({
   required List<List<List<String>>> tables,
   required String filename,
   required String digest,
-}) {
+}) =>
+    _parse((lines: lines, tables: tables, filename: filename, digest: digest));
+
+ReviewedAgreement _parse(_Document document, [_Schedule? chosen]) {
   String clean(String text) => text
       .replaceAll(RegExp(r'[\u200B\uFEFF]'), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
-  final paragraphs = lines
+  final paragraphs = document.lines
       .expand(const LineSplitter().convert)
       .map(clean)
       .where((line) => line.isNotEmpty)
       .toList();
   final report = _LoanContent();
-  for (final raw in tables) {
+  for (final (index, raw) in document.tables.indexed) {
     final table = [
       for (final row in raw)
         if (row.any((s) => s.trim().isNotEmpty)) row.map(clean).toList(),
     ];
     if (table.isEmpty) continue;
-    if (!report.readTable(table)) {
+    if (!report.readTable(table, chosen?.table == index ? chosen : null)) {
       // A report may use a two-column form for the borrower and terms.
       paragraphs.addAll(
         table.where((row) => row.length == 2).map((row) => row.join(': ')),
       );
     }
   }
-  if (report.rows.isEmpty) {
-    throw const FormatException(
-      'Төлөх огноо, дүн бүхий зээлийн хуваарь олдсонгүй.',
+  if (report.rows.isEmpty) throw _missingSchedule;
+  if (chosen != null) {
+    report.warnings.add(
+      'Дотоод AI хуваарийн баганыг танилаа. Огноо, дүнг эх гэрээтэй тулгана уу.',
     );
   }
   return report.review(
     paragraphs,
-    filename.split(RegExp(r'[/\\]')).last,
-    digest,
+    document.filename.split(RegExp(r'[/\\]')).last,
+    document.digest,
   );
+}
+
+// A Word cell may contain arbitrary text, including names or instructions.
+// Accept only a short sequence of structural words, never a partial match.
+final _headingWords = {
+  ...'due date day deadline installment instalment scheduled monthly amount sum payment repayment payable mnt'
+      .split(' '),
+  ...'огноо хугацаа өдөр тов сар сарын бүрийн хуваарь хуваарийн төлбөр төлбөрийн төлөлт төлөлтийн төлөх төлөгдөх эргэн дүн мөнгөн хэмжээ төгрөг төг'
+      .split(' '),
+};
+
+final _receipt = _pattern(
+  r'төлсөн|төлөгдсөн|хүлээн авсан|(?:^|\s)орсон(?:\s|$)|\b(paid|received|settled|collected)\b',
+);
+final _receiptDate = _pattern(r'огноо|хугацаа|өдөр|он\s*сар|date|day');
+final _receiptSum = _pattern(r'дүн|хэмжээ|төлбөр|₮|төгрөг|mnt|amount|sum');
+
+Future<_Schedule?> _pickSchedule(
+  List<List<List<String>>> tables,
+  LocalLoanAi ai,
+) async {
+  final pairs = <({String due, String amount})>[];
+  final candidates = <_Schedule>[];
+  final date = _pattern(r'огноо|хугацаа|өдөр|тов|date|day|deadline');
+  final money = _pattern(
+    r'дүн|хэмжээ|төлбөр|төлөлт|төлөх|төг|₮|mnt|amount|sum|payment|install?ment',
+  );
+  for (final (index, raw) in tables.indexed) {
+    final table = raw.where((row) => row.any((s) => s.isNotEmpty)).toList();
+    if (table.length < 2 || table.first.length > 16) continue;
+    final headers = table.first.map((e) => e.toLowerCase()).toList();
+    final dates = <int, String>{}, amounts = <int, String>{};
+    final paidDates = <int>[], paidAmounts = <int>[];
+    for (final (col, header) in headers.indexed) {
+      if (_receipt.hasMatch(header)) {
+        if (_receiptDate.hasMatch(header)) {
+          paidDates.add(col);
+        } else if (_receiptSum.hasMatch(header)) {
+          paidAmounts.add(col);
+        }
+        continue;
+      }
+      final label = header.replaceAll(RegExp(r'[\s(),.:/₮-]+'), ' ').trim();
+      if (label.length > 60 || !label.split(' ').every(_headingWords.contains))
+        continue;
+      if (date.hasMatch(label)) {
+        dates[col] = label;
+      } else if (money.hasMatch(label)) {
+        amounts[col] = label;
+      }
+    }
+    if (dates.isEmpty || amounts.isEmpty) continue;
+    if (candidates.isNotEmpty ||
+        paidDates.length > 1 ||
+        paidAmounts.length > 1) {
+      throw const FormatException(
+        'Хуваарь эсвэл төлсөн дүнгийн багана давхардсан байна.',
+      );
+    }
+    final rows = table
+        .skip(1)
+        .where((row) => !_LoanContent._isTotal(row))
+        .toList();
+    if (rows.isEmpty ||
+        rows.length > 60 ||
+        rows.any((row) => row.length != headers.length))
+      return null;
+    // Validate the actual cells locally. Neither data values nor receipt
+    // headings are available for the model to use as a scheduled payment.
+    for (final due in dates.keys) {
+      if (rows.any((row) => parseLoanDate(row[due]) == null)) continue;
+      for (final amount in amounts.keys) {
+        if (rows.any((row) => (_amount(row[amount]) ?? 0) <= 0)) continue;
+        pairs.add((due: dates[due]!, amount: amounts[amount]!));
+        candidates.add((
+          table: index,
+          due: due,
+          amount: amount,
+          paidDate: paidDates.singleOrNull ?? -1,
+          paidAmount: paidAmounts.singleOrNull ?? -1,
+        ));
+      }
+    }
+  }
+  if (pairs.isEmpty ||
+      pairs.length > 12 ||
+      pairs.toSet().length != pairs.length)
+    return null;
+  final picked = await ai.pickSchedule(pairs);
+  return picked != null && picked >= 0 && picked < candidates.length
+      ? candidates[picked]
+      : null;
 }
 
 // Read only the main XML part, never unpack media, follow relationships or
@@ -155,8 +291,17 @@ String _match(String value, String re) =>
     _pattern(re).firstMatch(value)?.group(1)?.trim() ?? '';
 
 const _date =
-    r'20\d{2}(?:[./-]\d{1,2}[./-]\d{1,2}|\s*он(?:ы)?\s*\d{1,2}\s*сар(?:ын)?\s*\d{1,2}(?:\s*өдөр)?)';
+    r'20\d{2}(?:[./-]\d{1,2}[./-]\d{1,2}|\s*он(?:ы)?\s*\d{1,2}(?:\s*[-‑–]\s*(?:р|дугаар|дүгээр))?\s*сар(?:ын)?\s*\d{1,2}(?:\s*өдөр)?)';
 String? _iso(String date) {
+  // A US-style date is unambiguous only if the second field cannot be
+  // a month. Never pick a year for a receipt marked e.g. "11.12".
+  final us = RegExp(
+    r'^(\d{1,2})/(1[3-9]|2\d|3[01])/(20\d{2})(?: (?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$',
+  ).firstMatch(date);
+  if (us != null) {
+    final day = parseLoanDate('${us[3]}-${us[1]}-${us[2]}');
+    return day == null ? null : loanDate(day);
+  }
   final parts = RegExp(r'\d+').allMatches(date).map((m) => m[0]).toList();
   if (parts.length != 3 || !_pattern('^$_date').hasMatch(date)) return null;
   final day = parseLoanDate(parts.join('-'));
@@ -180,6 +325,7 @@ int? _moneyAfter(String text, String label) {
 
 class _LoanContent {
   final rows = <Map<String, dynamic>>[];
+  final _undatedReceipts = <int, int>{};
   final warnings = <String>{};
   final goods = <String>{};
   final currencyHints = <String>[];
@@ -187,18 +333,22 @@ class _LoanContent {
   int? statedSchedule;
   bool hasSchedule = false;
 
-  bool readTable(List<List<String>> table) {
+  bool readTable(List<List<String>> table, _Schedule? chosen) {
     final header = table.first.map((s) => s.toLowerCase()).toList();
     currencyHints.add(header.join(' '));
     final date = _pattern(r'огноо|хугацаа|өдөр');
-    final paid = _pattern(r'төлсөн|төлөгдсөн|хүлээн авсан');
-    final due = header.indexWhere((s) => date.hasMatch(s) && !paid.hasMatch(s));
-    final amount = header.indexWhere(
-      (s) =>
-          !date.hasMatch(s) &&
-          !paid.hasMatch(s) &&
-          _pattern(r'төлөх|төлбөрийн (?:хэмжээ|дүн)|төлөлтийн дүн').hasMatch(s),
-    );
+    final due =
+        chosen?.due ??
+        header.indexWhere((s) => date.hasMatch(s) && !_receipt.hasMatch(s));
+    final amount =
+        chosen?.amount ??
+        header.indexWhere(
+          (s) =>
+              !date.hasMatch(s) &&
+              !_receipt.hasMatch(s) &&
+              _pattern(r'төлөх|төлбөрийн (?:хэмжээ|дүн)|төлөлтийн дүн')
+                  .hasMatch(s),
+        );
     if (due != -1 && amount != -1) {
       if (hasSchedule) {
         throw const FormatException(
@@ -206,16 +356,23 @@ class _LoanContent {
         );
       }
       hasSchedule = true;
-      final paidAmount = header.indexWhere(
-        (s) =>
-            !date.hasMatch(s) &&
-            paid.hasMatch(s) &&
-            _pattern(r'дүн|хэмжээ|төлбөр|₮|төгрөг|mnt').hasMatch(s),
-      );
-      final paidDate = header.indexWhere(
-        (s) => date.hasMatch(s) && paid.hasMatch(s),
-      );
+      final paidAmount =
+          chosen?.paidAmount ??
+          header.indexWhere(
+            (s) =>
+                !_receiptDate.hasMatch(s) &&
+                _receipt.hasMatch(s) &&
+                _receiptSum.hasMatch(s),
+          );
+      final paidDate =
+          chosen?.paidDate ??
+          header.indexWhere(
+            (s) => _receiptDate.hasMatch(s) && _receipt.hasMatch(s),
+          );
       final status = header.indexWhere((s) => s.contains('төлөв'));
+      final note = header.indexWhere(
+        (s) => const {'тэмдэглэл', 'тайлбар', 'note', 'notes'}.contains(s),
+      );
       for (final row in table.skip(1)) {
         if (row.length == header.length &&
             row.indexed.every((e) => e.$2.toLowerCase() == header[e.$1]))
@@ -240,6 +397,14 @@ class _LoanContent {
         var received = _amount(proof);
         final actual = _iso(cell(paidDate));
         if (received == null && unpaid && proof.isEmpty) received = 0;
+        if (actual == null &&
+            cell(paidDate).isNotEmpty &&
+            !unpaid &&
+            received != null &&
+            received > 0 &&
+            received <= (scheduled ?? 0)) {
+          _undatedReceipts[rows.length] = received;
+        }
         if ((proof.isNotEmpty && received == null) ||
             (unpaid && (received ?? 0) > 0) ||
             (received ?? 0) > (scheduled ?? 0) ||
@@ -250,7 +415,10 @@ class _LoanContent {
         }
         rows.add({
           'due': dueDate,
+          'rawDue': cell(due),
+          'rawPaidDate': cell(paidDate),
           'amount': scheduled,
+          if (cell(note).isNotEmpty) 'note': cell(note),
           if (received != null) 'received': received,
           if ((received ?? 0) > 0 && actual != null) 'paidDate': actual,
         });
@@ -274,7 +442,7 @@ class _LoanContent {
     return true;
   }
 
-  bool _isTotal(List<String> row) =>
+  static bool _isTotal(List<String> row) =>
       row.take(2).any((s) => _pattern(r'^(?:нийт|нийлбэр)').hasMatch(s));
 
   ReviewedAgreement review(List<String> lines, String filename, String digest) {
@@ -438,6 +606,22 @@ class _LoanContent {
     if (total != sum + (down ?? 0))
       warnings.add('Хуваарь ба гэрээний дүнг тулгана уу.');
     if (currency != 'MNT') warnings.add('Валютыг шалгана уу.');
+    // Held foreign schedules are evidence only. Preserve the literal
+    // receipts even where the source gives no reliable calendar date.
+    if (currency == 'EUR' || currency == 'USD') {
+      for (final entry in _undatedReceipts.entries) {
+        rows[entry.key]['received'] = entry.value;
+      }
+      String? previous;
+      for (final row in rows) {
+        final due = row['due'] as String?;
+        if (due == null) continue;
+        if (previous != null && due.compareTo(previous) <= 0) {
+          warnings.add('Хуваарийн огнооны дарааллыг эх гэрээтэй тулгана уу.');
+        }
+        previous = due;
+      }
+    }
     if (day == null || number.isEmpty)
       warnings.add('Гэрээний огноо, дугаарыг шалгана уу.');
     if (name.isEmpty || name.length > 96)
