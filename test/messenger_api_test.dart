@@ -119,9 +119,9 @@ void main() {
     expect(remaining.threads, isEmpty);
     expect(remaining.after, isNull);
     expect(requests, hasLength(3));
-    expect(requests[0].url.path, '/v26.0/me');
+    expect(requests[0].url.path, '/v27.0/me');
     expect(requests[0].url.queryParameters['fields'], contains('category'));
-    expect(requests[1].url.path, '/v26.0/101/conversations');
+    expect(requests[1].url.path, '/v27.0/101/conversations');
     expect(requests[1].url.queryParameters['platform'], 'MESSENGER');
     expect(requests[2].url.queryParameters['after'], 'ab+c/d==');
     for (final request in requests) {
@@ -211,7 +211,7 @@ void main() {
       });
     });
     final history = await api.messages('t_12');
-    expect(request.url.path, '/v26.0/t_12/messages');
+    expect(request.url.path, '/v27.0/t_12/messages');
     expect(
       request.url.queryParameters['fields'],
       'id,created_time,from,to,message',
@@ -264,7 +264,7 @@ void main() {
     expect(request.followRedirects, isFalse);
     expect(
       request.url.toString(),
-      'https://graph.facebook.com/v26.0/101/messages',
+      'https://graph.facebook.com/v27.0/101/messages',
     );
     expect(request.headers['authorization'], 'Bearer $_token');
     expect(jsonDecode(utf8.decode(request.bodyBytes)), {

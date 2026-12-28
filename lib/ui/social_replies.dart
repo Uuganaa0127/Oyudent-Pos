@@ -738,7 +738,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
       const SizedBox(height: 12),
       _pill(error!, bg: warningSurface, fg: warningInk),
     ],
-    if (busy) ...[
+    if (busy && sendControls == null) ...[
       const SizedBox(height: 28),
       const LinearProgressIndicator(),
       const SizedBox(height: 12),
@@ -776,10 +776,16 @@ class _SocialRepliesState extends State<_SocialReplies> {
       const SizedBox(height: 12),
       Text(
         [
-          engine ??
-              (result == null
-                  ? t('Гараар хариулах', 'Manual reply')
-                  : t('Барааны мэдээлэл', 'Catalog rules')),
+          if (busy)
+            t(
+              'Ноорог бэлдэж байна. Та шууд бичиж болно.',
+              'Preparing a suggestion. Start typing to write your own reply.',
+            )
+          else
+            engine ??
+                (result == null
+                    ? t('Гараар хариулах', 'Manual reply')
+                    : t('Барааны мэдээлэл', 'Catalog rules')),
           if (suggestion != null)
             switch (suggestion!.intent) {
               'price' => t('Үнэ', 'Price'),
@@ -800,7 +806,10 @@ class _SocialRepliesState extends State<_SocialReplies> {
         maxLength: inbox ? 2000 : null,
         maxLines: 12,
         style: const TextStyle(fontSize: 15, height: 1.45, color: ink),
-        onChanged: (_) => setState(() => reviewed = false),
+        onChanged: (_) => setState(() {
+          if (inbox && busy) _stop();
+          reviewed = false;
+        }),
       ),
       if (suggestion?.question case final question?)
         if (result?.status == 'available' && !draft.text.contains(question))

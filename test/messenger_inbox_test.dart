@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -32,6 +33,7 @@ class InboxFixture {
   final openedThreads = <String>[];
   int refreshes = 0;
   bool expired = false;
+  Completer<void>? slowStock;
   final now = DateTime.now().toUtc().subtract(const Duration(minutes: 2));
 
   http.Response _ok(Object data) => http.Response.bytes(
@@ -82,9 +84,9 @@ class InboxFixture {
           if (withText) 'message': incoming,
         },
       ];
-      if (path == '/v26.0/me')
+      if (path == '/v27.0/me')
         return _ok({'id': id, 'name': name, 'category': 'Retail'});
-      if (path == '/v26.0/$id/conversations') {
+      if (path == '/v27.0/$id/conversations') {
         final fields = uri.queryParameters['fields'] ?? '';
         final metadataOnly = fields.contains('messages.limit(5)');
         if (metadataOnly) {
@@ -114,11 +116,11 @@ class InboxFixture {
           ],
         });
       }
-      if (path == '/v26.0/t_$id/messages') {
+      if (path == '/v27.0/t_$id/messages') {
         openedThreads.add('t_$id');
         return _ok({'data': recent(withText: true)});
       }
-      if (path == '/v26.0/$id/messages' && request.method == 'POST') {
+      if (path == '/v27.0/$id/messages' && request.method == 'POST') {
         final data = jsonDecode(utf8.decode(request.bodyBytes));
         expect(data['recipient']['id'], '756');
         expect(data['messaging_type'], 'RESPONSE');
@@ -132,6 +134,8 @@ class InboxFixture {
     expect(request.headers['Authorization'], 'Bearer fixture');
     final branch = uri.queryParameters['branch_id'];
     final path = uri.path.replaceFirst('/admin/api/v1', '');
+    if (path == '/order/get-available-stocks' && slowStock != null)
+      await slowStock!.future;
     final data = switch (path) {
       '/branch/ref' => [
         {'name': 'Oyudent', 'id': 'o'},
@@ -449,6 +453,54 @@ void main() {
       });
     },
   );
+  testWidgets(
+    'A manual draft survives delayed stock lookup and key replacement failure',
+    (t) async {
+      final f = InboxFixture();
+      await f.run(t, () async {
+        await connect(t);
+        f.slowStock = Completer<void>();
+        await press(t, byId('messenger-thread-t_101'));
+        await t.enterText(byId('social-draft'), 'Manual response');
+        await t.pumpAndSettle();
+        f.slowStock!.complete();
+        await t.pumpAndSettle();
+        expect(draft(t), 'Manual response');
+        await press(t, byId('messenger-update-key'));
+        await t.enterText(byId('messenger-token'), 'mock-centech');
+        await t.pumpAndSettle();
+        await press(t, byId('messenger-verify'));
+        expect(byId('messenger-thread-t_101'), findsOneWidget);
+        expect(draft(t), 'Manual response');
+        expect(f.vault.saved, hasLength(1));
+        await press(t, byId('messenger-review'));
+        await press(t, byId('messenger-cancel'));
+        expect(f.posts, isEmpty);
+      });
+    },
+  );
+
+  testWidgets(
+    'After a greeting a cashier can write a distinct follow-up while the window is open',
+    (t) async {
+      final f = InboxFixture();
+      f.repliesByPage['101'] = 'Welcome';
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, byId('messenger-thread-t_101'));
+        expect(byId('messenger-review'), findsNothing);
+        await press(t, byId('messenger-follow-up'));
+        expect(draft(t), isEmpty);
+        await t.enterText(byId('social-draft'), 'A2 is in stock');
+        await t.pumpAndSettle();
+        await press(t, byId('messenger-review'));
+        expect(f.posts, isEmpty);
+        await press(t, byId('messenger-approve'));
+        expect(f.posts, ['A2 is in stock']);
+      });
+    },
+  );
+
   testWidgets('Older conversations remain readable, without a send action', (
     t,
   ) async {

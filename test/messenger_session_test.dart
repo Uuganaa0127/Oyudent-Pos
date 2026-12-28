@@ -21,6 +21,13 @@ class _Store implements MessengerCredentialStore {
       entries[target] = Uint8List.fromList(bytes);
 }
 
+class _DeniedStore extends _Store {
+  @override
+  Uint8List? read(String target) => throw StateError('unavailable');
+  @override
+  void write(String target, Uint8List bytes) => throw StateError('unavailable');
+}
+
 const _oyudent = MessengerPage(id: '111', name: 'Oyudent example');
 const _centech = MessengerPage(id: '222', name: 'Centech example');
 const _empty = MessengerInbox(threads: []);
@@ -88,6 +95,89 @@ void main() {
     addTearDown(value.close);
     return value;
   }
+
+  test(
+    'Temporary links survive reopening the inbox but end on logout',
+    () async {
+      final store = _DeniedStore();
+      final disk = MessengerVault(store: store);
+      final login = MessengerLoginVault(disk, 'staff');
+      vault = login;
+      final first = session('o', _Api(_oyudent));
+      await expectLater(
+        first.restore(),
+        throwsA(isA<MessengerVaultException>()),
+      );
+      await first.connect('first', _yes, sessionOnly: true);
+      expect(first.temporary, isTrue);
+      first.close();
+      final reopened = session('o', _Api(_oyudent), expectedToken: 'first');
+      expect(await reopened.restore(), same(_empty));
+      await expectLater(
+        session(
+          'c',
+          _Api(_oyudent),
+        ).connect('duplicate', _unexpected, sessionOnly: true),
+        _failure('otherBranch'),
+      );
+      await session(
+        'c',
+        _Api(_centech),
+      ).connect('second', _yes, sessionOnly: true);
+      expect(store.entries, isEmpty);
+      await expectLater(
+        login.read('another', 'o'),
+        throwsA(isA<MessengerVaultException>()),
+      );
+      login.close();
+      expect(login.temporary('o'), isFalse);
+      expect(login.temporary('c'), isFalse);
+      await expectLater(
+        login.read('staff', 'o'),
+        throwsA(isA<MessengerVaultException>()),
+      );
+      expect(
+        await MessengerLoginVault(disk, 'staff').forTemporaryLink('staff', 'o'),
+        isNull,
+      );
+    },
+  );
+
+  test('Failed replacement keeps working API and saved link until a verified switch', () async {
+    final original = _Api(_oyudent);
+    final replacement = _Api(_oyudent);
+    final links = {
+      'original': original,
+      'expired': _Api(null),
+      'wrong': _Api(_centech),
+      'restricted': _Api(_oyudent, denied: true),
+      'valid': replacement,
+    };
+    final current = MessengerSession(
+      account: 'staff',
+      branch: 'o',
+      branchIds: const ['o', 'c'],
+      vault: vault,
+      create: (token) => links[token]!,
+    );
+    addTearDown(current.close);
+    await current.connect('original', _yes);
+    for (final item in {
+      'expired': 'auth',
+      'wrong': 'wrongPage',
+      'restricted': 'permission',
+    }.entries) {
+      await expectLater(current.connect(item.key, _yes), _failure(item.value));
+      expect(current.api, same(original));
+      expect(original.closed, isFalse);
+      expect(links[item.key]!.closed, isTrue);
+      expect((await vault.read('staff', 'o'))!.token, 'original');
+    }
+    await current.connect('valid', _yes);
+    expect(original.closed, isTrue);
+    expect(current.api, same(replacement));
+    expect((await vault.read('staff', 'o'))!.token, 'valid');
+  });
 
   test('Verified links restore only for their operator and branch', () async {
     final first = session('o', _Api(_oyudent), expectedToken: 'first');

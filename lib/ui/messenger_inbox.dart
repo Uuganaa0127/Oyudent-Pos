@@ -18,6 +18,14 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     branchIds: editor.widget.branchIds,
   );
   Timer? _timer;
+  bool followUp = false;
+  bool _retryRead = false;
+  MessengerMessage? get _lastCustomer => messages
+      .where(
+        (m) => m.senderId == selected?.customerId && m.recipientId == page?.id,
+      )
+      .firstOrNull;
+
   bool loading = false, sending = false;
   List<MessengerThread> threads = [];
   List<MessengerMessage> messages = [];
@@ -48,7 +56,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
 
   void _schedule() {
     _timer?.cancel();
-    if (!active || page == null || issue != null) return;
+    if (!active || page == null || (issue != null && !_retryRead)) return;
     _timer = Timer(const Duration(seconds: 45), () {
       if (!active) return;
       if (locked || ModalRoute.of(context)?.isCurrent != true) {
@@ -60,7 +68,32 @@ class _FacebookInboxState extends State<_FacebookInbox> {
   }
 
   String _explain(Object error) {
-    final code = error is MessengerException ? error.code : 'vault';
+    if (error is MessengerVaultException) {
+      final status = error.status;
+      final storage = Platform.isMacOS
+          ? 'Keychain'
+          : 'Windows Credential Manager';
+      final stage = switch (error.operation) {
+        'save' => t('хадгалах', 'save'),
+        'remove' => t('устгах', 'remove'),
+        _ => t('унших', 'read'),
+      };
+      final details = status == null ? '' : ' ($status)';
+      return t(
+        '$storage · $stage үйлдэл амжилтгүй$details. Төхөөрөмжийн зөвшөөрлөө шалгах эсвэл «Зөвхөн энэ удаа ашиглах» сонголтоор холбоно уу.',
+        '$storage could not $stage the Page key$details. Check device permissions or select “Use until sign-out only”.',
+      );
+    }
+    if (error is! MessengerException) {
+      return t(
+        'Messenger холболтыг дуусгаж чадсангүй. Дахин шалгана уу.',
+        'Messenger could not finish this action. Refresh and try again.',
+      );
+    }
+    final code = error.code;
+    final details = error.graphCode == null
+        ? ''
+        : ' (Meta ${error.graphCode}${error.subcode == null ? '' : '/${error.subcode}'} · ${error.stage})';
     return switch (code) {
       'auth' => t(
         'Page access token хүчингүй эсвэл хугацаа нь дууссан. Шинэ токен оруулна уу.',
@@ -103,27 +136,22 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         'Cannot reach Meta. Check the connection and refresh.',
       ),
       'rejected' => t(
-        'Meta хүсэлтийг хүлээж авсангүй. Messenger тохиргоог шалгана уу.',
-        'Meta rejected the request. Check Messenger settings.',
+        'Meta хүсэлтийг хүлээж авсангүй$details. Хуудасны зөвшөөрлөө шалгана уу.',
+        'Meta rejected the request$details. Check the Page permissions.',
       ),
       'invalid' => t(
         'Чат эсвэл хүлээн авагчийг баталгаажуулж чадсангүй.',
         'Unable to verify this conversation or recipient.',
       ),
-      _ =>
-        Platform.isMacOS
-            ? t(
-                'Keychain ашиглаж чадсангүй. Mac дээрх хандах эрхээ шалгана уу.',
-                'Keychain unavailable. Check access on this Mac.',
-              )
-            : t(
-                'Windows Credential Manager ашиглаж чадсангүй. Windows хэрэглэгчийн эрхээ шалгана уу.',
-                'Windows Credential Manager unavailable. Check the Windows user account.',
-              ),
+      _ => t(
+        'Messenger үйлдэл амжилтгүй. Шинэчилж шалгана уу.',
+        'Messenger action failed. Refresh to check the connection.',
+      ),
     };
   }
 
   void _resetThread() {
+    followUp = false;
     selected = null;
     messages = [];
     notice = null;
@@ -150,10 +178,14 @@ class _FacebookInboxState extends State<_FacebookInbox> {
 
   Future<void> _readInbox({
     String? token,
+    bool sessionOnly = false,
     bool more = false,
     MessengerAlert? open,
   }) async {
     if (!active || locked) return;
+    final replacing = token != null && page != null;
+    final previousIssue = issue;
+    var linkVerified = false;
     _timer?.cancel();
     setState(() {
       loading = true;
@@ -162,7 +194,20 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     try {
       final MessengerInbox? incoming;
       if (token != null) {
-        incoming = await session.connect(token, _confirmPage);
+        incoming = await session.connect(token, (verified) {
+          if (sessionOnly &&
+              SalesWarehouse.forBranch({'name': verified.name}) !=
+                  editor.widget.location) {
+            throw const MessengerException('wrongPage');
+          }
+          return _confirmPage(verified);
+        }, sessionOnly: sessionOnly);
+        if (incoming == null) {
+          issue = previousIssue;
+          return;
+        }
+        linkVerified = true;
+        notice = null;
       } else if (page == null) {
         incoming = await session.restore();
       } else {
@@ -177,6 +222,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
           editor.widget.watchStatus == MessengerWatchStatus.disconnected) {
         editor.widget.onLinkChanged(editor.widget.branchId, true);
       }
+      _retryRead = false;
       final previous = selected;
       final fresh = {for (final thread in incoming.threads) thread.id: thread};
       if (more) {
@@ -209,7 +255,15 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         await _loadMessages(selected!);
       }
     } catch (e) {
-      if (active) issue = _explain(e);
+      if (active) {
+        if (replacing && !linkVerified) {
+          issue = previousIssue;
+          notice = _explain(e);
+        } else {
+          _retryRead = e is MessengerException && e.code == 'offline';
+          issue = _explain(e);
+        }
+      }
     } finally {
       if (active) {
         setState(() => loading = false);
@@ -221,6 +275,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
   Future<void> _select(MessengerThread thread) async {
     if (locked || !active) return;
     _timer?.cancel();
+    _retryRead = false;
     if (selected?.id != thread.id) _resetThread();
     setState(() {
       issue = null;
@@ -230,7 +285,10 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     try {
       await _loadMessages(thread);
     } catch (e) {
-      if (active) issue = _explain(e);
+      if (active) {
+        _retryRead = e is MessengerException && e.code == 'offline';
+        issue = _explain(e);
+      }
     } finally {
       if (active) {
         setState(() => loading = false);
@@ -261,6 +319,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         prior?.senderId == newest?.senderId &&
         prior?.created == newest?.created)
       return;
+    followUp = false;
     if (prior != null && newest?.senderId == customer)
       notice = t(
         'Шинэ зурвас ирлээ. Өмнөх нооргийг цэвэрлэлээ.',
@@ -327,7 +386,8 @@ class _FacebookInboxState extends State<_FacebookInbox> {
   }
 
   Future<void> _review() async {
-    if (locked || !active || editor.busy || issue != null) return;
+    if (locked || !active || issue != null || editor.draft.text.trim().isEmpty)
+      return;
     final from = page!;
     final thread = selected!;
     final latest = messages.first;
@@ -345,6 +405,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         pageId: from.id,
         thread: thread,
         latest: latest,
+        lastCustomer: followUp ? _lastCustomer : null,
         text: text,
         approve: () => _approve(from, thread, text),
         stillCurrent: () =>
@@ -427,6 +488,12 @@ class _FacebookInboxState extends State<_FacebookInbox> {
             icon: const Icon(Icons.refresh_rounded),
           ),
           IconButton(
+            key: const ValueKey('messenger-update-key'),
+            tooltip: t('Токен шинэчлэх', 'Update Page token'),
+            onPressed: locked ? null : _linkPage,
+            icon: const Icon(Icons.key_rounded),
+          ),
+          IconButton(
             tooltip: t('Холболт салгах', 'Disconnect Page'),
             onPressed: locked ? null : _forgetPage,
             icon: const Icon(Icons.link_off_rounded),
@@ -466,7 +533,9 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         const SizedBox(width: 6),
         Flexible(
           child: Text(
-            caption,
+            session.temporary
+                ? '$caption · ${t("Түр холболт", "Until sign-out")}'
+                : caption,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -658,9 +727,15 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         ),
         const SizedBox(height: 30),
       ]);
+    final outgoing = latest?.senderId == page!.id;
     final allowed =
         latest != null &&
-        guard.eligible(pageId: page!.id, thread: thread, latest: latest);
+        guard.eligible(
+          pageId: page!.id,
+          thread: thread,
+          latest: latest,
+          lastCustomer: outgoing ? _lastCustomer : null,
+        );
     final value = editor.draft.text.trim();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -668,7 +743,25 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         _history(thread),
         if (latest != null) ...[
           const SizedBox(height: 12),
-          if (allowed) ...[
+          if (allowed && outgoing && !followUp)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('messenger-follow-up'),
+                onPressed: locked || issue != null
+                    ? null
+                    : () {
+                        editor._incoming('');
+                        setState(() {
+                          followUp = true;
+                          notice = null;
+                        });
+                      },
+                icon: const Icon(Icons.reply_rounded),
+                label: Text(t('Нэмж хариулах', 'Write a follow-up')),
+              ),
+            )
+          else if (allowed) ...[
             AbsorbPointer(
               absorbing: sending,
               child: editor._reply(
@@ -677,13 +770,32 @@ class _FacebookInboxState extends State<_FacebookInbox> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if (latest.text.trim().isNotEmpty &&
+                    if (!outgoing &&
+                        latest.text.trim().isNotEmpty &&
                         latest.text.length <= 2000 &&
                         editor.widget.loadStock != null)
                       OutlinedButton.icon(
-                        onPressed: locked ? null : editor._generate,
+                        onPressed: locked || editor.busy
+                            ? null
+                            : editor._generate,
                         icon: const Icon(Icons.auto_awesome, size: 16),
                         label: Text(t('Дахин бэлдэх', 'Regenerate')),
+                      ),
+                    if (!sending &&
+                        !loading &&
+                        issue == null &&
+                        (value.isEmpty || value.runes.length > 2000))
+                      Text(
+                        value.isEmpty
+                            ? t(
+                                'Хариугаа бичээд хянана уу.',
+                                'Type a reply to review it.',
+                              )
+                            : t(
+                                'Хариугаа 2000 тэмдэгтэд багтаана уу.',
+                                'Shorten your reply to 2,000 characters.',
+                              ),
+                        style: _SocialRepliesState._caption,
                       ),
                     FilledButton.icon(
                       key: const ValueKey('messenger-review'),
@@ -712,15 +824,10 @@ class _FacebookInboxState extends State<_FacebookInbox> {
           ] else if (notice == null)
             editor._panel([
               Text(
-                latest.senderId == page!.id
-                    ? t(
-                        'Хуудас хариу өгсөн байна.',
-                        'The Page has already replied.',
-                      )
-                    : t(
-                        'Шинэ зурвас хүлээж байна. Зөвхөн сүүлийн 24 цагт ирсэн зурваст нэг удаа хариулна.',
-                        'Waiting for the customer. One reply is allowed per new message within 24 hours.',
-                      ),
+                t(
+                  'Хариулахын тулд сүүлийн 24 цагт ирсэн шинэ зурвас шаардлагатай. Өмнөх илгээлтээ Messenger дээр шалгаарай.',
+                  'Check previous sends in Messenger. A verified customer message from the last 24 hours is required.',
+                ),
                 style: _SocialRepliesState._caption,
               ),
             ]),
@@ -749,14 +856,28 @@ class _FacebookInboxState extends State<_FacebookInbox> {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
-                onPressed: () => _readInbox(),
-                child: Text(t('Дахин шалгах', 'Retry')),
+                onPressed: session.hasSavedLink
+                    ? () => _readInbox()
+                    : _linkPage,
+                child: Text(
+                  session.hasSavedLink
+                      ? t('Дахин шалгах', 'Retry')
+                      : t('Токен шалгах', 'Check Page token'),
+                ),
               ),
             ),
           const SizedBox(height: 8),
         ],
         if (notice != null) ...[
-          editor._pill(notice!, bg: _checkoutLight, fg: _checkoutGreen),
+          editor._pill(
+            notice!,
+            bg: notice == t('Хариу илгээлээ.', 'Reply sent.')
+                ? _checkoutLight
+                : warningSurface,
+            fg: notice == t('Хариу илгээлээ.', 'Reply sent.')
+                ? _checkoutGreen
+                : warningInk,
+          ),
           const SizedBox(height: 8),
         ],
         if (page == null)
