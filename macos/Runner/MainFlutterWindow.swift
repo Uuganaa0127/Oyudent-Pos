@@ -12,6 +12,7 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     MessengerKeychain.install(on: flutterViewController.engine.binaryMessenger)
+    OllamaLauncher.install(on: flutterViewController.engine.binaryMessenger)
 
     let printing = FlutterMethodChannel(name: "oyudent/printing", binaryMessenger: flutterViewController.engine.binaryMessenger)
     printing.setMethodCallHandler { call, reply in
@@ -33,6 +34,43 @@ class MainFlutterWindow: NSWindow {
     }
 
     super.awakeFromNib()
+  }
+}
+
+private enum OllamaLauncher {
+  static func install(on messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "oyudent/ollama-launch", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, reply in
+      let workspace = NSWorkspace.shared
+      let configuration = NSWorkspace.OpenConfiguration()
+      let finish: (NSRunningApplication?, Error?) -> Void = { app, error in
+        DispatchQueue.main.async { reply(app != nil && error == nil) }
+      }
+      switch call.method {
+      case "start":
+        let identifier = "com.electron.ollama"
+        let installed = URL(fileURLWithPath: "/Applications/Ollama.app", isDirectory: true)
+        let candidate: URL?
+        if Bundle(url: installed)?.bundleIdentifier == identifier {
+          candidate = installed
+        } else {
+          candidate = workspace.urlForApplication(withBundleIdentifier: identifier)
+        }
+        guard let app = candidate, app.isFileURL, app.lastPathComponent == "Ollama.app" else {
+          reply(false)
+          return
+        }
+        workspace.openApplication(at: app, configuration: configuration, completionHandler: finish)
+      case "installer":
+        guard let url = URL(string: "https://ollama.com/download/Ollama.dmg") else {
+          reply(false)
+          return
+        }
+        workspace.open(url, configuration: configuration, completionHandler: finish)
+      default:
+        reply(FlutterMethodNotImplemented)
+      }
+    }
   }
 }
 
