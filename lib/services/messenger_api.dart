@@ -24,9 +24,13 @@ class MessengerThread {
     required this.name,
     required this.updated,
     this.snippet = '',
+    this.incoming = const [],
   });
   final String id, customerId, name, snippet;
   final DateTime updated;
+
+  /// Verified inbound message metadata, populated only for alert queries.
+  final List<({String id, DateTime created})> incoming;
 }
 
 class MessengerMessage {
@@ -101,7 +105,15 @@ List<dynamic> _rows(_Json json) {
 /// approval for the exact outgoing text before invoking sendText.
 class MessengerApi {
   MessengerApi(String token, {http.Client? client})
-    : _token = token.trim(),
+    : _alertsOnly = false,
+      _token = token.trim(),
+      _client = client ?? http.Client();
+
+  /// Used by a separate, read-only background session. Never request message
+  /// text, open a thread, or send a reply from this client.
+  MessengerApi.alerts(String token, {http.Client? client})
+    : _alertsOnly = true,
+      _token = token.trim(),
       _client = client ?? http.Client();
 
   static const _version = 'v26.0';
@@ -109,6 +121,7 @@ class MessengerApi {
   static const _maxBytes = 2 * 1024 * 1024;
   final String _token;
   final http.Client _client;
+  final bool _alertsOnly;
   bool _closed = false;
 
   void close() {
@@ -137,7 +150,9 @@ class MessengerApi {
       '$pageId/conversations',
       query: {
         'platform': 'MESSENGER',
-        'fields': 'id,updated_time,participants,messages.limit(1){message}',
+        'fields': _alertsOnly
+            ? 'id,updated_time,participants,messages.limit(5){id,created_time,from,to}'
+            : 'id,updated_time,participants,messages.limit(1){message}',
         'limit': '25',
         if (after != null) 'after': after,
       },
@@ -164,6 +179,22 @@ class MessengerApi {
       final name = customer['name'];
       final preview = row['messages'];
       final recent = preview is _Json ? preview['data'] : null;
+      if (_alertsOnly) {
+        try {
+          threads.add(
+            MessengerThread(
+              id: id,
+              customerId: customerId,
+              name: '',
+              updated: _date(row['updated_time']),
+              incoming: _incoming(recent, customerId, pageId),
+            ),
+          );
+        } on MessengerException {
+          // A malformed thread must not suppress other customers' alerts.
+        }
+        continue;
+      }
       final latest = recent is List ? recent.firstOrNull : null;
       final text = latest is _Json ? latest['message'] : null;
       threads.add(
@@ -196,7 +227,40 @@ class MessengerApi {
     );
   }
 
+  List<({String id, DateTime created})> _incoming(
+    Object? rows,
+    String customerId,
+    String pageId,
+  ) {
+    if (rows is! List) return const [];
+    final result = <({String id, DateTime created})>[];
+    for (final item in rows.take(5)) {
+      if (item is! _Json) continue;
+      final id = item['id'];
+      final from = item['from'];
+      final to = item['to'];
+      final targets = to is _Json ? to['data'] : null;
+      if (id is! String ||
+          !_messageId(id) ||
+          from is! _Json ||
+          from['id'] != customerId ||
+          targets is! List ||
+          targets.length != 1 ||
+          targets.single is! _Json ||
+          targets.single['id'] != pageId) {
+        continue;
+      }
+      try {
+        result.add((id: id, created: _date(item['created_time'])));
+      } on MessengerException {
+        // Skip invalid dates instead of treating them as new messages.
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
   Future<List<MessengerMessage>> messages(String threadId) async {
+    if (_alertsOnly) throw const MessengerException('permission');
     if (!_threadId.hasMatch(threadId)) throw _invalid;
     final data = await _request(
       '$threadId/messages',
@@ -248,6 +312,7 @@ class MessengerApi {
     required String recipientId,
     required String text,
   }) async {
+    if (_alertsOnly) throw const MessengerException('permission');
     _id(pageId);
     if (recipientId == pageId ||
         text.trim().isEmpty ||

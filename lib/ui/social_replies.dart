@@ -24,11 +24,25 @@ class _SocialReplies extends StatefulWidget {
     required this.branchId,
     required this.branchIds,
     required this.messengerVault,
+    required this.initialChat,
+    required this.onLinkChanged,
+    required this.onViewed,
+    required this.watchStatus,
     required this.guard,
   });
   final String account, branchId;
   final List<String> branchIds;
   final MessengerVault messengerVault;
+  final MessengerAlert? initialChat;
+  final MessengerWatchStatus? watchStatus;
+  final void Function(String branch, bool linked) onLinkChanged;
+  final void Function(
+    String branch,
+    String page,
+    MessengerThread thread,
+    List<MessengerMessage> messages,
+  )
+  onViewed;
   final MessengerSendGuard guard;
   final String branch;
   final SalesWarehouse? location;
@@ -45,6 +59,8 @@ class _SocialReplies extends StatefulWidget {
 class _SocialRepliesState extends State<_SocialReplies> {
   final input = TextEditingController(), draft = TextEditingController();
   bool enabled = true, busy = false, reviewed = false;
+  final inboxKey = GlobalKey<_FacebookInboxState>();
+  MessengerAlert? pendingChat;
   bool inbox = false;
   int? sample;
   int generation = 0;
@@ -64,6 +80,8 @@ class _SocialRepliesState extends State<_SocialReplies> {
   @override
   void initState() {
     super.initState();
+    pendingChat = widget.initialChat;
+    inbox = pendingChat != null;
     // A portable installation may supply a path to an existing local model.
     // It is never a URL, executable, command or download location.
     try {
@@ -911,7 +929,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
         Padding(
           padding: const EdgeInsets.all(18),
           child: inbox
-              ? _FacebookInbox(editor: this)
+              ? _FacebookInbox(key: inboxKey, editor: this)
               : LayoutBuilder(
                   builder: (context, box) {
                     final left = Column(

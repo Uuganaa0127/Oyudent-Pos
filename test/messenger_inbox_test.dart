@@ -26,8 +26,11 @@ class InboxFixture {
   final posts = <String>[];
   String incoming = 'Do you have Filtek Flowable A2? How much?';
   int revision = 1;
+  int centechRevision = 1;
+  final repliesByPage = <String, String>{};
+  final alertPolls = <String>[];
+  final openedThreads = <String>[];
   int refreshes = 0;
-  bool answered = false;
   bool expired = false;
   final now = DateTime.now().toUtc().subtract(const Duration(minutes: 2));
 
@@ -47,18 +50,55 @@ class InboxFixture {
       final first = auth == 'Bearer mock-oyudent';
       final id = first ? '101' : '102';
       final name = first ? 'Oyudent' : 'Centech';
+      final currentRevision = first ? revision : centechRevision;
       final when = now
+          .add(Duration(seconds: currentRevision - 1))
           .subtract(Duration(hours: expired ? 25 : 0))
           .toIso8601String();
+      final reply = repliesByPage[id];
+      final replyTime = now.add(const Duration(minutes: 1)).toIso8601String();
+      List<Map<String, dynamic>> recent({required bool withText}) => [
+        if (reply != null)
+          {
+            'id': 'reply',
+            'created_time': replyTime,
+            'from': {'id': id},
+            'to': {
+              'data': [
+                {'id': '756'},
+              ],
+            },
+            if (withText) 'message': reply,
+          },
+        {
+          'id': 'client-$currentRevision',
+          'created_time': when,
+          'from': {'id': '756'},
+          'to': {
+            'data': [
+              {'id': id},
+            ],
+          },
+          if (withText) 'message': incoming,
+        },
+      ];
       if (path == '/v26.0/me')
         return _ok({'id': id, 'name': name, 'category': 'Retail'});
       if (path == '/v26.0/$id/conversations') {
-        refreshes++;
+        final fields = uri.queryParameters['fields'] ?? '';
+        final metadataOnly = fields.contains('messages.limit(5)');
+        if (metadataOnly) {
+          expect(request.method, 'GET');
+          expect(fields, isNot(matches(RegExp(r'\bmessage\b'))));
+          alertPolls.add(id);
+        } else {
+          refreshes++;
+        }
         return _ok({
           'data': [
             {
               'id': 't_$id',
-              'updated_time': when,
+              'updated_time': reply == null ? when : replyTime,
               'participants': {
                 'data': [
                   {'id': id, 'name': name},
@@ -66,51 +106,24 @@ class InboxFixture {
                 ],
               },
               'messages': {
-                'data': [
-                  {'message': incoming},
-                ],
+                'data': metadataOnly
+                    ? recent(withText: false)
+                    : recent(withText: true).take(1).toList(),
               },
             },
           ],
         });
       }
       if (path == '/v26.0/t_$id/messages') {
-        return _ok({
-          'data': [
-            if (answered)
-              {
-                'id': 'reply',
-                'created_time': now
-                    .add(const Duration(minutes: 1))
-                    .toIso8601String(),
-                'from': {'id': id},
-                'to': {
-                  'data': [
-                    {'id': '756'},
-                  ],
-                },
-                'message': posts.last,
-              },
-            {
-              'id': 'client-$revision',
-              'created_time': when,
-              'from': {'id': '756'},
-              'to': {
-                'data': [
-                  {'id': id},
-                ],
-              },
-              'message': incoming,
-            },
-          ],
-        });
+        openedThreads.add('t_$id');
+        return _ok({'data': recent(withText: true)});
       }
       if (path == '/v26.0/$id/messages' && request.method == 'POST') {
         final data = jsonDecode(utf8.decode(request.bodyBytes));
         expect(data['recipient']['id'], '756');
         expect(data['messaging_type'], 'RESPONSE');
         posts.add(data['message']['text']);
-        answered = true;
+        repliesByPage[id] = posts.last;
         return _ok({'recipient_id': '756', 'message_id': 'reply'});
       }
       fail('Unexpected Meta operation');
@@ -209,7 +222,163 @@ Future<void> connect(
 String draft(WidgetTester tester) =>
     tester.widget<TextField>(byId('social-draft')).controller!.text;
 
+Future<void> pollAlerts(WidgetTester t) async {
+  await t.pump(const Duration(seconds: 21));
+  await t.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('Reading before the next poll suppresses a late alert', (
+    t,
+  ) async {
+    final f = InboxFixture();
+    await f.run(t, () async {
+      await connect(t);
+      expect(find.textContaining('Мэдэгдэл асаалттай'), findsOneWidget);
+      f.revision++;
+      await press(t, byId('messenger-thread-t_101'));
+      await press(t, find.text('Борлуулалт'));
+      await pollAlerts(t);
+      expect(byId('messenger-alert-o'), findsNothing);
+      expect(f.posts, isEmpty);
+    });
+  });
+  testWidgets(
+    'Opening a different Page respects the cashier’s choice to keep a live cart',
+    (t) async {
+      final f = InboxFixture();
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, byId('menu-branch'));
+        await press(t, byId('branch-option-c'));
+        await press(t, find.text('Борлуулалт'));
+        await press(t, find.text('Filtek Flowable').first);
+        expect(find.text('1 ш'), findsWidgets);
+        f.revision++;
+        await pollAlerts(t);
+        await press(t, byId('messenger-alert-o'));
+        await press(t, find.text('Захиалгаа үргэлжлүүлэх'));
+        expect(byId('messenger-alert-o'), findsOneWidget);
+        expect(find.text('1 ш'), findsWidgets);
+        expect(f.openedThreads, isEmpty);
+        expect(f.posts, isEmpty);
+      });
+    },
+  );
+  testWidgets(
+    'Sales shows a private top-right alert and opens the new Oyudent thread only on click',
+    (t) async {
+      final f = InboxFixture();
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, find.text('Борлуулалт'));
+        final alert = byId('messenger-alert-o');
+        await pollAlerts(t);
+        expect(f.alertPolls, contains('101'));
+        expect(alert, findsNothing);
+
+        f.revision++;
+        await pollAlerts(t);
+        expect(alert, findsOneWidget);
+        final corner = t.getTopRight(alert);
+        expect(corner.dx, greaterThan(1200));
+        expect(corner.dy, inInclusiveRange(0, 100));
+        expect(find.textContaining(f.incoming), findsNothing);
+        expect(f.openedThreads, isEmpty);
+        expect(byId('messenger-open'), findsNothing);
+        expect(f.posts, isEmpty);
+
+        await press(t, alert);
+        expect(alert, findsNothing);
+        expect(f.openedThreads, ['t_101']);
+        expect(byId('messenger-review'), findsOneWidget);
+        expect(draft(t), contains('79,000'));
+        await press(t, find.text('Борлуулалт'));
+        await pollAlerts(t);
+        expect(alert, findsNothing);
+        expect(f.posts, isEmpty);
+      });
+    },
+  );
+  testWidgets(
+    'Dismissed notifications stay dismissed and Page replies never trigger an alert',
+    (t) async {
+      final f = InboxFixture();
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, find.text('Борлуулалт'));
+        t.view.physicalSize = const Size(800, 600);
+        await pollAlerts(t);
+        f.revision++;
+        await pollAlerts(t);
+        final alert = byId('messenger-alert-o');
+        expect(alert, findsOneWidget);
+        await t.pump(const Duration(seconds: 13));
+        expect(alert, findsNothing);
+        await press(t, byId('messenger-alert-badge'));
+        expect(alert, findsOneWidget);
+        await press(t, byId('messenger-dismiss-o'));
+        expect(alert, findsNothing);
+        await pollAlerts(t);
+        expect(alert, findsNothing);
+
+        // A staff member answered from Facebook outside the POS.
+        f.repliesByPage['101'] = 'Reply from the Page';
+        await pollAlerts(t);
+        expect(alert, findsNothing);
+        expect(f.openedThreads, isEmpty);
+        expect(f.posts, isEmpty);
+        expect(t.takeException(), isNull);
+      });
+    },
+  );
+  testWidgets(
+    'An inactive Centech alert opens River Garden stock and disconnect stops only that Page',
+    (t) async {
+      final f = InboxFixture();
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, byId('menu-branch'));
+        await press(t, byId('branch-option-c'));
+        await press(t, byId('messenger-open'));
+        await connect(t, token: 'mock-centech');
+        await press(t, byId('menu-branch'));
+        await press(t, byId('branch-option-o'));
+        await press(t, find.text('Борлуулалт'));
+        await pollAlerts(t);
+        expect(f.alertPolls, containsAll(['101', '102']));
+        final oyudent = byId('messenger-alert-o');
+        final centech = byId('messenger-alert-c');
+        expect(oyudent, findsNothing);
+        expect(centech, findsNothing);
+
+        f.centechRevision++;
+        await pollAlerts(t);
+        expect(oyudent, findsNothing);
+        expect(centech, findsOneWidget);
+        expect(f.openedThreads, isEmpty);
+        await press(t, centech);
+        expect(centech, findsNothing);
+        expect(f.openedThreads, ['t_102']);
+        expect(byId('messenger-thread-t_101'), findsNothing);
+        expect(draft(t), contains('67,000'));
+        expect(draft(t), isNot(contains('79,000')));
+
+        await press(t, find.byTooltip('Холболт салгах'));
+        await press(t, byId('messenger-forget'));
+        await press(t, find.text('Борлуулалт'));
+        f.alertPolls.clear();
+        f.centechRevision++;
+        f.revision++;
+        await pollAlerts(t);
+        expect(f.alertPolls, contains('101'));
+        expect(f.alertPolls, isNot(contains('102')));
+        expect(centech, findsNothing);
+        expect(oyudent, findsOneWidget);
+        expect(f.posts, isEmpty);
+      });
+    },
+  );
   testWidgets(
     'Linking, automatic drafts, polling, edits, cancel and new messages never send. Explicit approval sends once.',
     (t) async {

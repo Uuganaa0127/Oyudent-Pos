@@ -22,6 +22,9 @@ class _PageTokenState extends State<_PageTokenDialog> {
   @override
   Widget build(BuildContext context) {
     final t = widget.t;
+    final vault = Platform.isMacOS
+        ? 'macOS Keychain'
+        : 'Windows Credential Manager';
     return AlertDialog(
       title: Text(t('Facebook хуудас холбох', 'Connect a Facebook Page')),
       scrollable: true,
@@ -56,8 +59,8 @@ class _PageTokenState extends State<_PageTokenDialog> {
             const SizedBox(height: 12),
             Text(
               t(
-                'Meta-аар хуудасны нэр, ID-г шалгаад танаас баталгаажуулна. Зөвшөөрсний дараа токеныг энэ Windows хэрэглэгчийн Credential Manager-д хадгална.',
-                'Meta will verify the Page name and ID for your review. Once confirmed, the token is saved in Windows Credential Manager for this Windows user.',
+                'Хуудасны нэр, ID-г шалгаж зөвшөөрсний дараа токеныг энэ төхөөрөмж дээр $vault ашиглан хадгална.',
+                'Confirm the Page name and ID. After the inbox check, the token is saved locally in $vault for this user.',
               ),
               style: _SocialRepliesState._caption,
             ),
@@ -160,7 +163,7 @@ extension _PageSetup on _FacebookInboxState {
         content: Text(
           t(
             '${editor.warehouse} салбарын токеныг энэ компьютерээс арилгана. Meta дээрх чат, хуудас хэвээр үлдэнэ.',
-            'Remove the saved token for ${editor.warehouse} on this PC. Your Page and conversations remain on Meta.',
+            'Remove the saved token for ${editor.warehouse} on this device. Your Page and conversations remain on Meta.',
           ),
         ),
         actions: [
@@ -222,16 +225,20 @@ extension _PageSetup on _FacebookInboxState {
           else ...[
             for (final (i, line) in [
               t(
-                'Meta for Developers дээр апп үүсгэж Messenger-г нэмнэ үү. Аль хэдийн апптай бол тохиргоог нээнэ үү.',
-                'Create or open a Meta app and add the Messenger use case.',
+                'Meta for Developers → Create App дээр Oyudent POS апп үүсгэж Messenger сонгоно. Хоёр хуудсанд нэг апп ашиглаж болно.',
+                'Select Create App in Meta for Developers. Choose the Messenger use case. Both Pages can use this app.',
               ),
               t(
-                'Messenger тохиргоонд энэ салбарын Facebook хуудсыг сонгоод Page access token үүсгэнэ үү.',
-                'In Messenger settings, connect the Facebook Page for this branch and generate a Page access token.',
+                'Use cases → Messenger → Customize хэсгээс энэ салбарын хуудсыг холбоод Generate token дарна уу.',
+                'Go to Use cases → Messenger → Customize. Connect this branch’s Facebook Page and choose Generate token.',
               ),
               t(
-                'Токеныг зөвхөн доорх цонхонд оруулж, хуудасны нэр болон ID-г шалгаад холбоно уу. Нөгөө салбарт тусад нь давтана.',
-                'Enter the token privately below, verify the Page name and ID, then link it. Repeat in the other branch.',
+                'Хуудас холбох дээр токеноо оруулаад нэр болон ID-г шалгана уу. Салбар бүрийг төхөөрөмж тус бүр дээр холбоно.',
+                'Select Link Page, enter the token and check the Page name and ID. Repeat for the other branch on each device.',
+              ),
+              t(
+                'Мэдэгдэл асмагц Борлуулалт хэсэгт шилжээд тестийн бүртгэлээс зурвас илгээнэ үү. Баруун дээд буланд салбарын нэр гарна.',
+                'When alerts are on, go to Sales and send the Page a message from a tester account. Look for the branch name at the top right.',
               ),
             ].indexed)
               Padding(

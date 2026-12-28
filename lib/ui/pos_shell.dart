@@ -26,6 +26,13 @@ class PosShell extends StatefulWidget {
 
 class _PosShellState extends State<PosShell> {
   final _messengerGuard = MessengerSendGuard();
+  MessengerAlerts? _alerts;
+  final _watchStatus = <String, MessengerWatchStatus>{};
+  final _pendingChats = <(String, String), MessengerAlert>{};
+  GlobalKey<_SocialRepliesState> _socialKey = GlobalKey();
+  MessengerAlert? _initialChat;
+  bool _openingChat = false;
+  void _updateChats(VoidCallback change) => setState(change);
   DailyAgent? _daily;
   Timer? _dailyTimer;
   bool _mongolian = true;
@@ -372,6 +379,7 @@ class _PosShellState extends State<PosShell> {
   }
 
   Future<void> _connectApi(String token) async {
+    _stopMessenger();
     _stopDaily();
     draftReady = false;
     setState(() {
@@ -418,7 +426,10 @@ class _PosShellState extends State<PosShell> {
           : apiBranches.first['id']?.toString();
       selectedCategory = 'Бүх бараа';
       if (selectedBranchId != null) {
-        if (mounted) _startDaily();
+        if (mounted && token == apiToken) {
+          _startDaily();
+          _startMessenger();
+        }
         await _loadApiStock();
         if (mounted) {
           setState(() => apiBusy = false);
@@ -474,6 +485,7 @@ class _PosShellState extends State<PosShell> {
   );
 
   void _signOut() {
+    _stopMessenger();
     _stopDaily();
     _saveDraft();
     draftReady = false;
@@ -561,6 +573,7 @@ class _PosShellState extends State<PosShell> {
       draftReady = false;
       _clearCart();
       selectedBranchId = id;
+      _resetSocialPage();
       apiProducts = next;
       selectedApiCompanyId = null;
       selectedCategory = 'Бүх бараа';
@@ -941,6 +954,7 @@ class _PosShellState extends State<PosShell> {
 
   @override
   void dispose() {
+    _stopMessenger();
     _stopDaily();
     scanTimer?.cancel();
     _searchDebounce?.cancel();
@@ -956,6 +970,7 @@ class _PosShellState extends State<PosShell> {
     void selectPage(_PosPage next) {
       if (drawer) Navigator.pop(context);
       setState(() {
+        if (page != next) _initialChat = null;
         page = next;
         loanCompanyFilter = null;
       });
@@ -1202,118 +1217,128 @@ class _PosShellState extends State<PosShell> {
                       ),
               )
             : null,
-        body: Row(
-          children: [
-            if (!compact) _sidebar(context, drawer: false),
-            Expanded(
-              child: Column(
-                children: [
-                  if (page == _PosPage.invoices && lowStock.isNotEmpty)
-                    _GlobalStockWarning(
-                      company: currentBusinessName,
-                      warehouse: currentWarehouse,
-                      count: lowStock.length,
-                      onTap: _showLowStockDetails,
-                    ),
-                  Expanded(
-                    child: switch (page) {
-                      _PosPage.sales => CallbackShortcuts(
-                        bindings: {
-                          if (!checkoutBusy && printedOrder == null) ...{
-                            const SingleActivator(LogicalKeyboardKey.f2):
-                                _focusScan,
-                            const SingleActivator(LogicalKeyboardKey.f3): () =>
-                                setState(() {
-                                  _listMode = !_listMode;
-                                  _showCompactOrder = false;
-                                }),
-                            if (!apiBusy && apiCompanies.isNotEmpty)
-                              const SingleActivator(LogicalKeyboardKey.f4):
-                                  _pickCompany,
-                            const SingleActivator(LogicalKeyboardKey.f9):
-                                _reviewTicket,
+        body: _withMessengerAlerts(
+          Row(
+            children: [
+              if (!compact) _sidebar(context, drawer: false),
+              Expanded(
+                child: Column(
+                  children: [
+                    if (page == _PosPage.invoices && lowStock.isNotEmpty)
+                      _GlobalStockWarning(
+                        company: currentBusinessName,
+                        warehouse: currentWarehouse,
+                        count: lowStock.length,
+                        onTap: _showLowStockDetails,
+                      ),
+                    Expanded(
+                      child: switch (page) {
+                        _PosPage.sales => CallbackShortcuts(
+                          bindings: {
+                            if (!checkoutBusy && printedOrder == null) ...{
+                              const SingleActivator(LogicalKeyboardKey.f2):
+                                  _focusScan,
+                              const SingleActivator(
+                                LogicalKeyboardKey.f3,
+                              ): () => setState(() {
+                                _listMode = !_listMode;
+                                _showCompactOrder = false;
+                              }),
+                              if (!apiBusy && apiCompanies.isNotEmpty)
+                                const SingleActivator(LogicalKeyboardKey.f4):
+                                    _pickCompany,
+                              const SingleActivator(LogicalKeyboardKey.f9):
+                                  _reviewTicket,
+                            },
                           },
-                        },
-                        child: _salesPage(),
-                      ),
-                      _PosPage.social => _SocialReplies(
-                        key: ValueKey((activeDraftUser, selectedBranchId)),
-                        account: activeDraftUser ?? '',
-                        branchId: selectedBranchId ?? '',
-                        branchIds: [
-                          for (final b in apiBranches) b['id'].toString(),
-                        ],
-                        messengerVault: widget.messengerVault,
-                        guard: _messengerGuard,
-                        mn: _mongolian,
-                        branch: currentWarehouse,
-                        location: _salesLocation,
-                        settings: activeDraftUser == null
-                            ? null
-                            : _posFile('social-settings', [
-                                activeDraftUser!,
-                              ], directory: widget.draftDirectory),
-                        loadStock: selectedBranchId == null || !isApiConnected
-                            ? null
-                            : () =>
-                                  _stockFor(selectedBranchId!, _salesLocation),
-                      ),
-                      _PosPage.finance => _FinancePage(
-                        key: ValueKey((
-                          selectedBranchId,
-                          activeDraftUser,
-                          financeTab,
-                        )),
-                        api: _api,
-                        branch: selectedBranchId ?? '',
-                        branchName: currentWarehouse,
-                        branches: apiBranches,
-                        companies: apiCompanies,
-                        actor: activeDraftUser ?? '',
-                        directory: widget.draftDirectory,
-                        tab: financeTab,
-                        onCustomer: _sellTo,
-                      ),
-                      _PosPage.invoices => ZarlagaInvoicePage(
-                        key: ValueKey((activeDraftUser, selectedBranchId)),
-                        branchId: selectedBranchId,
-                        accountId: activeDraftUser,
-                        directory: widget.draftDirectory,
-                        apiToken: apiToken,
-                        branches: apiBranches,
-                      ),
-                      _PosPage.loans => _LoanWorkspace(
-                        key: ValueKey(activeDraftUser),
-                        access: access,
-                        api: _api,
-                        local: _PosLoans(
-                          api: _api,
-                          server:
-                              access?.loans == true && access?.payments == true
-                              ? LoanApi(_api)
-                              : null,
-                          products: apiBusy ? const [] : products,
-                          settingsFile: activeDraftUser == null
+                          child: _salesPage(),
+                        ),
+                        _PosPage.social => _SocialReplies(
+                          key: _socialKey,
+                          initialChat: _initialChat,
+                          onLinkChanged: _messengerLinkChanged,
+                          onViewed: _viewedChat,
+                          watchStatus: _watchStatus[selectedBranchId],
+                          account: activeDraftUser ?? '',
+                          branchId: selectedBranchId ?? '',
+                          branchIds: [
+                            for (final b in apiBranches) b['id'].toString(),
+                          ],
+                          messengerVault: widget.messengerVault,
+                          guard: _messengerGuard,
+                          mn: _mongolian,
+                          branch: currentWarehouse,
+                          location: _salesLocation,
+                          settings: activeDraftUser == null
                               ? null
-                              : _posFile('loan-settings', [
+                              : _posFile('social-settings', [
                                   activeDraftUser!,
                                 ], directory: widget.draftDirectory),
-                          seller: _receiptSeller(currentBranch),
-                          book: loanBook,
-                          available: activeDraftUser?.isNotEmpty == true,
-                          readError: loanReadError,
-                          companies: apiCompanies,
-                          chooseCompany: _chooseCompany,
-                          initialCompany: loanCompanyFilter,
-                          save: _storeLoans,
+                          loadStock: selectedBranchId == null || !isApiConnected
+                              ? null
+                              : () => _stockFor(
+                                  selectedBranchId!,
+                                  _salesLocation,
+                                ),
                         ),
-                      ),
-                    },
-                  ),
-                ],
+                        _PosPage.finance => _FinancePage(
+                          key: ValueKey((
+                            selectedBranchId,
+                            activeDraftUser,
+                            financeTab,
+                          )),
+                          api: _api,
+                          branch: selectedBranchId ?? '',
+                          branchName: currentWarehouse,
+                          branches: apiBranches,
+                          companies: apiCompanies,
+                          actor: activeDraftUser ?? '',
+                          directory: widget.draftDirectory,
+                          tab: financeTab,
+                          onCustomer: _sellTo,
+                        ),
+                        _PosPage.invoices => ZarlagaInvoicePage(
+                          key: ValueKey((activeDraftUser, selectedBranchId)),
+                          branchId: selectedBranchId,
+                          accountId: activeDraftUser,
+                          directory: widget.draftDirectory,
+                          apiToken: apiToken,
+                          branches: apiBranches,
+                        ),
+                        _PosPage.loans => _LoanWorkspace(
+                          key: ValueKey(activeDraftUser),
+                          access: access,
+                          api: _api,
+                          local: _PosLoans(
+                            api: _api,
+                            server:
+                                access?.loans == true &&
+                                    access?.payments == true
+                                ? LoanApi(_api)
+                                : null,
+                            products: apiBusy ? const [] : products,
+                            settingsFile: activeDraftUser == null
+                                ? null
+                                : _posFile('loan-settings', [
+                                    activeDraftUser!,
+                                  ], directory: widget.draftDirectory),
+                            seller: _receiptSeller(currentBranch),
+                            book: loanBook,
+                            available: activeDraftUser?.isNotEmpty == true,
+                            readError: loanReadError,
+                            companies: apiCompanies,
+                            chooseCompany: _chooseCompany,
+                            initialCompany: loanCompanyFilter,
+                            save: _storeLoans,
+                          ),
+                        ),
+                      },
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

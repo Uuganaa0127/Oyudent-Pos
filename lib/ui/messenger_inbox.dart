@@ -1,7 +1,7 @@
 part of '../main.dart';
 
 class _FacebookInbox extends StatefulWidget {
-  const _FacebookInbox({required this.editor});
+  const _FacebookInbox({super.key, required this.editor});
   final _SocialRepliesState editor;
   @override
   State<_FacebookInbox> createState() => _FacebookInboxState();
@@ -33,7 +33,9 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     if (editor.widget.location != null &&
         editor.widget.account.isNotEmpty &&
         editor.widget.branchId.isNotEmpty) {
-      _readInbox();
+      final destination = editor.pendingChat;
+      editor.pendingChat = null;
+      _readInbox(open: destination);
     }
   }
 
@@ -108,10 +110,16 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         'Чат эсвэл хүлээн авагчийг баталгаажуулж чадсангүй.',
         'Unable to verify this conversation or recipient.',
       ),
-      _ => t(
-        'Windows Credential Manager ашиглаж чадсангүй. Windows хэрэглэгчийн эрхээ шалгана уу.',
-        'Windows Credential Manager unavailable. Check the Windows user account.',
-      ),
+      _ =>
+        Platform.isMacOS
+            ? t(
+                'Keychain ашиглаж чадсангүй. Mac дээрх хандах эрхээ шалгана уу.',
+                'Keychain unavailable. Check access on this Mac.',
+              )
+            : t(
+                'Windows Credential Manager ашиглаж чадсангүй. Windows хэрэглэгчийн эрхээ шалгана уу.',
+                'Windows Credential Manager unavailable. Check the Windows user account.',
+              ),
     };
   }
 
@@ -128,6 +136,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     try {
       await session.disconnect();
       if (!active) return;
+      editor.widget.onLinkChanged(editor.widget.branchId, false);
       _resetThread();
       threads = [];
       after = null;
@@ -139,7 +148,11 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     }
   }
 
-  Future<void> _readInbox({String? token, bool more = false}) async {
+  Future<void> _readInbox({
+    String? token,
+    bool more = false,
+    MessengerAlert? open,
+  }) async {
     if (!active || locked) return;
     _timer?.cancel();
     setState(() {
@@ -159,6 +172,11 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         );
       }
       if (!active || incoming == null) return;
+      if (token != null ||
+          editor.widget.watchStatus == MessengerWatchStatus.reconnect ||
+          editor.widget.watchStatus == MessengerWatchStatus.disconnected) {
+        editor.widget.onLinkChanged(editor.widget.branchId, true);
+      }
       final previous = selected;
       final fresh = {for (final thread in incoming.threads) thread.id: thread};
       if (more) {
@@ -170,7 +188,17 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         threads = fresh.values.toList();
       }
       after = incoming.after;
-      if (previous != null && !more) {
+      if (open != null) {
+        final target = fresh[open.threadId];
+        if (open.branch != editor.widget.branchId ||
+            open.pageId != page!.id ||
+            target == null ||
+            target.customerId != open.customerId) {
+          throw const MessengerException('invalid');
+        }
+        selected = target;
+        await _loadMessages(target);
+      } else if (previous != null && !more) {
         final current = fresh[previous.id];
         if (current != null && current.customerId != previous.customerId) {
           _resetThread();
@@ -224,6 +252,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
       _resetThread();
       throw MessengerException('invalid');
     }
+    editor.widget.onViewed(editor.widget.branchId, pageId, thread, list);
     final prior = messages.firstOrNull;
     final newest = list.firstOrNull;
     messages = list;
@@ -388,7 +417,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         children: [
           if (!loading && issue == null)
             Text(
-              t('45 сек тутам', 'Every 45 s'),
+              t('Чат · 45 сек', 'Inbox · 45 s'),
               style: _SocialRepliesState._caption,
             ),
           IconButton(
@@ -406,6 +435,48 @@ class _FacebookInboxState extends State<_FacebookInbox> {
       ),
     ],
   );
+
+  Widget _watchIndicator() {
+    final status = editor.widget.watchStatus;
+    final active = status == MessengerWatchStatus.active;
+    final caption = switch (status) {
+      MessengerWatchStatus.active => t(
+        'Мэдэгдэл асаалттай · 20 сек тутам шалгана',
+        'Alerts on · checks every 20 seconds',
+      ),
+      MessengerWatchStatus.retrying => t(
+        'Мэдэгдэл түр саатлаа. Дахин шалгана.',
+        'Alerts delayed. Retrying automatically.',
+      ),
+      MessengerWatchStatus.reconnect || MessengerWatchStatus.disconnected => t(
+        'Мэдэгдэл зогссон. Холболтоо шалгаад шинэчилнэ үү.',
+        'Alerts paused. Check Page access and refresh.',
+      ),
+      null => t('Мэдэгдлийг идэвхжүүлж байна…', 'Starting message alerts…'),
+    };
+    return Row(
+      children: [
+        Icon(
+          active
+              ? Icons.notifications_active_outlined
+              : Icons.notifications_none_outlined,
+          size: 16,
+          color: active ? _checkoutGreen : warningInk,
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            caption,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: active ? _checkoutGreen : warningInk,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _list() => editor._panel([
     Text(
@@ -663,7 +734,11 @@ class _FacebookInboxState extends State<_FacebookInbox> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (page != null) ...[_pageBar(), const SizedBox(height: 10)],
+        if (page != null) ...[
+          _pageBar(),
+          _watchIndicator(),
+          const SizedBox(height: 10),
+        ],
         if (locked) ...[
           const LinearProgressIndicator(),
           const SizedBox(height: 8),
