@@ -16,18 +16,26 @@ class MessengerSendGuard {
     String pageId,
     MessengerThread thread,
     MessengerMessage latest,
+    MessengerMessage? lastCustomer,
   ) {
+    final inbound = lastCustomer ?? latest;
     if (pageId.isEmpty ||
         thread.id.isEmpty ||
         latest.id.isEmpty ||
         thread.customerId.isEmpty ||
         thread.customerId == pageId ||
-        latest.senderId != thread.customerId ||
-        latest.recipientId != pageId) {
+        inbound.id.isEmpty ||
+        inbound.senderId != thread.customerId ||
+        inbound.recipientId != pageId ||
+        (lastCustomer != null &&
+            (latest.senderId != pageId ||
+                latest.recipientId != thread.customerId ||
+                latest.id == inbound.id ||
+                latest.created.isBefore(inbound.created)))) {
       return 'invalid';
     }
     if (_attempted.contains((pageId, latest.id))) return 'duplicate';
-    final age = _clock().difference(latest.created);
+    final age = _clock().difference(inbound.created);
     if (age.isNegative || age >= const Duration(hours: 24)) return 'expired';
     return null;
   }
@@ -36,7 +44,16 @@ class MessengerSendGuard {
     required String pageId,
     required MessengerThread thread,
     required MessengerMessage latest,
-  }) => _block(pageId, thread, latest) == null;
+    MessengerMessage? lastCustomer,
+  }) => _block(pageId, thread, latest, lastCustomer) == null;
+
+  bool _same(MessengerMessage? current, MessengerMessage viewed) =>
+      current != null &&
+      current.id == viewed.id &&
+      current.senderId == viewed.senderId &&
+      current.recipientId == viewed.recipientId &&
+      current.created.isAtSameMomentAs(viewed.created) &&
+      current.text == viewed.text;
 
   /// [approve] must show the exact trimmed reply, Page and recipient.
   /// [stillCurrent] checks the active screen and draft after each await.
@@ -45,6 +62,7 @@ class MessengerSendGuard {
     required String pageId,
     required MessengerThread thread,
     required MessengerMessage latest,
+    MessengerMessage? lastCustomer,
     required String text,
     required Future<bool> Function() approve,
     required bool Function() stillCurrent,
@@ -59,7 +77,7 @@ class MessengerSendGuard {
 
     void check() {
       if (!stillCurrent()) throw MessengerException('changed');
-      final reason = _block(pageId, thread, latest);
+      final reason = _block(pageId, thread, latest, lastCustomer);
       if (reason != null) throw MessengerException(reason);
     }
 
@@ -68,18 +86,26 @@ class MessengerSendGuard {
       check();
       if (!await approve()) return null;
       check();
-      final newest = (await api.messages(thread.id)).firstOrNull;
-      if (newest == null ||
-          newest.id != latest.id ||
-          newest.senderId != latest.senderId ||
-          newest.recipientId != latest.recipientId ||
-          !newest.created.isAtSameMomentAs(latest.created) ||
-          newest.text != latest.text) {
+      final recent = await api.messages(thread.id);
+      if (!_same(recent.firstOrNull, latest)) {
         throw MessengerException('changed');
+      }
+      // A Page greeting does not restart the customer's 24-hour window.
+      // For manual follow-ups, recheck both ends of the reviewed exchange.
+      if (lastCustomer != null) {
+        final index = recent.indexWhere((m) => m.senderId != pageId);
+        if (index < 1 ||
+            !_same(recent[index], lastCustomer) ||
+            recent.take(index).any((m) => m.recipientId != thread.customerId)) {
+          throw MessengerException('changed');
+        }
+        if (recent.take(index).any((m) => m.text.trim() == reply)) {
+          throw MessengerException('duplicate');
+        }
       }
       check();
       // Record the attempt before the POST. A timeout can conceal a successful
-      // delivery. Never retry automatically or reuse the same inbound message.
+      // delivery. Never retry automatically or reuse the same reviewed conversation state.
       _attempted.add((pageId, latest.id));
       try {
         final sent = await api.sendText(
@@ -89,7 +115,17 @@ class MessengerSendGuard {
         );
         if (sent.trim().isEmpty) throw MessengerException('uncertain');
         return sent;
-      } on MessengerException {
+      } on MessengerException catch (error) {
+        // Meta explicitly declined this message. A corrected authorization
+        // may be reviewed again. Never retry a POST with an unknown outcome.
+        if (const {
+          'auth',
+          'permission',
+          'rate',
+          'rejected',
+        }.contains(error.code)) {
+          _attempted.remove((pageId, latest.id));
+        }
         rethrow;
       } catch (_) {
         throw MessengerException('uncertain');

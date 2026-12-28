@@ -12,6 +12,7 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     MessengerKeychain.install(on: flutterViewController.engine.binaryMessenger)
+    OllamaLauncher.install(on: flutterViewController.engine.binaryMessenger)
 
     let printing = FlutterMethodChannel(name: "oyudent/printing", binaryMessenger: flutterViewController.engine.binaryMessenger)
     printing.setMethodCallHandler { call, reply in
@@ -36,11 +37,50 @@ class MainFlutterWindow: NSWindow {
   }
 }
 
+private enum OllamaLauncher {
+  static func install(on messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "oyudent/ollama-launch", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, reply in
+      let workspace = NSWorkspace.shared
+      let configuration = NSWorkspace.OpenConfiguration()
+      let finish: (NSRunningApplication?, Error?) -> Void = { app, error in
+        DispatchQueue.main.async { reply(app != nil && error == nil) }
+      }
+      switch call.method {
+      case "start":
+        let identifier = "com.electron.ollama"
+        let installed = URL(fileURLWithPath: "/Applications/Ollama.app", isDirectory: true)
+        let candidate: URL?
+        if Bundle(url: installed)?.bundleIdentifier == identifier {
+          candidate = installed
+        } else {
+          candidate = workspace.urlForApplication(withBundleIdentifier: identifier)
+        }
+        guard let app = candidate, app.isFileURL, app.lastPathComponent == "Ollama.app" else {
+          reply(false)
+          return
+        }
+        workspace.openApplication(at: app, configuration: configuration, completionHandler: finish)
+      case "installer":
+        guard let url = URL(string: "https://ollama.com/download/Ollama.dmg") else {
+          reply(false)
+          return
+        }
+        workspace.open(url, configuration: configuration, completionHandler: finish)
+      default:
+        reply(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+
 private enum MessengerKeychain {
   private static let queue = DispatchQueue(label: "com.oyudent.pos.messenger-keychain")
   private static let limit = 5 * 512
-  private static var unavailable: FlutterError {
-    FlutterError(code: "vault", message: "Messenger credential unavailable.", details: nil)
+  // Send only the status number back to the POS. Never include query arguments
+  // or any native error dictionary, which may contain credential data.
+  private static func failure(_ status: OSStatus = errSecParam) -> FlutterError {
+    FlutterError(code: "vault", message: "Messenger credential unavailable.", details: Int(status))
   }
 
   static func install(on messenger: FlutterBinaryMessenger) {
@@ -50,7 +90,7 @@ private enum MessengerKeychain {
             let target = args["target"] as? String,
             target.range(of: #"\AOyudentPOS:Messenger:v1:[0-9a-f]{64}\z"#,
                          options: .regularExpression) != nil else {
-        reply(unavailable)
+        reply(failure())
         return
       }
       // A locked Keychain may prompt. Keep both branch requests in order
@@ -63,44 +103,49 @@ private enum MessengerKeychain {
   }
 
   private static func perform(_ method: String, target: String, args: [String: Any]) -> Any? {
-    // Use the user's local login Keychain. No iCloud synchronization or
-    // shared access group is needed for a locally signed desktop build.
-    var query: [String: Any] = [
+    // Use the local macOS file Keychain. Omit both kSecAttrSynchronizable
+    // and kSecUseDataProtectionKeychain. Synchronization defaults to off and
+    // this locally signed build has no data-protection access group.
+    let identity: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "com.oyudent.pos.messenger.v1",
       kSecAttrAccount as String: target,
-      kSecAttrSynchronizable as String: false,
     ]
     switch method {
     case "read":
+      var query = identity
       query[kSecReturnData as String] = true
       query[kSecMatchLimit as String] = kSecMatchLimitOne
       var item: CFTypeRef?
       let status = SecItemCopyMatching(query as CFDictionary, &item)
       if status == errSecItemNotFound { return nil }
-      guard status == errSecSuccess, let data = item as? Data,
-            !data.isEmpty, data.count <= limit else { return unavailable }
+      guard status == errSecSuccess else { return failure(status) }
+      guard let data = item as? Data, !data.isEmpty, data.count <= limit else {
+        return failure(errSecDecode)
+      }
       return FlutterStandardTypedData(bytes: data)
     case "write":
       guard let bytes = args["bytes"] as? FlutterStandardTypedData,
             bytes.type == .uInt8, !bytes.data.isEmpty, bytes.data.count <= limit else {
-        return unavailable
+        return failure()
       }
       let buffer = NSMutableData(data: bytes.data)
       defer { buffer.resetBytes(in: NSRange(location: 0, length: buffer.length)) }
-      let value = [kSecValueData as String: buffer]
-      // Do not delete a working credential when a replacement fails.
-      var status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
-      if status == errSecItemNotFound {
-        query[kSecValueData as String] = buffer
-        query[kSecAttrLabel as String] = "Oyudent POS Messenger"
-        status = SecItemAdd(query as CFDictionary, nil)
+      var entry = identity
+      entry[kSecValueData as String] = buffer
+      entry[kSecAttrLabel as String] = "Oyudent POS Messenger"
+      var status = SecItemAdd(entry as CFDictionary, nil)
+      if status == errSecDuplicateItem {
+        // Update only this cashier's exact branch item. Keep its existing
+        // access controls intact even if a replacement is refused.
+        let changes = [kSecValueData as String: buffer]
+        status = SecItemUpdate(identity as CFDictionary, changes as CFDictionary)
       }
-      guard status == errSecSuccess else { return unavailable }
+      guard status == errSecSuccess else { return failure(status) }
       return true
     case "remove":
-      let status = SecItemDelete(query as CFDictionary)
-      guard status == errSecSuccess || status == errSecItemNotFound else { return unavailable }
+      let status = SecItemDelete(identity as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else { return failure(status) }
       return true
     default:
       return FlutterMethodNotImplemented

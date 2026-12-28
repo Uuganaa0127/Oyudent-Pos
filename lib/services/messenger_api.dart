@@ -48,7 +48,14 @@ class MessengerMessage {
 /// Graph errors and paging URLs can contain credentials. Only app-defined
 /// error codes are returned to the UI.
 class MessengerException implements Exception {
-  const MessengerException(this.code);
+  const MessengerException(
+    this.code, {
+    this.graphCode,
+    this.subcode,
+    this.stage,
+  });
+  final int? graphCode, subcode;
+  final String? stage;
   final String code;
 
   @override
@@ -116,7 +123,7 @@ class MessengerApi {
       _token = token.trim(),
       _client = client ?? http.Client();
 
-  static const _version = 'v26.0';
+  static const _version = 'v27.0';
   static const _timeout = Duration(seconds: 20);
   static const _maxBytes = 2 * 1024 * 1024;
   final String _token;
@@ -404,7 +411,21 @@ class MessengerApi {
         throw const MessengerException('rate');
       if (status == 403 || const {10, 200, 230}.contains(code))
         throw const MessengerException('permission');
-      if (code is int) throw const MessengerException('rejected');
+      if (code is int) {
+        final subcode = error['error_subcode'];
+        throw MessengerException(
+          'rejected',
+          graphCode: code,
+          subcode: subcode is int ? subcode : null,
+          stage: sending
+              ? 'send'
+              : request.url.path.endsWith('/me')
+              ? 'page'
+              : request.url.path.endsWith('/conversations')
+              ? 'inbox'
+              : 'thread',
+        );
+      }
       throw sending ? _uncertain : _invalid;
     }
     return data;

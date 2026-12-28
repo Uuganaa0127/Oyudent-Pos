@@ -27,6 +27,7 @@ class PosShell extends StatefulWidget {
 class _PosShellState extends State<PosShell> {
   final _messengerGuard = MessengerSendGuard();
   MessengerAlerts? _alerts;
+  MessengerLoginVault? _loginVault;
   final _watchStatus = <String, MessengerWatchStatus>{};
   final _pendingChats = <(String, String), MessengerAlert>{};
   GlobalKey<_SocialRepliesState> _socialKey = GlobalKey();
@@ -1284,7 +1285,7 @@ class _PosShellState extends State<PosShell> {
                           branchIds: [
                             for (final b in apiBranches) b['id'].toString(),
                           ],
-                          messengerVault: widget.messengerVault,
+                          messengerVault: _loginVault ?? widget.messengerVault,
                           guard: _messengerGuard,
                           mn: _mongolian,
                           branch: currentWarehouse,

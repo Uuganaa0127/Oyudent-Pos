@@ -59,6 +59,55 @@ class _SocialReplies extends StatefulWidget {
 class _SocialRepliesState extends State<_SocialReplies> {
   final input = TextEditingController(), draft = TextEditingController();
   bool enabled = true, busy = false, reviewed = false;
+  bool modelVerified = false;
+  bool modelFailed = false;
+
+  Future<void> _setupLocalAi() async {
+    if (busy) return;
+    final selected = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _LocalSetupDialog(preferred: model, mn: widget.mn),
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      _stop();
+      filePath = null;
+      model = selected;
+      enabled = modelVerified = true;
+      modelFailed = false;
+    });
+    _saveSettings();
+    _notice(
+      context,
+      t(
+        'AI бэлэн. Шинэ ноорог бэлдэхэд $selected ашиглана.',
+        'AI ready. New drafts will use $selected.',
+      ),
+    );
+  }
+
+  Widget _setupAiButton() {
+    final ready = enabled && modelVerified;
+    return OutlinedButton.icon(
+      key: const ValueKey('social-setup'),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: ready ? green : _rail,
+        backgroundColor: ready ? activeSurface : panelColor,
+      ),
+      onPressed: busy ? null : _setupLocalAi,
+      icon: Icon(
+        ready ? Icons.check_circle_outline : Icons.download_rounded,
+        size: 18,
+      ),
+      label: Text(
+        ready
+            ? t('AI бэлэн · Шалгах', 'AI ready · Test')
+            : t('AI татаж ажиллуулах', 'Download and run AI'),
+      ),
+    );
+  }
+
   final inboxKey = GlobalKey<_FacebookInboxState>();
   MessengerAlert? pendingChat;
   bool inbox = false;
@@ -102,7 +151,8 @@ class _SocialRepliesState extends State<_SocialReplies> {
                 caseSensitive: false,
               ).hasMatch(path) &&
               File(path).existsSync())
-            filePath = path;
+            modelVerified = modelFailed = false;
+          filePath = path;
         }
       }
     } catch (_) {
@@ -238,6 +288,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
       setState(() {
         enabled = true;
         filePath = null;
+        modelVerified = modelFailed = false;
         model = chosen;
       });
       _saveSettings();
@@ -314,6 +365,8 @@ class _SocialRepliesState extends State<_SocialReplies> {
         result = match;
         suggestion = hint;
         engine = used;
+        modelVerified = enabled && hint != null;
+        modelFailed = enabled && hint == null;
         draft.text = match.draft;
         if (enabled && hint == null)
           error = t(
@@ -373,6 +426,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
         onChanged: (value) {
           setState(() {
             _stop();
+            modelVerified = modelFailed = false;
             enabled = value;
           });
           _saveSettings();
@@ -405,7 +459,9 @@ class _SocialRepliesState extends State<_SocialReplies> {
                 children: [
                   Text(
                     enabled
-                        ? t('Дотоод AI', 'Local AI')
+                        ? modelFailed
+                              ? t('AI ажиллахгүй байна', 'AI unavailable')
+                              : t('Дотоод AI', 'Local AI')
                         : t('AI унтраалттай', 'AI off'),
                     style: const TextStyle(
                       fontSize: 13,
@@ -738,7 +794,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
       const SizedBox(height: 12),
       _pill(error!, bg: warningSurface, fg: warningInk),
     ],
-    if (busy) ...[
+    if (busy && sendControls == null) ...[
       const SizedBox(height: 28),
       const LinearProgressIndicator(),
       const SizedBox(height: 12),
@@ -776,10 +832,16 @@ class _SocialRepliesState extends State<_SocialReplies> {
       const SizedBox(height: 12),
       Text(
         [
-          engine ??
-              (result == null
-                  ? t('Гараар хариулах', 'Manual reply')
-                  : t('Барааны мэдээлэл', 'Catalog rules')),
+          if (busy)
+            t(
+              'Ноорог бэлдэж байна. Та шууд бичиж болно.',
+              'Preparing a suggestion. Start typing to write your own reply.',
+            )
+          else
+            engine ??
+                (result == null
+                    ? t('Гараар хариулах', 'Manual reply')
+                    : t('Барааны мэдээлэл', 'Catalog rules')),
           if (suggestion != null)
             switch (suggestion!.intent) {
               'price' => t('Үнэ', 'Price'),
@@ -800,7 +862,10 @@ class _SocialRepliesState extends State<_SocialReplies> {
         maxLength: inbox ? 2000 : null,
         maxLines: 12,
         style: const TextStyle(fontSize: 15, height: 1.45, color: ink),
-        onChanged: (_) => setState(() => reviewed = false),
+        onChanged: (_) => setState(() {
+          if (inbox && busy) _stop();
+          reviewed = false;
+        }),
       ),
       if (suggestion?.question case final question?)
         if (result?.status == 'available' && !draft.text.contains(question))
@@ -899,6 +964,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
                 icon: const Icon(Icons.facebook, size: 19),
                 label: Text(t('Facebook чат', 'Facebook inbox')),
               ),
+              _setupAiButton(),
               for (final examples in [false, true])
                 OutlinedButton.icon(
                   key: ValueKey(examples ? 'social-samples' : 'social-live'),

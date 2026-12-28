@@ -39,6 +39,8 @@ import 'services/loan_pdf_stub.dart'
 import 'services/loan_overview.dart';
 import 'services/local_loan_ai.dart';
 import 'services/social_ai.dart';
+import 'services/ollama_pull.dart';
+import 'services/social_setup.dart';
 import 'services/social_catalog.dart';
 import 'services/social_examples.dart';
 import 'services/social_gguf.dart';
@@ -63,6 +65,7 @@ part 'ui/identity.dart';
 part 'ui/login_page.dart';
 part 'ui/pos_shell.dart';
 part 'ui/social_replies.dart';
+part 'ui/social_setup.dart';
 part 'ui/social_stock.dart';
 part 'ui/messenger_inbox.dart';
 part 'ui/messenger_alerts.dart';

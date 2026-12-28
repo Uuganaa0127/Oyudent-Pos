@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:win32/win32.dart' as win;
 
 class MessengerLink {
@@ -24,7 +24,9 @@ class MessengerLink {
 
 /// Never surface native exceptions or JSON parser messages containing secrets.
 class MessengerVaultException implements Exception {
-  const MessengerVaultException();
+  const MessengerVaultException({this.operation, this.status});
+  final String? operation;
+  final int? status;
 
   @override
   String toString() => 'Messenger credential unavailable.';
@@ -68,16 +70,25 @@ class MessengerVault {
     }
   }
 
-  Future<T> _guard<T>(FutureOr<T> Function() operation) async {
+  Future<T> _guard<T>(String stage, FutureOr<T> Function() operation) async {
     try {
       return await operation();
+    } on PlatformException catch (e) {
+      final value = e.details;
+      throw MessengerVaultException(
+        operation: stage,
+        status:
+            e.code == 'vault' && value is int && value < 0 && value >= -99999
+            ? value
+            : null,
+      );
     } catch (_) {
-      throw const MessengerVaultException();
+      throw MessengerVaultException(operation: stage);
     }
   }
 
   Future<MessengerLink?> read(String account, String branch) =>
-      _guard(() async {
+      _guard('read', () async {
         final target = _target(account, branch);
         final bytes = await _store.read(target);
         if (bytes == null) return null;
@@ -100,7 +111,7 @@ class MessengerVault {
       });
 
   Future<void> save(String account, String branch, MessengerLink link) =>
-      _guard(() async {
+      _guard('save', () async {
         final target = _target(account, branch);
         _validate(link);
         final bytes = utf8.encode(
@@ -120,7 +131,70 @@ class MessengerVault {
       });
 
   Future<void> remove(String account, String branch) =>
-      _guard(() => _store.remove(_target(account, branch)));
+      _guard('remove', () => _store.remove(_target(account, branch)));
+}
+
+/// One sign-in only. No temporary credential is written outside memory.
+/// Both the alert monitor and the inbox use this same instance.
+class MessengerLoginVault extends MessengerVault {
+  MessengerLoginVault(this._persistent, this._account);
+  final MessengerVault _persistent;
+  final String _account;
+  final _session = <String, MessengerLink>{};
+  bool _closed = false;
+
+  void _check(String account, String branch) {
+    if (_closed || account != _account || account.isEmpty || branch.isEmpty) {
+      throw const MessengerVaultException();
+    }
+  }
+
+  bool temporary(String branch) => _session.containsKey(branch);
+
+  @override
+  Future<MessengerLink?> read(String account, String branch) async {
+    _check(account, branch);
+    final link = _session[branch] ?? await _persistent.read(account, branch);
+    _check(account, branch);
+    return link;
+  }
+
+  // This requires an explicit choice on the link dialog. A normal read still
+  // reports a storage failure, never an apparently empty or successful vault.
+  Future<MessengerLink?> forTemporaryLink(String account, String branch) async {
+    try {
+      return await read(account, branch);
+    } on MessengerVaultException {
+      _check(account, branch);
+      return _session[branch];
+    }
+  }
+
+  void saveTemporarily(String account, String branch, MessengerLink link) {
+    _check(account, branch);
+    _validate(link);
+    _session[branch] = link;
+  }
+
+  @override
+  Future<void> save(String account, String branch, MessengerLink link) async {
+    _check(account, branch);
+    await _persistent.save(account, branch, link);
+    _check(account, branch);
+    _session.remove(branch);
+  }
+
+  @override
+  Future<void> remove(String account, String branch) async {
+    _check(account, branch);
+    if (_session.remove(branch) == null)
+      await _persistent.remove(account, branch);
+  }
+
+  void close() {
+    _closed = true;
+    _session.clear();
+  }
 }
 
 /// This channel is registered by the macOS runner. A missing bridge or denied
@@ -130,8 +204,13 @@ class MessengerKeychainCredentials implements MessengerCredentialStore {
   static const _channel = MethodChannel('oyudent/messenger-keychain');
 
   @override
-  Future<Uint8List?> read(String target) =>
-      _channel.invokeMethod<Uint8List>('read', {'target': target});
+  Future<Uint8List?> read(String target) async {
+    final value = await _channel.invokeMethod<Uint8List>('read', {
+      'target': target,
+    });
+    // Engine response buffers can be read-only. Clear only our owned copy.
+    return value == null ? null : Uint8List.fromList(value);
+  }
 
   @override
   Future<void> write(String target, Uint8List bytes) async {

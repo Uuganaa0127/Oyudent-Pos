@@ -19,6 +19,9 @@ class MessengerSession {
   MessengerPage? _page;
   bool _closed = false;
   bool hasSavedLink = false;
+  MessengerLoginVault? get _login =>
+      vault is MessengerLoginVault ? vault as MessengerLoginVault : null;
+  bool get temporary => _login?.temporary(branch) == true;
 
   MessengerPage? get page => _page;
   MessengerApi get api => _active ?? (throw MessengerException('auth'));
@@ -37,28 +40,40 @@ class MessengerSession {
     _check();
     hasSavedLink = saved != null;
     if (saved == null) return null;
-    return _verify(saved.token, expected: saved.pageId);
+    return _verify(saved.token, expected: saved.pageId, sessionOnly: temporary);
   }
 
   Future<MessengerInbox?> connect(
     String token,
-    Future<bool> Function(MessengerPage) confirm,
-  ) async {
+    Future<bool> Function(MessengerPage) confirm, {
+    bool sessionOnly = false,
+  }) async {
     _check();
     final clean = token.trim();
     if (clean.isEmpty ||
         clean.length > 2400 ||
         RegExp(r'[^\x21-\x7e]').hasMatch(clean))
       throw MessengerException('auth');
-    final saved = await vault.read(account, branch);
+    if (sessionOnly && _login == null) throw const MessengerVaultException();
+    final saved = sessionOnly
+        ? await _login!.forTemporaryLink(account, branch)
+        : await vault.read(account, branch);
     _check();
-    return _verify(clean, expected: saved?.pageId, confirm: confirm);
+    return _verify(
+      clean,
+      expected: saved?.pageId ?? _page?.id,
+      confirm: confirm,
+      sessionOnly: sessionOnly,
+    );
   }
 
-  Future<void> _checkOtherBranches(String id) async {
+  Future<void> _checkOtherBranches(String id, bool sessionOnly) async {
     for (final other in branchIds.toSet()..remove(branch)) {
       if (other.isEmpty) continue;
-      if ((await vault.read(account, other))?.pageId == id) {
+      final link = sessionOnly
+          ? await _login!.forTemporaryLink(account, other)
+          : await vault.read(account, other);
+      if (link?.pageId == id) {
         throw MessengerException('otherBranch');
       }
       _check();
@@ -68,6 +83,7 @@ class MessengerSession {
   Future<MessengerInbox?> _verify(
     String token, {
     String? expected,
+    bool sessionOnly = false,
     Future<bool> Function(MessengerPage)? confirm,
   }) async {
     _check();
@@ -79,24 +95,25 @@ class MessengerSession {
       if (expected != null && expected != verified.id)
         throw MessengerException('wrongPage');
       // Do not load the wrong Page's conversations, even for a preview.
-      await _checkOtherBranches(verified.id);
+      await _checkOtherBranches(verified.id, sessionOnly);
       _check();
       if (confirm != null && !await confirm(verified)) return null;
       _check();
       final inbox = await candidate.inbox(verified.id);
       _check();
       if (confirm != null) {
-        await _checkOtherBranches(verified.id);
+        await _checkOtherBranches(verified.id, sessionOnly);
         _check();
-        await vault.save(
-          account,
-          branch,
-          MessengerLink(
-            pageId: verified.id,
-            pageName: verified.name,
-            token: token,
-          ),
+        final link = MessengerLink(
+          pageId: verified.id,
+          pageName: verified.name,
+          token: token,
         );
+        if (sessionOnly) {
+          _login!.saveTemporarily(account, branch, link);
+        } else {
+          await vault.save(account, branch, link);
+        }
         _check();
       }
       hasSavedLink = true;

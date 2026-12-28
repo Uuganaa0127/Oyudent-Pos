@@ -89,7 +89,7 @@ class _Fixture {
   Future<http.Response> _handle(http.Request req) async {
     requests.add(req);
     final page = req.headers['authorization']!.split('-').last;
-    if (req.url.path == '/v26.0/me') {
+    if (req.url.path == '/v27.0/me') {
       return _ok({
         'id': identities[page] ?? page,
         'name': 'Page',

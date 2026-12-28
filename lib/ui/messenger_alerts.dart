@@ -9,6 +9,8 @@ extension _ShellMessenger on _PosShellState {
   void _stopMessenger() {
     _alerts?.close();
     _alerts = null;
+    _loginVault?.close();
+    _loginVault = null;
     _pendingChats.clear();
     _watchStatus.clear();
     _resetSocialPage();
@@ -18,11 +20,16 @@ extension _ShellMessenger on _PosShellState {
     final account = activeDraftUser;
     if (account == null || account.trim().isEmpty) return;
     _alerts?.close();
+    _loginVault?.close();
+    final loginVault = _loginVault = MessengerLoginVault(
+      widget.messengerVault,
+      account,
+    );
     late final MessengerAlerts monitor;
     monitor = MessengerAlerts(
       account: account,
       branchIds: [for (final row in apiBranches) row['id'].toString()],
-      vault: widget.messengerVault,
+      vault: loginVault,
       onStatus: (branch, status) {
         if (!mounted || _alerts != monitor || activeDraftUser != account)
           return;

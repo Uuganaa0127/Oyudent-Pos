@@ -12,6 +12,7 @@ class _PageTokenDialog extends StatefulWidget {
 
 class _PageTokenState extends State<_PageTokenDialog> {
   final token = TextEditingController();
+  bool sessionOnly = false;
   @override
   void dispose() {
     token.clear();
@@ -56,14 +57,31 @@ class _PageTokenState extends State<_PageTokenDialog> {
               ),
               onChanged: (_) => setState(() {}),
             ),
-            const SizedBox(height: 12),
-            Text(
-              t(
-                'Хуудасны нэр, ID-г шалгаж зөвшөөрсний дараа токеныг энэ төхөөрөмж дээр $vault ашиглан хадгална.',
-                'Confirm the Page name and ID. After the inbox check, the token is saved locally in $vault for this user.',
+            CheckboxListTile(
+              key: const ValueKey('messenger-session-only'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                t('Зөвхөн энэ удаа ашиглах', 'Use until sign-out only'),
               ),
-              style: _SocialRepliesState._caption,
+              value: sessionOnly,
+              onChanged: (v) => setState(() => sessionOnly = v == true),
             ),
+            if (sessionOnly)
+              Text(
+                t(
+                  'Токеныг дискэнд хадгалахгүй. Гарах эсвэл POS хаахад түр холболт дуусна.',
+                  'The token stays in memory. This temporary connection ends when you sign out or close POS.',
+                ),
+                style: _SocialRepliesState._caption,
+              )
+            else
+              Text(
+                t(
+                  'Хуудасны нэр, ID-г шалгаж зөвшөөрсний дараа токеныг энэ төхөөрөмж дээр $vault ашиглан хадгална.',
+                  'Confirm the Page name and ID. After the inbox check, the token is saved locally in $vault for this user.',
+                ),
+                style: _SocialRepliesState._caption,
+              ),
           ],
         ),
       ),
@@ -76,7 +94,7 @@ class _PageTokenState extends State<_PageTokenDialog> {
           key: const ValueKey('messenger-verify'),
           onPressed: token.text.trim().isEmpty
               ? null
-              : () => Navigator.pop(context, token.text.trim()),
+              : () => Navigator.pop(context, (token.text.trim(), sessionOnly)),
           child: Text(t('Хуудас шалгах', 'Verify Page')),
         ),
       ],
@@ -146,12 +164,12 @@ extension _PageSetup on _FacebookInboxState {
 
   Future<void> _linkPage() async {
     if (loading || sending) return;
-    final token = await showDialog<String>(
+    final token = await showDialog<(String, bool)>(
       context: context,
       builder: (_) => _PageTokenDialog(editor.warehouse, t),
     );
-    if (!mounted || token == null || token.isEmpty) return;
-    await _readInbox(token: token);
+    if (!mounted || token == null || token.$1.isEmpty) return;
+    await _readInbox(token: token.$1, sessionOnly: token.$2);
   }
 
   Future<void> _forgetPage() async {
@@ -161,10 +179,15 @@ extension _PageSetup on _FacebookInboxState {
       builder: (ctx) => AlertDialog(
         title: Text(t('Холболт салгах уу?', 'Disconnect this Page?')),
         content: Text(
-          t(
-            '${editor.warehouse} салбарын токеныг энэ компьютерээс арилгана. Meta дээрх чат, хуудас хэвээр үлдэнэ.',
-            'Remove the saved token for ${editor.warehouse} on this device. Your Page and conversations remain on Meta.',
-          ),
+          session.temporary
+              ? t(
+                  'Энэ удаагийн түр холболтыг хаана. Өмнө хадгалсан түлхүүр хэвээр үлдэнэ.',
+                  'End this temporary connection? Any previously saved Page key will remain unchanged.',
+                )
+              : t(
+                  '${editor.warehouse} салбарын токеныг энэ компьютерээс арилгана. Meta дээрх чат, хуудас хэвээр үлдэнэ.',
+                  'Remove the saved token for ${editor.warehouse} on this device. Your Page and conversations remain on Meta.',
+                ),
         ),
         actions: [
           TextButton(
