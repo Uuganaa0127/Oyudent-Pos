@@ -30,8 +30,21 @@ class InvoicePayment {
   static bool hasEvidence(Map<String, dynamic> row) =>
       fields.any((key) => row[key] != null);
 
+  // An order header with is_paid=false may already have partial receipts.
+  // Only the register or loan schedule can resolve that flag by itself.
+  static bool hasExplicitPayment(Map<String, dynamic> row) =>
+      row['paid_amount'] != null ||
+      row['balance'] != null ||
+      row['payment_status'] != null ||
+      const {true, 1, '1', 'true'}.contains(row['is_paid']);
+
   // Amounts are in minor units. Shipping, terms and due dates are not receipts.
   static InvoicePayment read(Map<String, dynamic> row, {bool loan = false}) {
+    if (!loan &&
+        (row['is_loan'] == true || row['payment_source'] == 'ledger') &&
+        !hasExplicitPayment(row)) {
+      return unknown;
+    }
     final total = invoiceTotal(row);
     final paid = loanMinorUnits("${row['paid_amount']}");
     final balance = loanMinorUnits("${row['balance']}");

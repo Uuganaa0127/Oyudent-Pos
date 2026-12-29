@@ -34,7 +34,7 @@ extension _LoanReportActions on _PosLoansState {
     selectLedger(companyId: id);
   }
 
-  Future<void> importReport() async {
+  Future<void> importReport([FilePickerResult? supplied]) async {
     if (!widget.available || widget.readError) return;
     try {
       final access = context.findAncestorStateOfType<_PosShellState>()?.access;
@@ -43,14 +43,16 @@ extension _LoanReportActions on _PosLoansState {
           (access?.loans == true || access?.upload == true) &&
           await prepared.exists();
       if (!mounted) return;
-      final picked = await FilePicker.platform.pickFiles(
-        dialogTitle: 'Зээлийн тайлан эсвэл гэрээ сонгох',
-        initialDirectory: hasReview ? prepared.parent.path : null,
-        type: FileType.custom,
-        allowedExtensions: ['docx', 'pdf', 'json'],
-        allowMultiple: true,
-        lockParentWindow: true,
-      );
+      final picked =
+          supplied ??
+          await FilePicker.platform.pickFiles(
+            dialogTitle: 'Зээлийн тайлан эсвэл гэрээ сонгох',
+            initialDirectory: hasReview ? prepared.parent.path : null,
+            type: FileType.custom,
+            allowedExtensions: ['docx', 'xlsx', 'pdf', 'json'],
+            allowMultiple: true,
+            lockParentWindow: true,
+          );
       if (!mounted || picked == null || picked.files.isEmpty) return;
       if (picked.files.every((f) => f.name.toLowerCase().endsWith('.docx'))) {
         if (await _wordImport(
@@ -104,7 +106,7 @@ extension _LoanReportActions on _PosLoansState {
           items.add(
             LoanImportItem(
               file.name,
-              problem: error is FormatException ? error.message : 'Файлыг нээж чадсангүй. Word, тексттэй PDF эсвэл зээлийн JSON тайлан сонгоно уу.',
+              problem: error is FormatException ? error.message : 'Файлыг нээж чадсангүй. Word, Excel, тексттэй PDF эсвэл зээлийн JSON тайлан сонгоно уу.',
             ),
           );
         }
@@ -114,7 +116,12 @@ extension _LoanReportActions on _PosLoansState {
           );
       }
       if (!mounted) return;
-      final directory = items.any((e) => e.loan != null || e.draft != null)
+      final localDocuments = picked.files.any(
+        (f) => RegExp(r'\.(docx|xlsx)$', caseSensitive: false).hasMatch(f.name),
+      );
+      final directory = localDocuments
+          ? LoanCompanyDirectory(widget.companies)
+          : items.any((e) => e.loan != null || e.draft != null)
           ? await loadCompanies()
           : LoanCompanyDirectory([]);
       if (!mounted) return;

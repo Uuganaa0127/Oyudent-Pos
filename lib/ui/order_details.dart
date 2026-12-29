@@ -172,8 +172,11 @@ class _OrderDetails extends StatefulWidget {
     required this.order,
     required this.startEditing,
     required this.branches,
+    this.lookup,
     this.printSummary,
     this.readOnly = false,
+    this.cached = false,
+    this.transferSubmit,
   });
   final OyudentApi api;
   final String id;
@@ -181,7 +184,10 @@ class _OrderDetails extends StatefulWidget {
   final Map<String, dynamic>? printSummary;
   final bool startEditing;
   final bool readOnly;
+  final bool cached;
+  final Future<bool> Function(StockRow payload)? transferSubmit;
   final List<StockRow> branches;
+  final ProductLookup? lookup;
 
   @override
   State<_OrderDetails> createState() => _OrderDetailsState();
@@ -227,6 +233,33 @@ class _OrderDetailsState extends State<_OrderDetails> {
   bool saving = false;
   String? error;
   final form = GlobalKey<FormState>();
+
+  Product productFor(_ReturnLine line) =>
+      widget.lookup?.resolve(
+        line.stock,
+        branchId: order['branch_id']?.toString(),
+      ) ??
+      Product.fromApi(line.stock);
+
+  String describeLine(_ReturnLine line) {
+    final p = productFor(line);
+    final lot = line.fields.lot ?? p.lotNumber;
+    final expiry = line.fields.expiry ?? _lotExpiry(line.stock);
+    return [
+      p.bothNames,
+      _productSummary([
+        p.categoryLabel,
+        line.stock['variant_name'],
+        line.stock['variant_code'],
+      ]),
+      _productSummary([
+        if (lot.isNotEmpty) 'Лот: $lot',
+        if (expiry.isNotEmpty) 'Дуусах: $expiry',
+      ]),
+      p.location(),
+    ].where((s) => s.isNotEmpty).join('\n');
+  }
+
   Future<void> _exportPdf() async {
     setState(() => saving = true);
     try {
@@ -275,6 +308,12 @@ class _OrderDetailsState extends State<_OrderDetails> {
   }
 
   String get status => order['status_code']?.toString() ?? '';
+  bool get editingTransfer =>
+      widget.transferSubmit != null &&
+      const {
+        'ORDER_STATUS_PENDING',
+        'ORDER_STATUS_PROCESSING',
+      }.contains(status);
   double get total {
     var result = _orderNumber(
       order['total_gross'] ?? order['total_amount'] ?? order['total'],
@@ -309,7 +348,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
       setState(() => loadingStock = false);
       final stock = await showDialog<StockRow>(
         context: context,
-        builder: (_) => _SaleStockPicker(stocks),
+        builder: (_) => _SaleStockPicker(stocks, lookup: widget.lookup),
       );
       if (stock == null || !mounted) return;
       final key = _stockLineKey(stock);
@@ -356,7 +395,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
         saving ||
         lines.isEmpty ||
         loadingStock ||
-        status != 'ORDER_STATUS_RETURNED' ||
+        (!editingTransfer && status != 'ORDER_STATUS_RETURNED') ||
         !form.currentState!.validate())
       return;
     setState(() {
@@ -392,10 +431,14 @@ class _OrderDetailsState extends State<_OrderDetails> {
           'netUnitPrice': gross - newTax / qty,
           'tax': newTax,
           'discount': line['discount'] ?? 0,
-          'note': _dispatchNote(draft.savedNote.note, draft.fields),
+          'note': _dispatchNote(
+            draft.savedNote.note,
+            draft.fields,
+            stock: line,
+          ),
         });
       }
-      await widget.api.post('/order/', {
+      final payload = <String, dynamic>{
         'id': widget.id,
         'branchId': order['branch_id'],
         'companyId': order['company_id'],
@@ -413,7 +456,15 @@ class _OrderDetailsState extends State<_OrderDetails> {
         'isLoan': order['is_loan'] ?? false,
         'loanMonths': order['loan_months'] ?? 0,
         'loanStart': order['loan_start'] ?? '',
-      });
+      };
+      if (editingTransfer) {
+        if (!await widget.transferSubmit!(payload)) {
+          if (mounted) setState(() => saving = false);
+          return;
+        }
+      } else {
+        await widget.api.post('/order/', payload);
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted)
@@ -455,7 +506,11 @@ class _OrderDetailsState extends State<_OrderDetails> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
-      '${editing ? 'Буцаагдсан захиалгыг засах' : 'Захиалгын дэлгэрэнгүй'} · ${order['invoice_number'] ?? widget.id}',
+      '${editingTransfer
+          ? 'Шилжүүлэг засах'
+          : editing
+          ? 'Буцаагдсан захиалгыг засах'
+          : 'Захиалгын дэлгэрэнгүй'} · ${order['invoice_number'] ?? widget.id}',
     ),
     content: SizedBox(
       width: 640,
@@ -466,10 +521,15 @@ class _OrderDetailsState extends State<_OrderDetails> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (widget.readOnly)
+              if (widget.cached)
                 const Text(
                   'Офлайн · Хадгалсан хувилбар',
                   style: TextStyle(color: warningInk),
+                )
+              else if (widget.readOnly)
+                const Text(
+                  'Шилжүүлэг хэсгээс удирдана',
+                  style: TextStyle(color: violet),
                 ),
               _DeliveryProgress(status),
               const Divider(height: 24),
@@ -499,7 +559,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
                   child: _InvoiceGrid(
                     headers: const [
                       '№',
-                      'Бараа · Хувилбар',
+                      'Бараа · Ангилал · Лот · Байршил',
                       'Тоо',
                       'Нэгж үнэ',
                       'Нийт дүн',
@@ -511,25 +571,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
                       for (final (i, l) in lines.indexed)
                         [
                           '${i + 1}',
-                          [
-                                l.stock['product_name'] ??
-                                    l.stock['name'] ??
-                                    'Бараа',
-                                l.stock['variant_name'],
-                                l.stock['variant_code'],
-                                l.stock['warehouse_name'],
-                                if ((l.fields.lot ?? _stockLot(l.stock))
-                                    .isNotEmpty)
-                                  'Лот: ${l.fields.lot ?? _stockLot(l.stock)}',
-                                if ((l.fields.expiry ?? _lotExpiry(l.stock))
-                                    .isNotEmpty)
-                                  'Дуусах: ${l.fields.expiry ?? _lotExpiry(l.stock)}',
-                              ]
-                              .where(
-                                (v) =>
-                                    v != null && v.toString().trim().isNotEmpty,
-                              )
-                              .join(' · '),
+                          describeLine(l),
                           _stockText(_orderNumber(l.quantity)),
                           '₮${_receiptMoney(_orderNumber(l.price))}',
                           '₮${_receiptMoney(_orderNumber(l.stock['gross_line_after'] ?? l.stock['gross_line_total'] ?? l.gross))}',
@@ -541,17 +583,15 @@ class _OrderDetailsState extends State<_OrderDetails> {
                 for (var i = 0; i < lines.length; i++) ...[
                   const Divider(height: 24),
                   Text(
-                    (lines[i].stock['product_name'] ??
-                            lines[i].stock['name'] ??
-                            'Бараа')
-                        .toString(),
+                    productFor(lines[i]).bothNames,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   Text(
                     [
                           lines[i].stock['variant_name'],
                           lines[i].stock['variant_code'],
-                          lines[i].stock['warehouse_name'],
+                          productFor(lines[i]).categoryLabel,
+                          productFor(lines[i]).location(),
                         ]
                         .whereType<String>()
                         .where((s) => s.isNotEmpty)
@@ -622,7 +662,8 @@ class _OrderDetailsState extends State<_OrderDetails> {
         onPressed: saving ? null : () => Navigator.pop(context),
         child: Text(editing ? 'Болих' : 'Хаах'),
       ),
-      if (!widget.readOnly && status == 'ORDER_STATUS_RETURNED')
+      if (!widget.readOnly &&
+          (editingTransfer || status == 'ORDER_STATUS_RETURNED'))
         FilledButton(
           onPressed: saving || loadingStock || (editing && lines.isEmpty)
               ? null

@@ -112,6 +112,7 @@ Future<void> withCashier(
         },
         '/product/list' || '/ref-data/PRODUCT_CATEGORY' => [],
         '/order/list' => orders,
+        '/order/item/list' => [],
         '/order/detail/101' => {...orders.first, 'items': []},
         _ => throw StateError(path),
       };

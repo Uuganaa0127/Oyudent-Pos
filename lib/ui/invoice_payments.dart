@@ -44,11 +44,69 @@ class _InvoicePayments {
   File? notesFile;
   LoanRow notes = {};
 
+  void restoreBalances(
+    File file,
+    String account,
+    String branch, {
+    required bool includeLoans,
+  }) {
+    if (!file.existsSync()) return;
+    final data = jsonDecode(file.readAsStringSync());
+    if (data is! Map ||
+        data['account'] != account ||
+        data['branch'] != branch ||
+        data['states'] is! Map) {
+      return;
+    }
+    final states = data['states'] as Map;
+    if (states.isEmpty) return;
+    for (final row in rows) {
+      if (row['branch_id']?.toString() != branch ||
+          row['is_loan'] == true && !includeLoans ||
+          InvoicePayment.hasExplicitPayment(row)) {
+        continue;
+      }
+      final saved = _savedBalance(states[_balanceStamp(row)], row);
+      if (saved != null) server[row] = saved;
+    }
+  }
+
+  // Share the reconciled amounts with Хяналт. Never cache manual notes,
+  // assumed receipts or full debts inferred from an unsettled flag.
+  void saveBalances(File file, String account, String branch) {
+    final states = <String, List<Object?>>{};
+    for (final row in rows) {
+      if (row['branch_id']?.toString() != branch ||
+          InvoicePayment.hasExplicitPayment(row) ||
+          (row['is_loan'] != true &&
+              register?.records(row).isNotEmpty != true)) {
+        continue;
+      }
+      final current = payment(row);
+      if (current.state == PaymentState.unknown || current.remaining == null)
+        continue;
+      states[_balanceStamp(row)] = [current.state.name, current.remaining];
+    }
+    if (states.isEmpty && register == null && !file.existsSync()) return;
+    final day = businessDay();
+    _writeLocal(file, {
+      'account': account,
+      'branch': branch,
+      'day': day,
+      'total': register
+          ?.totals(branch, day)
+          .values
+          .fold<int>(0, (a, b) => a + b),
+      'states': states,
+    });
+  }
+
   Future<void> loadLoans(LoanApi api) async {
     try {
       final payments = paymentsByOrder(await api.orderList());
       for (final row in rows) {
-        if (row['is_loan'] != true) continue;
+        if (row['is_loan'] != true || InvoicePayment.hasExplicitPayment(row))
+          continue;
         final payment = payments[row['id']?.toString()];
         if (payment != null) server[row] = payment;
       }
@@ -74,10 +132,15 @@ class _InvoicePayments {
       (register?.records(row).isEmpty ?? true) &&
       (row['id']?.toString() ?? '').isNotEmpty &&
       row['is_loan'] != true &&
+      row['payment_source'] != 'ledger' &&
       server[row]?.state == PaymentState.unknown &&
       !InvoicePayment.hasEvidence(row);
 
   InvoicePayment payment(LoanRow row) {
+    if (row['payment_source'] == 'ledger' &&
+        InvoicePayment.hasExplicitPayment(row)) {
+      return InvoicePayment.read(row);
+    }
     final recorded = register?.payment(row, shared: shared);
     if (recorded != null) return recorded;
     if (notes.isNotEmpty && canNote(row)) {

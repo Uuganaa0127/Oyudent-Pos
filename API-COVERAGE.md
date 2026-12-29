@@ -2,12 +2,13 @@
 
 The Windows cashier uses `https://api.oyudent.com/admin/api/v1` unless another host is shown.
 
-The POS reads product categories, branch stock, variants and lots for sales. It excludes internal transfers from customer collections. Only Warehouse handles catalogue editing and receiving. POS keeps the lot reference supplied with stock for checkout and reconciliation. It makes no calls to the supplier invoice register.
+The POS reads product categories, branch stock, variants and lots for sales. It excludes internal transfers from customer collections. Only Warehouse handles catalogue editing and receiving. POS keeps the lot reference supplied with stock for checkout and reconciliation. When checking a specific transfer, POS can read the linked stock movements and matching transfer receipt. It does not edit or create supplier invoices.
 
 ## Loans and reports
 
 | Function | Connected routes | Behavior |
 | --- | --- | --- |
+| Зээл → Өнөөдөр төлөх | GET `/loan-tracker/loans`, `/loan-tracker/payments` | Uses open installments in the combined schedule. Accounts with only one read permission use that endpoint, with date filters and partial payment checks. |
 | Зээл → Бүх гэрээ | GET `/loan-tracker/loans`, `/loan-tracker/payments` | Full paginated snapshots are cached by POS account. Initial download and manual sync require both read permissions. Offline restart is an optional Windows Hello feature. |
 | Гэрээ шалгах, Синк хийх, Word → Excel | POST `/loan-tracker/import/preview`, `/loan-tracker/import/commit` | Гэрээ шалгах saves locally. Manual sync sends one verified MNT workbook per agreement, checks live duplicates, commits only the preview token and verifies the resulting record. Word → Excel also permits a manual preview and confirmation. EUR and USD stay local. |
 | Төлөлт | GET `/loan-tracker/payments`, POST `/loan-tracker/payments/mark` | Paged tracker, individual amounts and bulk status changes using row IDs and versions. Local edits queue until manual sync. Original ID, version and receipt must match before posting. An ambiguous response requires verification before another write. |
@@ -19,7 +20,10 @@ The POS reads product categories, branch stock, variants and lots for sales. It 
 | Бүгдийг синк хийх | GET `/order/list`, `/order/detail/:id`, `/order/get-available-stocks`, POST `/order/`, loan tracker endpoints | Confirms selected queued sales by request ID and refreshes orders, inventory and loan schedules. |
 | Өдрийн тайлан | GET `/pos/daily-report` | Server totals for the branch and day. |
 | Зээлээр борлуулах | GET `/company/ref`, POST `/order/` | Eligible buyers only. Saves isLoan, loanMonths and loanStart locally at checkout and sends them on sync. |
-| Захиалгын зээл and Өнөөдөр төлөх | GET `/order-loan/list`, `/order-loan/due-today`, `/order-loan/detail/:id`, `/order-loan/by-order/:orderId` | Lists and schedules for financed orders, separate from imported contracts |
+| Захиалгын зээл and Өнөөдрийн захиалга | GET `/order-loan/list`, `/order-loan/due-today`, `/order-loan/detail/:id`, `/order-loan/by-order/:orderId` | Lists and schedules for financed orders, separate from imported contracts. On the due-today endpoint a successful response with a null data field means the server returned an empty list. |
+| Шилжүүлэг | GET `/order/list`, `/order/internal-transfer/list`, `/order/detail/:id`, `/in-invoice/stock-txn/list`, `/in-invoice/stock-detail/list`, `/in-invoice/list` | Compares outgoing movement and original transfer posting. Physical counts and manual deadlines stay on this PC. |
+| Шилжүүлэг → Засах | POST `/order/`, `/order/change-status`, `/order/:id/ship` | Sending branch only. Changes require confirmation and a fresh order check. The reviewed server ships FIFO and may omit the destination lot. |
+| Хяналт and Зарлага | GET `/order/list`, `/order/item/list`, `/pos/register`, `/order-loan/list` | Uses scoped invoice and payment snapshots. The branch comparison also uses `/order/get-available-stocks`. |
 | Delivered invoices in Зарлага | GET `/order/list`, `/order/detail/:id`, `/order-loan/list`, `/order-loan/by-order/:orderId` | Uses explicit payment data when present. Loan rows match by order ID. Missing or conflicting data needs review. |
 | Order installments | POST `/order-loan/pay`, `/order-loan/schedule/edit` | Record a full payment or edit an unpaid schedule. No automatic payment posting. |
 | Зарлага Excel | GET `/order/detail/:id` | Creates a workbook locally from the order total, item quantities, unit prices, lots and VAT. |
@@ -41,7 +45,7 @@ The POS reads product categories, branch stock, variants and lots for sales. It 
 The reviewed admin screens did not expose a dedicated route for the following functions. Only the backend team can confirm whether additional private routes exist.
 
 - On a server without `/pos/register`: recording payment for an ordinary invoice. The POS register can sync confirmed receipts through a shared network folder. It checks the current order detail before each payment. The register does not post ordinary payments to admin. Legacy notes stay on the original device.
-- Matching an imported agreement to a company and sharing that link or its checkout alert across devices. Local links belong to the signed-in POS account on one computer.
+- Sharing a local draft or its checkout alert across devices. Server contract links use the tracker company endpoint after verification.
 - Importing agreements automatically from Drive, matching bank deposits through an admin endpoint or verifying payment from a due date. Bank statement matching runs on the POS device with manual confirmation.
 - Cross-device cart drafts and shipment retry markers.
 - PDF layout, Excel rendering, printer control and barcode input run on the device. The POS uses server data for lookups and reports.

@@ -86,6 +86,7 @@ class _SaleSnapshot {
   late final _base = _mergeWarehouseStock(
     catalog,
     stock,
+    categories: categories,
     includeCatalogOnly: SalesWarehouse.forBranch(selected) == null,
   );
   late final _positions = <String, int>{

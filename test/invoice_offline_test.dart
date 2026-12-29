@@ -119,7 +119,12 @@ void main() {
         // The online card shows progress for the duration of the dialog.
         await t.pump();
         await t.pump(const Duration(milliseconds: 400));
-        expect(find.textContaining('Composite'), findsOneWidget);
+        // The card also previews the product after opening its details.
+        final productInDialog = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.textContaining('Composite'),
+        );
+        expect(productInDialog, findsOneWidget);
         await t.tap(find.text('Хаах'));
         await t.pumpAndSettle();
         requests.clear();
@@ -130,7 +135,7 @@ void main() {
         expect(find.byTooltip('Хүргэлтийн төлөв солих'), findsNothing);
         await t.tap(find.text('Захиалга харах'));
         await t.pumpAndSettle();
-        expect(find.textContaining('Composite'), findsOneWidget);
+        expect(productInDialog, findsOneWidget);
         expect(find.text('Буцаагдсан захиалгыг засах'), findsNothing);
         await t.tap(find.text('Хаах'));
         await t.pumpAndSettle();

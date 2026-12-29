@@ -116,7 +116,12 @@ enum SalesWarehouse {
     )) {
       for (final ref in (await directory()).where(eligible)) {
         final id =
-            (ref['id'] ?? ref['warehouse_id'] ?? ref['warehouseId'] ?? '')
+            // The Go warehouse/ref/list response exposes the UUID as code.
+            (ref['id'] ??
+                    ref['warehouse_id'] ??
+                    ref['warehouseId'] ??
+                    ref['code'] ??
+                    '')
                 .toString()
                 .trim();
         if (id.isEmpty) continue;

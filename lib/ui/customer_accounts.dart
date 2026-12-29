@@ -304,35 +304,15 @@ class _CustomerAccountsState extends State<_CustomerAccounts> {
           style: TextStyle(color: ink, fontWeight: FontWeight.w700),
         ),
       ),
-      PopupMenuButton<_BuyerSort>(
+      _PosSelect<_BuyerSort>(
         tooltip: 'Эрэмбэлэх',
-        initialValue: sort,
-        onSelected: (value) => setState(() {
+        icon: Icons.sort_rounded,
+        value: sort,
+        options: {for (final o in _BuyerSort.values) o: o.label},
+        onChanged: (value) => setState(() {
           sort = value;
           selected = null;
         }),
-        itemBuilder: (_) => [
-          for (final option in _BuyerSort.values)
-            PopupMenuItem(value: option, child: Text(option.label)),
-        ],
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 11),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.sort_rounded, size: 17, color: green),
-              const SizedBox(width: 5),
-              Text(
-                sort.label,
-                style: const TextStyle(
-                  color: green,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     ],
   );

@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-enum _PosPage { sales, invoices, loans, finance, social }
+enum _PosPage { sales, overview, invoices, transfers, loans, finance, social }
 
 class PosShell extends StatefulWidget {
   final bool verifiedProfile;
@@ -38,6 +38,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   Future<void>? _numberReady;
   bool usingCache = false;
   bool synchronizing = false;
+  PosSyncLog syncLog = const PosSyncLog();
   bool get localSession => widget.offlineGrant != null;
   bool get _offline => localSession || usingCache;
   void _useSavedCatalog() {
@@ -150,6 +151,10 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   }
 
   void _restoreLoans() {
+    final owner = activeDraftUser;
+    syncLog = owner == null
+        ? const PosSyncLog()
+        : PosSyncLog.read(_syncFile(owner), owner);
     loanCompanyFilter = null;
     loanBook = LoanBook([]);
     loanReadError = false;
@@ -170,6 +175,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       final file = loanFile;
       if (file == null) throw const FileSystemException();
       _writeLocal(file, next.toJson());
+      PosBackup.save(file);
       setState(() {
         loanBook = next;
         loanReadError = false;
@@ -591,6 +597,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
     return _mergeWarehouseStock(
       apiCatalog,
       stock,
+      categories: apiCategories,
       includeCatalogOnly: location == null,
     );
   }
@@ -800,6 +807,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         'note': _dispatchNote(
           lineNotes[entry.key] ?? '',
           lineDispatchFields[entry.key],
+          stock: stock,
         ),
       };
     }).toList();
@@ -1063,7 +1071,8 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         ? options.single
         : await showDialog<Product>(
             context: context,
-            builder: (_) => _StockOptions(group: group, query: searchQuery),
+            builder: (_) =>
+                _StockOptions(group: group, query: searchQuery, shell: this),
           );
     if (mounted && product != null) _addToCart(products.indexOf(product));
   }
@@ -1158,11 +1167,24 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                       selected: page == _PosPage.sales,
                       onTap: () => selectPage(_PosPage.sales),
                     ),
+                    if (_hasSales && selectedBranchId != null)
+                      _NavItem(
+                        icon: Icons.dashboard_outlined,
+                        label: _t('Хяналт', 'Overview'),
+                        selected: page == _PosPage.overview,
+                        onTap: () => selectPage(_PosPage.overview),
+                      ),
                     _NavItem(
                       icon: Icons.receipt_long_outlined,
                       label: _t('Зарлага', 'Stock out'),
                       selected: page == _PosPage.invoices,
                       onTap: () => selectPage(_PosPage.invoices),
+                    ),
+                    _NavItem(
+                      icon: Icons.swap_horiz_rounded,
+                      label: _t('Шилжүүлэг', 'Transfers'),
+                      selected: page == _PosPage.transfers,
+                      onTap: () => selectPage(_PosPage.transfers),
                     ),
                     if (!_offline)
                       _NavItem(
@@ -1228,7 +1250,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
             ),
 
             const Divider(color: Color(0x353D6478), height: 1),
-            _syncButton(drawer),
             if (!_offline)
               _NavItem(
                 tint: _financeTint,
@@ -1333,11 +1354,47 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final loanAccount = activeDraftUser;
+    final branch = selectedBranchId;
+    _PosLoans localLoans() => _PosLoans(
+      key: loanView,
+      api: _offline ? _LocalOnlyApi() : _api,
+      accountId: widget.verifiedProfile && activeDraftUser == widget.accountId
+          ? activeDraftUser
+          : null,
+      access: access,
+      server: !_offline && access?.loans == true && access?.payments == true
+          ? LoanApi(_api)
+          : null,
+      products: apiBusy ? const [] : products,
+      settingsFile: activeDraftUser == null
+          ? null
+          : _posFile('loan-settings', [
+              activeDraftUser!,
+            ], directory: widget.draftDirectory),
+      seller: _receiptSeller(currentBranch),
+      book: loanBook,
+      available: activeDraftUser?.isNotEmpty == true,
+      readError: loanReadError,
+      companies: apiCompanies,
+      chooseCompany: _chooseCompany,
+      initialCompany: page == _PosPage.finance
+          ? (cart.isEmpty ? null : selectedApiCompanyId)
+          : loanCompanyFilter,
+      save: (next) =>
+          mounted &&
+          loanAccount != null &&
+          activeDraftUser == loanAccount &&
+          selectedBranchId == branch &&
+          !loanReadError &&
+          _storeLoans(next),
+    );
+    ProductLookup lookup() => _saleIndex.lookup(apiCatalog, branch);
     final compact = MediaQuery.sizeOf(context).width < 1060;
     final lowStock = lowStockProducts;
     return AbsorbPointer(
       absorbing: checkoutBusy || apiBusy,
       child: Scaffold(
+        bottomNavigationBar: _statusBar(),
         drawer: compact
             ? Drawer(
                 width: 236,
@@ -1404,6 +1461,17 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                       ),
                     Expanded(
                       child: switch (page) {
+                        _PosPage.overview => _InsightsPage(
+                          key: ValueKey((
+                            activeDraftUser,
+                            selectedBranchId,
+                            invoiceRevision,
+                            _offline,
+                          )),
+                          load: _shopReport,
+                          offline: _offline,
+                          onStock: _showLowStockDetails,
+                        ),
                         _PosPage.sales => CallbackShortcuts(
                           bindings: {
                             if (!checkoutBusy && printedOrder == null) ...{
@@ -1461,6 +1529,22 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                                   _salesLocation,
                                 ),
                         ),
+                        _PosPage.transfers => BranchTransfersPage(
+                          operatorName: widget.userName,
+                          key: ValueKey((
+                            activeDraftUser,
+                            selectedBranchId,
+                            _offline,
+                            invoiceRevision,
+                          )),
+                          api: _offline ? null : _api,
+                          accountId: activeDraftUser,
+                          branchId: selectedBranchId,
+                          branches: apiBranches,
+                          companies: apiCompanies,
+                          directory: widget.draftDirectory,
+                          mongolian: _mongolian,
+                        ),
                         _PosPage.finance => _FinancePage(
                           key: ValueKey((
                             selectedBranchId,
@@ -1476,6 +1560,12 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                           directory: widget.draftDirectory,
                           tab: financeTab,
                           onCustomer: _sellTo,
+                          lookup: lookup(),
+                          onAgreement:
+                              loanAccount == null || loanReadError || apiBusy
+                              ? null
+                              : () =>
+                                    _newPaymentAgreement(context, localLoans()),
                         ),
                         _PosPage.invoices => ZarlagaInvoicePage(
                           key: ValueKey((
@@ -1484,8 +1574,13 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                             invoiceRevision,
                           )),
                           offline: _offline,
+                          allowSavedLoanBalances:
+                              !loanReadError &&
+                              (!localSession ||
+                                  widget.offlineGrant!.includeLoans),
                           sessionApi: _api,
                           initialHistory: _initialHistory,
+                          lookup: lookup(),
                           localOrders: localOrders,
                           onLocalOpen: _openLocalReceipt,
                           branchId: selectedBranchId,
@@ -1498,41 +1593,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                           key: ValueKey((activeDraftUser, loanCompanyFilter)),
                           access: access,
                           api: _offline ? _LocalOnlyApi() : _api,
-                          local: _PosLoans(
-                            key: loanView,
-                            api: _offline ? _LocalOnlyApi() : _api,
-                            accountId:
-                                widget.verifiedProfile &&
-                                    activeDraftUser == widget.accountId
-                                ? activeDraftUser
-                                : null,
-                            access: access,
-                            server:
-                                !_offline &&
-                                    access?.loans == true &&
-                                    access?.payments == true
-                                ? LoanApi(_api)
-                                : null,
-                            products: apiBusy ? const [] : products,
-                            settingsFile: activeDraftUser == null
-                                ? null
-                                : _posFile('loan-settings', [
-                                    activeDraftUser!,
-                                  ], directory: widget.draftDirectory),
-                            seller: _receiptSeller(currentBranch),
-                            book: loanBook,
-                            available: activeDraftUser?.isNotEmpty == true,
-                            readError: loanReadError,
-                            companies: apiCompanies,
-                            chooseCompany: _chooseCompany,
-                            initialCompany: loanCompanyFilter,
-                            save: (next) =>
-                                mounted &&
-                                loanAccount != null &&
-                                activeDraftUser == loanAccount &&
-                                !loanReadError &&
-                                _storeLoans(next),
-                          ),
+                          local: localLoans(),
                         ),
                       },
                     ),
@@ -1659,10 +1720,16 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                       'Product, code or barcode',
                     ),
                     hintStyle: const TextStyle(color: muted, fontSize: 13),
-                    prefixIcon: const Icon(
-                      Icons.qr_code_scanner_rounded,
-                      color: green,
-                      size: 23,
+                    prefixIcon: Tooltip(
+                      message: _t(
+                        'Монгол, англи нэр, баркод, лот, тавиураар хайна',
+                        'Search by name, barcode, lot or shelf',
+                      ),
+                      child: const Icon(
+                        Icons.qr_code_scanner_rounded,
+                        color: green,
+                        size: 23,
+                      ),
                     ),
                     suffixIcon: searchQuery.isEmpty
                         ? const Column(
@@ -1688,6 +1755,16 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                 ),
               ),
               const SizedBox(width: 8),
+              IconButton.outlined(
+                key: const ValueKey('compare-stock'),
+                tooltip: _t(
+                  'Агуулахын үлдэгдэл харьцуулах',
+                  'Compare warehouse stock',
+                ),
+                icon: const Icon(Icons.compare_arrows_rounded, color: green),
+                onPressed: _hasSales ? _compareWarehouses : null,
+              ),
+              const SizedBox(width: 6),
               IconButton.outlined(
                 onPressed: () => setState(() => _listMode = !_listMode),
                 style: IconButton.styleFrom(
@@ -1767,7 +1844,11 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                           crossAxisCount: columns,
                           mainAxisSpacing: _listMode ? 5 : 10,
                           crossAxisSpacing: 10,
-                          mainAxisExtent: _listMode ? 80 : 196,
+                          mainAxisExtent:
+                              (_listMode ? 142 : 256) +
+                              (MediaQuery.textScalerOf(context).scale(14) - 14)
+                                      .clamp(0, 50) *
+                                  9,
                         ),
                         itemBuilder: (context, i) => _ProductCard(
                           group: visible[i],
@@ -2083,17 +2164,21 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
               selectedBackgroundColor: activeSurface,
               selectedForegroundColor: green,
               textStyle: const TextStyle(
+                fontFamily: 'Segoe UI',
                 fontWeight: FontWeight.w600,
-                fontSize: 12,
+                fontSize: 13,
               ),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(10),
               ),
             ),
             segments: [
               ButtonSegment(
                 value: false,
-                label: Text(_t('Төлбөрийн баримт', 'Receipt')),
+                label: Text(
+                  _t('Төлбөрийн баримт', 'Receipt'),
+                  textAlign: TextAlign.center,
+                ),
               ),
               ButtonSegment(
                 value: true,
@@ -2168,6 +2253,17 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         final stock = product.apiStock;
         return {
           'name': product.name,
+          if (product.englishName.isNotEmpty)
+            'english_name': product.englishName,
+          if (product.mongolianName.isNotEmpty)
+            'product_mn_name': product.mongolianName,
+          if (product.categoryName.isNotEmpty)
+            'category_name': product.categoryName,
+          if (product.warehouseName.isNotEmpty)
+            'warehouse_name': product.warehouseName,
+          if (product.sectionName.isNotEmpty)
+            'section_name': product.sectionName,
+          if (product.shelfLabel.isNotEmpty) 'shelf_label': product.shelfLabel,
           'stockKey': _stockLineKey(stock),
           'stockRowId': _SaleStockCheck.rowId(stock),
           'stockAtSale': product.quantity,

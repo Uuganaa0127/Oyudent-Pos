@@ -83,7 +83,7 @@ class _LoanDashboardState extends State<_LoanDashboard> {
     return Row(
       children: [
         SizedBox.square(
-          dimension: 108,
+          dimension: 114,
           child: CustomPaint(
             painter: _PaymentRing(amounts),
             child: Center(
@@ -93,7 +93,7 @@ class _LoanDashboardState extends State<_LoanDashboard> {
                   Text(
                     data.total.total == 0 ? '—' : '$pct%',
                     style: const TextStyle(
-                      fontSize: 19,
+                      fontSize: 20,
                       fontWeight: FontWeight.w800,
                       color: ink,
                       fontFeatures: _figures,
@@ -148,8 +148,8 @@ class _LoanDashboardState extends State<_LoanDashboard> {
                               child: Text(
                                 _loanLabels[e.$1],
                                 style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
@@ -161,7 +161,7 @@ class _LoanDashboardState extends State<_LoanDashboard> {
                                 child: Text(
                                   _loanMoney(e.$2),
                                   style: const TextStyle(
-                                    fontSize: 14,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.w700,
                                     fontFeatures: _figures,
                                   ),
@@ -216,14 +216,11 @@ class _LoanDashboardState extends State<_LoanDashboard> {
               ),
             ),
             if (years.length > 1)
-              DropdownButton<int>(
+              _PosSelect<int>(
                 value: y,
-                isDense: true,
-                underline: const SizedBox.shrink(),
-                items: [
-                  for (final v in years)
-                    DropdownMenuItem(value: v, child: Text('$v он')),
-                ],
+                icon: Icons.calendar_month_rounded,
+                compact: true,
+                options: {for (final v in years) v: '$v он'},
                 onChanged: (v) => setState(() => year = v),
               )
             else
@@ -259,7 +256,7 @@ class _LoanDashboardState extends State<_LoanDashboard> {
                           children: [
                             Flexible(
                               child: FractionallySizedBox(
-                                widthFactor: .6,
+                                widthFactor: .56,
                                 child: ClipRRect(
                                   borderRadius: const BorderRadius.vertical(
                                     top: Radius.circular(4),
@@ -329,15 +326,26 @@ class _LoanDashboardState extends State<_LoanDashboard> {
     Widget label(String title, String value, Color color) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: const TextStyle(fontSize: 12, color: muted)),
-        const SizedBox(height: 3),
         Text(
-          value,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: color,
-            fontFeatures: _figures,
+          title,
+          style: const TextStyle(
+            fontSize: 12,
+            color: muted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: color,
+              fontFeatures: _figures,
+            ),
           ),
         ),
       ],
@@ -352,33 +360,52 @@ class _LoanDashboardState extends State<_LoanDashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: 30,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              label('Нийт гэрээ', '${data.contracts}', ink),
-              label('Зээлийн нийт дүн', _loanMoney(data.total.total), ink),
-              Tooltip(
-                message: 'Нийт дүнгээс бүртгэсэн төлөлтийг хассан дүн. Тулгах төлөлт багтсан.',
-                child: label(
-                  'Хуваарийн үлдэгдэл',
-                  _loanMoney(data.total.total - data.total.paid),
-                  violet,
+          LayoutBuilder(
+            builder: (_, size) {
+              final numCols = size.maxWidth >= 1040
+                  ? 6
+                  : size.maxWidth >= 520
+                  ? 3
+                  : size.maxWidth >= 310
+                  ? 2
+                  : 1;
+              final cell = (size.maxWidth - (numCols - 1) * 12) / numCols;
+              final entries = <Widget>[
+                label('Нийт гэрээ', '${data.contracts}', ink),
+                label('Зээлийн нийт дүн', _loanMoney(data.total.total), ink),
+                Tooltip(
+                  message: 'Нийт дүнгээс бүртгэсэн төлөлтийг хассан дүн. Тулгах төлөлт багтсан.',
+                  child: label(
+                    'Хуваарийн үлдэгдэл',
+                    _loanMoney(data.total.total - data.total.paid),
+                    violet,
+                  ),
                 ),
-              ),
-              label('Бүрэн төлсөн', '${data.settled} гэрээ', _checkoutGreen),
-              label('Хэтэрсэн дүн', _loanMoney(data.total.overdue), errorInk),
-              label('Ойрын 7 хоногт', _loanMoney(data.week), green),
-            ],
+                label('Бүрэн төлсөн', '${data.settled} гэрээ', _checkoutGreen),
+                label('Хэтэрсэн дүн', _loanMoney(data.total.overdue), errorInk),
+                label('Ойрын 7 хоногт', _loanMoney(data.week), green),
+              ];
+              return Wrap(
+                spacing: 12,
+                runSpacing: 14,
+                children: [
+                  for (final entry in entries)
+                    SizedBox(width: cell, child: entry),
+                ],
+              );
+            },
           ),
-          const Divider(height: 24),
+          const Divider(height: 30),
           LayoutBuilder(
             builder: (_, s) => s.maxWidth >= 694
                 ? Row(
                     children: [
                       Expanded(flex: 11, child: ledger()),
-                      const SizedBox(width: 30),
+                      const SizedBox(
+                        width: 34,
+                        height: 140,
+                        child: VerticalDivider(),
+                      ),
                       Expanded(flex: 10, child: calendar()),
                     ],
                   )
@@ -390,10 +417,10 @@ class _LoanDashboardState extends State<_LoanDashboard> {
                     ],
                   ),
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: 14),
           const Text(
             'Зээлийн дүнд урьдчилгаа орохгүй. Тулгах дүнг төлөөгүйд тооцоогүй.',
-            style: TextStyle(color: muted, fontSize: 11),
+            style: TextStyle(color: muted, fontSize: 12),
           ),
         ],
       ),

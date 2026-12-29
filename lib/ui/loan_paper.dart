@@ -2,13 +2,25 @@ part of '../main.dart';
 
 /// Source clauses remain on the owner's computer. Always preview them before
 /// printing; they are never used to accrue fees or change a customer's balance.
+Future<List<String>> _readLoanClauses() async {
+  try {
+    final file = _loanSidecar('loan-clauses.txt');
+    if (await file.exists() && await file.length() < 32000) {
+      return (await file.readAsLines())
+          .where((s) => s.trim().isNotEmpty)
+          .toList();
+    }
+  } on FileSystemException {
+    // The optional terms file is local to this installation.
+  } on FormatException {
+    // Ignore a malformed sidecar. Never insert undecodable text.
+  }
+  return const [];
+}
+
 Future<void> _printLoanDraft(BuildContext context, LoanDraft draft) async {
   draft.validate();
-  final file = _loanSidecar('loan-clauses.txt');
-  final available = await file.exists() && await file.length() < 32000;
-  final clauses = available
-      ? (await file.readAsLines()).where((s) => s.trim().isNotEmpty).toList()
-      : <String>[];
+  final clauses = await _readLoanClauses();
   if (!context.mounted) return;
   await showDialog<void>(
     context: context,
@@ -314,7 +326,7 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
   start();
   y +=
       text(
-        'ШҮДНИЙ ЭМНЭЛГИЙН ТОНОГ ТӨХӨӨРӨМЖИЙГ\nЗЭЭЛЭЭР ХУДАЛДАХ, ХУДАЛДАН АВАХ ГЭРЭЭ',
+        d.wordTitle.trim().isEmpty ? loanWordTitle : d.wordTitle.trim(),
         side,
         y,
         width,
@@ -327,9 +339,15 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
   await paragraph(
     'Ханган нийлүүлэгч     ${d.seller.isEmpty ? "________________________" : d.seller}',
   );
+  if (d.lenderDirector.isNotEmpty)
+    await paragraph('Зээлдүүлэгчийн захирал     ${d.lenderDirector}');
   await paragraph(
     'Захиалагч     ${d.borrower}      Утас     ${d.phone.isEmpty ? "_______________" : d.phone}',
   );
+  if (d.borrowerRegister.isNotEmpty)
+    await paragraph('Захиалагчийн РД     ${d.borrowerRegister}');
+  if (d.borrowerAddress.isNotEmpty)
+    await paragraph('Захиалагчийн хаяг     ${d.borrowerAddress}');
   if (d.products.isEmpty) {
     await paragraph(
       'Бараа, материал, тоо хэмжээ     ${d.description.isEmpty ? "________________________________" : d.description}',
@@ -356,6 +374,10 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
   await paragraph(
     '${clauses.isEmpty ? "" : "3.1 "}Нийт үнэ  ${_loanMoney(d.total)}    Урьдчилгаа  ${_loanMoney(d.downPayment)}    Үлдэгдэл  ${_loanMoney(d.principal)}',
   );
+  if (d.lenderBank.isNotEmpty || d.lenderAccount.isNotEmpty)
+    await paragraph(
+      'Төлбөр төлөх данс     ${d.lenderBank}  ${d.lenderAccount}',
+    );
   await block(['3.']);
   if (clauses.isNotEmpty) await paragraph('Дөрөв. Хугацаа', title: true);
   await paragraph(

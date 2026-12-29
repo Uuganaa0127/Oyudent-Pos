@@ -31,8 +31,9 @@ Future<List<StockRow>> _saleStock(
 /// Select a sale line from the order's stock. Zero-stock variants can still
 /// be ordered. Each choice preserves its original lot and inventory IDs.
 class _SaleStockPicker extends StatefulWidget {
-  const _SaleStockPicker(this.stocks);
+  const _SaleStockPicker(this.stocks, {this.lookup});
   final List<StockRow> stocks;
+  final ProductLookup? lookup;
   @override
   State<_SaleStockPicker> createState() => _SaleStockPickerState();
 }
@@ -41,7 +42,7 @@ class _SaleStockPickerState extends State<_SaleStockPicker> {
   String query = '', maker = '';
   late final products = widget.stocks
       .where(_hasOrderIds)
-      .map(Product.fromApi)
+      .map((row) => widget.lookup?.forStock(row) ?? Product.fromApi(row))
       .toList();
 
   String normalize(String value) => value
@@ -109,9 +110,13 @@ class _SaleStockPickerState extends State<_SaleStockPicker> {
                         return ListTile(
                           title: Text(group.product.name),
                           subtitle: Text(
-                            group.multiple
-                                ? group.optionsLabel
-                                : _optionDescription(group.product),
+                            _productSummary([
+                              group.product.secondName,
+                              if (group.multiple) group.product.categoryLabel,
+                              group.multiple
+                                  ? group.optionsLabel
+                                  : _optionDescription(group.product),
+                            ]),
                           ),
                           trailing: Text(
                             'Үлдэгдэл: ${_stockText(group.branchQuantity)}',

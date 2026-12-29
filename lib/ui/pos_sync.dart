@@ -80,9 +80,9 @@ extension _PosSync on _PosShellState {
     final count =
         sales +
         loanBook.pending.length +
-        _pendingContracts(loanBook, access).length;
+        loanBook.loans.where((l) => l.serverId == null).length;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 7, 10, 3),
+      padding: const EdgeInsets.fromLTRB(6, 4, 10, 4),
       child: SizedBox(
         width: double.infinity,
         child: FilledButton.icon(
@@ -92,7 +92,7 @@ extension _PosSync on _PosShellState {
             backgroundColor: _mint,
             disabledForegroundColor: _railMuted,
             disabledBackgroundColor: const Color(0xFF20415D),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(9),
             ),
@@ -143,6 +143,11 @@ extension _PosSync on _PosShellState {
         !loanReadError && rights != null && rights.loans && rights.payments;
     final book = loanBook;
     final selected = loanEnabled ? _pendingContracts(book, rights) : <Loan>[];
+    final restricted =
+        book.loans.where((l) => l.serverId == null).length - selected.length;
+    final blockedText =
+        'Гэрээ илгээх эрх дутуу байна. Энэ компьютерт үлдэх гэрээ · $restricted';
+    final conflicts = loanSyncConflicts(book, selected);
     final work = <String, List<StockRow>>{};
     final issues = <String>[];
     for (final branch in apiBranches) {
@@ -187,8 +192,11 @@ extension _PosSync on _PosShellState {
                           '${_refName(b)}  ·  № ${row['body']['invoiceNumber']}  ·  ${row['receipt']['buyer']}  ·  ${_apiMoney(row['body']['total'])}',
                         ),
                 ],
+                if (restricted > 0 && !loanReadError)
+                  Text(blockedText, style: const TextStyle(color: warningInk)),
                 if (loanEnabled &&
-                    (selected.isNotEmpty || book.pending.isNotEmpty)) ...[
+                    (selected.isNotEmpty ||
+                        (rights.mark && book.pending.isNotEmpty))) ...[
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: sendLoans,
@@ -197,8 +205,11 @@ extension _PosSync on _PosShellState {
                       'Гэрээ · ${selected.length}     Төлөлт · ${rights.mark ? book.pending.length : 0}',
                     ),
                   ),
-                  for (final l in selected)
+                  for (final l in selected) ...[
                     Text('${l.name}  ·  ${_loanMoney(l.total)}'),
+                    if (conflicts[l] case final warning?)
+                      Text(warning, style: const TextStyle(color: warningInk)),
+                  ],
                   if (rights.mark)
                     for (final change in book.pending)
                       Text(
@@ -242,6 +253,7 @@ extension _PosSync on _PosShellState {
     var sent = 0, contracts = 0, payments = 0;
     List<StockRow>? downloadedOrders;
     try {
+      _preserveForSync(account, issues);
       try {
         if (sendSales) {
           // Use a fresh global list for cross-branch duplicate checks.
@@ -392,6 +404,11 @@ extension _PosSync on _PosShellState {
         issues.addAll(result.issues);
       }
       if (loanReadError) issues.add('Хадгалсан зээлийн бүртгэлийг шалгана уу.');
+      if (restricted > 0 &&
+          !loanReadError &&
+          loanBook.loans.any((l) => l.serverId == null)) {
+        issues.add('Илгээх эрх дутуу тул зарим гэрээ энэ компьютерт үлдлээ.');
+      }
       if (book.pending.isNotEmpty && (!loanEnabled || !rights.mark))
         issues.add('Зээлийн төлөлт илгээх эрх дутуу байна.');
     } catch (e) {
@@ -414,6 +431,7 @@ extension _PosSync on _PosShellState {
             if (identical(_initialHistory, initial)) _initialHistory = null;
           });
         }
+        _recordSync(account, issues);
         _updateRegister(() {
           apiBusy = false;
           synchronizing = false;
@@ -441,6 +459,12 @@ extension _PosSync on _PosShellState {
               if (pending > 0)
                 Text(
                   'Илгээх борлуулалт $pending',
+                  style: const TextStyle(color: warningInk),
+                ),
+              if (loanBook.loans.any((l) => l.serverId == null) ||
+                  loanBook.pending.isNotEmpty)
+                Text(
+                  'Илгээх гэрээ ${loanBook.loans.where((l) => l.serverId == null).length}  ·  Төлөлт ${loanBook.pending.length}',
                   style: const TextStyle(color: warningInk),
                 ),
               if (issues.isNotEmpty) ...[

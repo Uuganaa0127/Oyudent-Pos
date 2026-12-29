@@ -94,11 +94,12 @@ Future<(int, String)?> _orderTerms(
   );
 }
 
-enum _LoanTab { all, contracts, payments, local, orders, dueToday }
+enum _LoanTab { agenda, all, contracts, payments, local, orders, dueToday }
 
 class _LoanScope extends InheritedWidget {
-  const _LoanScope(this.mode, {required super.child});
+  const _LoanScope(this.mode, {required super.child, this.openOrderDues});
   final _LoanTab mode;
+  final VoidCallback? openOrderDues;
   @override
   bool updateShouldNotify(_LoanScope oldWidget) => oldWidget.mode != mode;
 }
@@ -122,43 +123,67 @@ class _LoanWorkspaceState extends State<_LoanWorkspace> {
   @override
   Widget build(BuildContext context) {
     final rights = widget.access;
-    if (widget.api.token.isEmpty) return widget.local;
+    final online = widget.api.token.isNotEmpty;
     final combined =
         widget.local.server != null &&
         widget.local.available &&
         !widget.local.readError;
     final tabs = {
+      _LoanTab.agenda: 'Өнөөдөр төлөх',
       if (combined) _LoanTab.all: 'Бүх гэрээ',
-      if (rights?.loans == true) _LoanTab.contracts: 'Серверийн гэрээ',
-      if (rights?.payments == true) _LoanTab.payments: 'Төлөлт',
-      _LoanTab.local: 'Энэ компьютер',
-      _LoanTab.orders: 'Захиалгын зээл',
-      _LoanTab.dueToday: 'Өнөөдөр төлөх',
+      if (online && rights?.loans == true)
+        _LoanTab.contracts: 'Серверийн гэрээ',
+      if (online && rights?.payments == true) _LoanTab.payments: 'Төлөлт',
+      _LoanTab.local: online ? 'Энэ компьютер' : 'Бүх гэрээ',
+      if (online) _LoanTab.orders: 'Захиалгын зээл',
+      if (online) _LoanTab.dueToday: 'Өнөөдрийн захиалга',
     };
-    // Checkout links to a buyer in the local ledger. Normal navigation
-    // opens the first tracker view this account can read.
+    // Checkout links retain the buyer filter. Roles without a full ledger
+    // read only their permitted endpoint for today's list.
     final initial = widget.local.initialCompany != null
-        ? _LoanTab.local
-        : tabs.keys.first;
+        ? (combined ? _LoanTab.all : _LoanTab.local)
+        : _LoanTab.agenda;
     final tab = tabs.containsKey(selected) ? selected! : initial;
+    final limitedAgenda =
+        tab == _LoanTab.agenda &&
+        online &&
+        !combined &&
+        (rights?.payments == true || rights?.loans == true);
+    final source = limitedAgenda
+        ? (rights?.payments == true ? _LoanTab.payments : _LoanTab.contracts)
+        : tab;
     return Column(
       children: [
         Container(
           width: double.infinity,
           decoration: const BoxDecoration(
-            color: Color(0xFFF2F0FC),
-            border: Border(bottom: BorderSide(color: Color(0xFFDBD6ED))),
+            color: Colors.white,
+            border: Border(bottom: BorderSide(color: Color(0xFFE2E9F3))),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
           child: Wrap(
-            spacing: 8,
+            spacing: 5,
             runSpacing: 4,
             children: [
               for (final e in tabs.entries)
                 ChoiceChip(
+                  key: ValueKey('loan-tab-${e.key.name}'),
                   showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  backgroundColor: Colors.transparent,
+                  side: BorderSide.none,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 9,
+                  ),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 5),
                   avatar: Icon(
                     switch (e.key) {
+                      _LoanTab.agenda => Icons.event_available_outlined,
                       _LoanTab.all => Icons.folder_copy_outlined,
                       _LoanTab.contracts => Icons.cloud_outlined,
                       _LoanTab.payments => Icons.payments_outlined,
@@ -167,11 +192,17 @@ class _LoanWorkspaceState extends State<_LoanWorkspace> {
                       _LoanTab.local => Icons.computer_outlined,
                     },
                     size: 17,
-                    color: tab == e.key ? Colors.white : violet,
+                    color: tab == e.key
+                        ? const Color(0xFF66E0BF)
+                        : const Color(0xFF64758C),
                   ),
-                  selectedColor: violet,
+                  selectedColor: const Color(0xFF112342),
                   labelStyle: TextStyle(
-                    color: tab == e.key ? Colors.white : ink,
+                    fontFamily: 'Segoe UI',
+                    color: tab == e.key
+                        ? Colors.white
+                        : const Color(0xFF415671),
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                   label: Text(e.value),
@@ -183,13 +214,21 @@ class _LoanWorkspaceState extends State<_LoanWorkspace> {
         ),
         Expanded(
           child:
-              tab == _LoanTab.local ||
+              (tab == _LoanTab.agenda && !limitedAgenda) ||
+                  tab == _LoanTab.local ||
                   tab == _LoanTab.all ||
                   (combined && tab == _LoanTab.contracts)
-              ? _LoanScope(tab, child: widget.local)
+              ? _LoanScope(
+                  tab,
+                  openOrderDues: online
+                      ? () => setState(() => selected = _LoanTab.dueToday)
+                      : null,
+                  child: widget.local,
+                )
               : _ServerLoans(
-                  key: ValueKey(tab),
-                  mode: tab,
+                  key: ValueKey((tab, source)),
+                  mode: source,
+                  agenda: limitedAgenda,
                   api: LoanApi(widget.api),
                   access: rights,
                   wordSource: widget.local,
@@ -207,7 +246,9 @@ class _ServerLoans extends StatefulWidget {
     required this.wordSource,
     required this.api,
     required this.access,
+    this.agenda = false,
   });
+  final bool agenda;
   final _LoanTab mode;
   final _PosLoans wordSource;
   final LoanApi api;
@@ -224,6 +265,8 @@ class _ServerLoansState extends State<_ServerLoans> {
   Timer? debounce;
   LoanRow? summary;
   List<LoanRow> rows = [];
+  DateTime agendaDay = loanToday();
+  bool agendaWarning = false;
   final selected = <LoanRow>{};
   bool get payments => widget.mode == _LoanTab.payments;
   bool get orders =>
@@ -240,6 +283,75 @@ class _ServerLoansState extends State<_ServerLoans> {
     super.dispose();
   }
 
+  // The tracker labels a partly paid installment PARTIAL before checking
+  // DUE_TODAY. For contract-only access, nextDue is the earliest unpaid
+  // date across the entire term and can be earlier than today's installment.
+  // Ask for both open statuses on this date and combine by contract ID.
+  Future<void> _loadAgenda(int revision) async {
+    final today = agendaDay;
+    final date = loanDate(today);
+    final search = query;
+    final open = <String, LoanRow>{};
+    var warning = false;
+    const incomplete = FormatException(
+      'Өнөөдрийн жагсаалт дутуу эсвэл өөрчлөгдсөн байна. Дахин татна уу.',
+    );
+    for (final state
+        in payments ? const ['ALL'] : const ['DUE_TODAY', 'PARTIAL']) {
+      int? count;
+      final seen = <String>{};
+      for (var number = 1; ; number++) {
+        final result = await widget.api.page(
+          payments: payments,
+          number: number,
+          pageSize: 100,
+          q: search,
+          status: state,
+          from: date,
+          to: date,
+        );
+        if (!mounted || revision != epoch) return;
+        final items = loanRows(result['items']);
+        final expected = int.tryParse('${result['total']}');
+        if (expected == null ||
+            (count != null && count != expected) ||
+            (result['page'] != null && '${result['page']}' != '$number') ||
+            (items.isEmpty && expected != 0) ||
+            seen.length + items.length > expected) {
+          throw incomplete;
+        }
+        count = expected;
+        for (final row in items) {
+          final id = row['id']?.toString().trim() ?? '';
+          if (id.isEmpty || !seen.add(id)) throw incomplete;
+          if (payments) {
+            final item = serverInstallment(row);
+            if (item == null || item.due != today) {
+              warning = true;
+              continue;
+            }
+            if (item.open <= 0) continue;
+          } else {
+            final balance = loanMinorUnits('${row['balance']}');
+            final due = parseLoanDate(_day(row['nextDue']));
+            if (balance == null ||
+                balance <= 0 ||
+                due == null ||
+                due.isAfter(today)) {
+              warning = true;
+              continue;
+            }
+          }
+          open[id] = row;
+        }
+        if (seen.length == expected) break;
+      }
+    }
+    rows = open.values.toList();
+    total = rows.length;
+    agendaWarning = warning;
+  }
+
   Future<void> load({bool reset = false}) async {
     final revision = ++epoch;
     debounce?.cancel();
@@ -249,12 +361,21 @@ class _ServerLoansState extends State<_ServerLoans> {
       summary = null;
       selected.clear();
       rows = [];
+      if (widget.agenda) {
+        agendaDay = loanToday();
+        agendaWarning = false;
+        total = 0;
+      }
       if (reset) page = 1;
     });
     try {
+      if (widget.agenda) {
+        await _loadAgenda(revision);
+        return;
+      }
       if (from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0)
         throw const FormatException('Огнооны дарааллыг шалгана уу.');
-      if (!orders && widget.access?.summary == true) {
+      if (!orders && !widget.agenda && widget.access?.summary == true) {
         widget.api.summary().then((v) {
           if (mounted && revision == epoch) setState(() => summary = v);
         }, onError: (Object _) {});
@@ -273,13 +394,32 @@ class _ServerLoansState extends State<_ServerLoans> {
           ? await widget.api.orderList(today: widget.mode == _LoanTab.dueToday)
           : loanRows(result['items']);
       if (!mounted || revision != epoch) return;
-      rows = list;
+      rows = widget.mode == _LoanTab.dueToday
+          ? list.where(_isOpenOrderDue).toList()
+          : list;
       total = orders ? rows.length : _asInt(result?['total']);
     } catch (e) {
       if (mounted && revision == epoch) error = '$e';
     } finally {
       if (mounted && revision == epoch) setState(() => loading = false);
     }
+  }
+
+  // Older order APIs return only company and invoice labels. Keep those
+  // results separate from tracker totals, rejecting known settled rows.
+  bool _isOpenOrderDue(LoanRow r) {
+    final paid = '${r['is_paid']}'.toLowerCase();
+    final status = '${r['status_code']}'.toUpperCase();
+    final amount = loanMinorUnits('${r['amount']}');
+    final received = loanMinorUnits('${r['paid_amount']}') ?? 0;
+    final balance = loanMinorUnits('${r['balance']}');
+    final due = parseLoanDate(_day(r['due_date']));
+    return paid != 'true' &&
+        paid != '1' &&
+        status != 'PAID' &&
+        (amount == null || amount > received) &&
+        balance != 0 &&
+        (due == null || due == loanToday());
   }
 
   Future<void> chart() async {
@@ -316,6 +456,7 @@ class _ServerLoansState extends State<_ServerLoans> {
   }
 
   bool canEdit(String? id) =>
+      !widget.agenda &&
       widget.access?.mark == true &&
       (orders || !widget.wordSource.book.pending.any((p) => p.loanId == id));
 
@@ -371,6 +512,55 @@ class _ServerLoansState extends State<_ServerLoans> {
     final stats = summary;
     return Column(
       children: [
+        if (widget.agenda)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+            decoration: BoxDecoration(
+              color: const Color(0xFF112342),
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.today_outlined, color: Color(0xFF66E0BF)),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        payments
+                            ? 'Өнөөдрийн төлөлт · Сервер'
+                            : 'Өнөөдрийн гэрээ · Сервер',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        payments
+                            ? 'Зөвхөн серверийн төлөлт · Унших горим'
+                            : 'Зөвхөн серверийн гэрээ · Гэрээний нийт үлдэгдэл',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFC4D2E6),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  loanDate(agendaDay),
+                  style: const TextStyle(
+                    color: Color(0xFF66E0BF),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
           child: Wrap(
@@ -401,15 +591,13 @@ class _ServerLoansState extends State<_ServerLoans> {
                   },
                 ),
               ),
-              if (!orders) ...[
-                DropdownButton<String>(
+              if (!orders && !widget.agenda) ...[
+                _PosSelect<String>(
+                  icon: Icons.filter_alt_outlined,
                   value: status,
-                  items: [
-                    for (final e in _loanStatuses.entries)
-                      DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
+                  options: _loanStatuses,
                   onChanged: (v) {
-                    status = v!;
+                    status = v;
                     load(reset: true);
                   },
                 ),
@@ -430,13 +618,13 @@ class _ServerLoansState extends State<_ServerLoans> {
                 onPressed: loading || sending ? null : () => load(),
                 icon: const Icon(Icons.refresh),
               ),
-              if (!orders && widget.access?.payments == true)
+              if (!orders && !widget.agenda && widget.access?.payments == true)
                 TextButton.icon(
                   onPressed: sending ? null : chart,
                   icon: const Icon(Icons.bar_chart_rounded),
                   label: const Text('График'),
                 ),
-              if (widget.mode == _LoanTab.contracts)
+              if (!widget.agenda && widget.mode == _LoanTab.contracts)
                 FilledButton.icon(
                   key: const ValueKey('loan-word-excel'),
                   onPressed: sending || widget.wordSource.readError
@@ -473,6 +661,11 @@ class _ServerLoansState extends State<_ServerLoans> {
             ),
           ),
         if (sending || loading) const LinearProgressIndicator(),
+        if (widget.agenda && agendaWarning)
+          const Text(
+            'Энэ хуудсанд огноо эсвэл үлдэгдэл зөрсөн мөр байна. Бүрэн жагсаалтаас шалгана уу.',
+            style: TextStyle(color: warningInk),
+          ),
         if (payments && widget.wordSource.book.pending.isNotEmpty)
           const Text(
             'Дотоод өөрчлөлттэй гэрээг “Бүх гэрээ” хэсгээс синк хийнэ үү.',
@@ -490,7 +683,20 @@ class _ServerLoansState extends State<_ServerLoans> {
                   child: Text(error!, style: const TextStyle(color: errorInk)),
                 )
               : visible.isEmpty
-              ? Center(child: Text(loading ? 'Уншиж байна…' : 'Илэрц алга'))
+              ? Center(
+                  child: Text(
+                    loading
+                        ? 'Уншиж байна…'
+                        : widget.mode == _LoanTab.dueToday && query.isEmpty
+                        ? 'Өнөөдөр төлөх захиалга алга'
+                        : widget.agenda &&
+                              query.isEmpty &&
+                              total == 0 &&
+                              !agendaWarning
+                        ? 'Серверт өнөөдөр төлөх мөр алга'
+                        : 'Илэрц алга',
+                  ),
+                )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   itemCount: visible.length,
@@ -521,6 +727,9 @@ class _ServerLoansState extends State<_ServerLoans> {
                             : null,
                       );
                     final due = widget.mode == _LoanTab.dueToday;
+                    final installment = due
+                        ? serverInstallment(row, order: true)
+                        : null;
                     final name = orders
                         ? '${row['company_name'] ?? '—'}   ·   ${row['invoice_number'] ?? '—'}'
                         : '${row['name']}';
@@ -532,7 +741,7 @@ class _ServerLoansState extends State<_ServerLoans> {
                         ),
                         subtitle: Text(
                           due
-                              ? '${_day(row['due_date'])}    ${_apiMoney(row['amount'])}   ·   Үлдэгдэл ${_apiMoney(row['balance'])}'
+                              ? '${_day(row['due_date'])}    ${installment == null ? _apiMoney(row['amount']) : _loanMoney(installment.open)}   ·   Үлдэгдэл ${_apiMoney(row['balance'])}'
                               : orders
                               ? 'Нийт ${_apiMoney(row['total_amount'])}   ·   Төлсөн ${_apiMoney(row['paid_amount'])}   ·   Үлдэгдэл ${_apiMoney(row['balance'])}'
                               : 'Эхний үлдсэн төлөлт ${_day(row['nextDue'])}   ·   Хуваарийн үлдэгдэл ${_apiMoney(row['balance'])}   ·   Тулгах ${row['unconfirmed'] ?? 0}   ·   Хэтэрсэн ${row['overdueCount'] ?? 0}',
@@ -549,7 +758,7 @@ class _ServerLoansState extends State<_ServerLoans> {
                   },
                 ),
         ),
-        if (!orders && error == null && !loading)
+        if (!orders && !widget.agenda && error == null && !loading)
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -719,7 +928,7 @@ Future<bool> _editServerPayment(
             (valid == null ||
                 max == null ||
                 (order
-                    ? (valid <= 0 || (!edit && valid < max))
+                    ? (valid <= 0 || (!edit && valid != max))
                     : (valid <= 0 || valid > max)));
         final invalid = invalidAmount || (needsDate && date.isEmpty);
         Future<void> submit() async {
@@ -776,19 +985,17 @@ Future<bool> _editServerPayment(
                       '${first['name'] ?? ''}   ${_day(first[order ? 'due_date' : 'dueDate'])}',
                     ),
                   if (!order)
-                    DropdownButton<String>(
-                      isExpanded: true,
+                    _PosSelect<String>(
+                      icon: Icons.payments_outlined,
+                      expand: true,
                       value: action,
-                      items: [
-                        for (final e in {
-                          'PAID': 'Бүтэн төлсөн',
-                          'UNPAID': 'Төлөөгүй (0 ₮)',
-                          if (single) 'AMOUNT': 'Төлсөн нийт дүн',
-                          'UNCONFIRMED': 'Баталгаажаагүй',
-                        }.entries)
-                          DropdownMenuItem(value: e.key, child: Text(e.value)),
-                      ],
-                      onChanged: busy ? null : (v) => update(() => action = v!),
+                      options: {
+                        'PAID': 'Бүтэн төлсөн',
+                        'UNPAID': 'Төлөөгүй (0 ₮)',
+                        if (single) 'AMOUNT': 'Төлсөн нийт дүн',
+                        'UNCONFIRMED': 'Баталгаажаагүй',
+                      },
+                      onChanged: busy ? null : (v) => update(() => action = v),
                     ),
                   if (action == 'AMOUNT' || order)
                     TextFormField(
@@ -798,7 +1005,11 @@ Future<bool> _editServerPayment(
                         labelText: edit
                             ? 'Хуваарийн дүн'
                             : 'Төлсөн нийт дүн (₮)',
-                        errorText: invalidAmount ? 'Дүнг шалгана уу.' : null,
+                        errorText: invalidAmount
+                            ? order && !edit
+                                  ? 'Хуваарийн дүнтэй яг тэнцүү төлөлт оруулна уу.'
+                                  : 'Дүнг шалгана уу.'
+                            : null,
                       ),
                       onChanged: (v) => update(() => amount = v.trim()),
                     ),
@@ -960,10 +1171,16 @@ Future<LoanRow?> _openLoanDetail(
                           r,
                           order: true,
                           next: next,
-                          edit: r['is_paid'] == true ? null : () => change(r),
-                          markPaid: () => change(r),
                           actions: r['is_paid'] == true
                               ? null
+                              : !canChangeOrderInstallment(r)
+                              ? const Tooltip(
+                                  message: 'Бүртгэлтэй төлөлтийг серверээс шалгана уу.',
+                                  child: Icon(
+                                    Icons.info_outline,
+                                    color: warningInk,
+                                  ),
+                                )
                               : Wrap(
                                   children: [
                                     IconButton(

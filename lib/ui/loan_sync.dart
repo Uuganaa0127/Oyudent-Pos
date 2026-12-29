@@ -31,7 +31,11 @@ extension _LoanManualSync on _PosLoansState {
     if (busy || server == null || rights == null || widget.readError) return;
     final local = book;
     final eligible = unsent;
-    final selected = eligible.toSet();
+    final conflicts = loanSyncConflicts(local, eligible);
+    final selectable = eligible
+        .where((loan) => !conflicts.containsKey(loan))
+        .toSet();
+    final selected = selectable.toSet();
     final queue = local.pending;
     var includePayments = rights.mark && queue.isNotEmpty;
     if (eligible.isNotEmpty || queue.isNotEmpty) {
@@ -52,18 +56,22 @@ extension _LoanManualSync on _PosLoansState {
                   if (eligible.isNotEmpty) ...[
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
-                      value: selected.length == eligible.length,
+                      value:
+                          selected.isNotEmpty &&
+                          selected.length == selectable.length,
                       title: Text(
                         'Дотоод гэрээ (${selected.length}/${eligible.length})',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-                      onChanged: (v) => update(() {
-                        if (v == true) {
-                          selected.addAll(eligible);
-                        } else {
-                          selected.clear();
-                        }
-                      }),
+                      onChanged: selectable.isEmpty
+                          ? null
+                          : (v) => update(() {
+                              if (v == true) {
+                                selected.addAll(selectable);
+                              } else {
+                                selected.clear();
+                              }
+                            }),
                     ),
                     for (final loan in eligible)
                       CheckboxListTile(
@@ -71,15 +79,21 @@ extension _LoanManualSync on _PosLoansState {
                         value: selected.contains(loan),
                         title: Text(loan.name),
                         subtitle: Text(
-                          '${loan.rows.length} төлөлт  ·  ${_loanMoney(loan.total)}',
+                          conflicts[loan] ??
+                              '${loan.rows.length} төлөлт  ·  ${_loanMoney(loan.total)}',
+                          style: conflicts.containsKey(loan)
+                              ? const TextStyle(color: warningInk)
+                              : null,
                         ),
-                        onChanged: (v) => update(() {
-                          if (v == true) {
-                            selected.add(loan);
-                          } else {
-                            selected.remove(loan);
-                          }
-                        }),
+                        onChanged: !selectable.contains(loan)
+                            ? null
+                            : (v) => update(() {
+                                if (v == true) {
+                                  selected.add(loan);
+                                } else {
+                                  selected.remove(loan);
+                                }
+                              }),
                       ),
                   ],
                   if (queue.isNotEmpty) ...[

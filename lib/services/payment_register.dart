@@ -13,9 +13,16 @@ String fingerprint(Object value) =>
 String businessDay() => loanDate(loanToday());
 String orderKey(RecordRow row) =>
     fingerprint([row['branch_id']?.toString(), row['id']?.toString()]);
-String invoiceStamp(RecordRow row) => fingerprint([
+String? _invoiceBuyer(RecordRow row) {
+  final id = row['company_id']?.toString();
+  return id == null || id.trim().isEmpty ? null : id;
+}
+
+// /order/list uses null for a walk-in, while /order/:id returns an empty ID.
+String invoiceStamp(RecordRow row) => _invoiceStamp(row, _invoiceBuyer(row));
+String _invoiceStamp(RecordRow row, String? buyer) => fingerprint([
   orderKey(row),
-  row['company_id']?.toString(),
+  buyer,
   row['invoice_number'],
   invoiceTotal(row),
 ]);
@@ -98,9 +105,20 @@ class RegisterSnapshot {
   int? bankDue(RecordRow row) {
     // A file register cannot see payments the admin system already holds.
     if (!eligibleBankInvoice(row) ||
-        (!server && row['payment_source'] == 'ledger') ||
-        records(row).any((e) => e['stamp'] != invoiceStamp(row)))
+        (!server && row['payment_source'] == 'ledger'))
       return null;
+    final entries = records(row);
+    if (entries.isNotEmpty) {
+      final stamp = invoiceStamp(row);
+      // Preserve existing empty-ID receipts without relaxing named buyers.
+      String? legacy;
+      for (final entry in entries) {
+        if (entry['stamp'] == stamp) continue;
+        if (_invoiceBuyer(row) != null ||
+            entry['stamp'] != (legacy ??= _invoiceStamp(row, '')))
+          return null;
+      }
+    }
     final balance = invoiceTotal(row)! - received(row);
     return balance < 0 ? null : balance;
   }

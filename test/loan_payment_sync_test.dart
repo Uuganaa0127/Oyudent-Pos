@@ -103,6 +103,63 @@ class _Tracker {
 
 void main() {
   testWidgets(
+    'Read-only access leaves local contracts queued and never records a full sync',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1280, 720);
+      addTearDown(t.view.reset);
+      final dir = Directory.systemTemp.createTempSync('pos-restricted-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final tracker = _Tracker();
+      final key = base64Url.encode(utf8.encode(jsonEncode(['cashier'])));
+      final file = File('${dir.path}/loan-tracker/$key.json')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(LoanBook([_loan()])));
+      await http.runWithClient(
+        () async {
+          await t.pumpWidget(
+            MaterialApp(
+              home: PosShell(
+                initialToken: 'fixture',
+                accountId: 'cashier',
+                draftDirectory: dir,
+                loanAccess: LoanAccess({
+                  'perms': [
+                    'GET_API_V1_LOAN_TRACKER_LOANS',
+                    'GET_API_V1_LOAN_TRACKER_PAYMENTS',
+                  ],
+                }),
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(find.text('Гэрээ 1'), findsOneWidget);
+          await t.tap(find.byKey(const ValueKey('sync-all')));
+          await t.pumpAndSettle();
+          expect(find.textContaining('Гэрээ илгээх эрх дутуу'), findsOneWidget);
+          await t.tap(find.byKey(const ValueKey('sync-all-confirm')));
+          await t.pumpAndSettle();
+          expect(find.text('Шалгах зүйл байна'), findsOneWidget);
+          expect(tracker.uploads, isEmpty);
+          expect(
+            LoanBook.restore(file.readAsStringSync()).loans.single.serverId,
+            isNull,
+          );
+          final log = File('${dir.path}/sync-history/$key.json');
+          final saved = jsonDecode(log.readAsStringSync());
+          expect(saved['attempt'], isNotNull);
+          expect(saved['lastSuccess'], isNull);
+          expect(saved['issues'], isNotEmpty);
+        },
+        () => MockClient((r) async {
+          if (r.url.path.endsWith('/branch/ref'))
+            return http.Response('{"data":[{"id":"a","name":"Branch"}]}', 200);
+          return tracker.call(r);
+        }),
+      );
+    },
+  );
+  testWidgets(
     'Bottom sync sends the offline payment once and refreshes the saved book',
     (t) async {
       t.view.devicePixelRatio = 1;

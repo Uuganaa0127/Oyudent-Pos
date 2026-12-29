@@ -127,6 +127,12 @@ void main() {
         await t.tap(find.text('Баримт шалгах'));
         await t.pump();
         await t.pump(const Duration(milliseconds: 400));
+        expect(find.byKey(const ValueKey('shortage-review')), findsOneWidget);
+        expect(
+          find.textContaining('Үлдэгдэл аль хэдийн сөрөг'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Захиалга үлдэгдлээс их'), findsOneWidget);
         await t.tap(find.byKey(const ValueKey('sale-save-offline')));
         for (var n = 0; n < 150 && !file.existsSync(); n++) {
           await t.runAsync(

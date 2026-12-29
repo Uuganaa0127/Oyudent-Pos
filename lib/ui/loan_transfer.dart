@@ -14,6 +14,7 @@ Future<bool?> _editLocalDraft(
   LoanDraft? draft,
   String? company, {
   LoanImportItem? original,
+  ValueChanged<LoanDraft>? onSaved,
 }) {
   return showDialog<bool>(
     context: context,
@@ -22,13 +23,17 @@ Future<bool?> _editLocalDraft(
       draft: draft,
       products: widget.products,
       seller: widget.seller == '—' ? '' : widget.seller,
+      templateBase: widget.settingsFile,
+      api: widget.api,
       companies: widget.companies,
       initialCompany: company,
       chooseCompany: widget.chooseCompany,
       save: (value, confirm) {
         var next = widget.book.saveDraft(value);
         if (original != null) next = widget.retainWord(next, original);
-        return widget.save(confirm ? next.confirmDraft(value.id) : next);
+        final saved = widget.save(confirm ? next.confirmDraft(value.id) : next);
+        if (saved) onSaved?.call(value);
+        return saved;
       },
     ),
   );

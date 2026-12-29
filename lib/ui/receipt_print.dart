@@ -751,6 +751,7 @@ class _ReceiptPreviewState extends State<_ReceiptPreview> {
               ],
             ),
           ),
+          if (widget.checkout) _ShortageReview(widget.doc.lines),
           Expanded(
             child: Semantics(
               label: [

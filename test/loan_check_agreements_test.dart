@@ -103,7 +103,10 @@ class _Picker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
-    expect(allowedExtensions, ['docx', if (!manual) 'json']);
+    expect(allowedExtensions, [
+      'docx',
+      if (!manual) ...['xlsx', 'json'],
+    ]);
     expect(allowMultiple, isTrue);
     return FilePickerResult(files);
   }

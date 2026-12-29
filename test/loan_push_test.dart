@@ -154,6 +154,17 @@ class _Tracker {
 }
 
 void main() {
+  test('Preflight flags duplicated numbers and renamed agreements before network access', () {
+    final a = _loan('A');
+    final sameNumber = Loan('New name № A', a.rows)..serverId = 'server';
+    final b = _loan('B');
+    final renamed = Loan('“Clinic-B” ХХК № C', b.rows);
+    final c = _loan('D');
+    final book = LoanBook([a, sameNumber, b, renamed, c]);
+    final result = loanSyncConflicts(book, [a, b, renamed, c]);
+    expect(result.keys, unorderedEquals([a, b, renamed]));
+    expect(result.values.every((s) => s.contains('ижил гэрээ')), isTrue);
+  });
   test('Push only selected contracts, verify readback, retain local drafts and queued payments', () async {
     final tracker = _Tracker();
     final manual = _loan('A-01', owner: _owner);

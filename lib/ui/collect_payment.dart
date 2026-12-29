@@ -138,33 +138,26 @@ Future<RegisterSnapshot?> _collectPayment(
                     ),
                     if (method == 'bank') ...[
                       if (accounts.isNotEmpty)
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: adding
+                        _PosSelect<String>(
+                          expand: true,
+                          icon: Icons.account_balance_outlined,
+                          tooltip: 'Хүлээн авсан данс',
+                          value: adding
                               ? ''
                               : number.isEmpty
                               ? null
                               : number,
-                          decoration: const InputDecoration(
-                            labelText: 'Хүлээн авсан данс',
-                          ),
-                          items: [
+                          caption: adding || number.isNotEmpty
+                              ? null
+                              : 'Хүлээн авсан данс',
+                          options: {
                             for (final e in accounts.entries)
-                              DropdownMenuItem(
-                                value: e.key,
-                                child: Text(
-                                  '${e.value} · ${e.key}',
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            const DropdownMenuItem(
-                              value: '',
-                              child: Text('+ Данс нэмэх'),
-                            ),
-                          ],
+                              e.key: '${e.value} · ${e.key}',
+                            '': '+ Данс нэмэх',
+                          },
                           onChanged: (v) => update(() {
-                            adding = v == null || v.isEmpty;
-                            number = v ?? '';
+                            adding = v.isEmpty;
+                            number = v;
                             bank = accounts[number] ?? '';
                           }),
                         ),
@@ -276,7 +269,8 @@ Future<RecordRow> _verifiedInvoice(
   final current = <String, dynamic>{...row, ...detail};
   if (detail['id']?.toString() != row['id'].toString() ||
       detail['status_code'] != row['status_code'] ||
-      _destinationBranch(current, branches) != null ||
+      _internalTransfer(row, branches) ||
+      _internalTransfer(current, branches) ||
       (invoiceTotal(detail) != null &&
           invoiceTotal(detail) != invoiceTotal(row)) ||
       invoiceStamp(current) != invoiceStamp(row) ||

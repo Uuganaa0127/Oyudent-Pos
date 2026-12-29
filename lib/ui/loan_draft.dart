@@ -387,6 +387,8 @@ class _LoanDraftEditor extends StatefulWidget {
     required this.draft,
     this.products = const [],
     required this.seller,
+    required this.templateBase,
+    required this.api,
     required this.companies,
     required this.initialCompany,
     required this.chooseCompany,
@@ -396,6 +398,8 @@ class _LoanDraftEditor extends StatefulWidget {
   final LoanDraft? draft;
   final List<Product> products;
   final String seller;
+  final File? templateBase;
+  final OyudentApi api;
   final String? initialCompany;
   final List<Map<String, dynamic>> companies;
   final Future<String?> Function(String?) chooseCompany;
@@ -415,6 +419,12 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       buyer = TextEditingController(),
       phone = TextEditingController(),
       seller = TextEditingController(),
+      director = TextEditingController(),
+      bank = TextEditingController(),
+      account = TextEditingController(),
+      wordTitle = TextEditingController(),
+      register = TextEditingController(),
+      address = TextEditingController(),
       description = TextEditingController(),
       total = TextEditingController(),
       downPayment = TextEditingController(),
@@ -425,6 +435,181 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   LoanDraft? review;
   String? error;
   bool printing = false;
+  static const brands = ['Oyudent', 'Centech'];
+  String? brand, templateStatus;
+
+  String? brandFor(String name) =>
+      switch (SalesWarehouse.forBranch({'name': name})) {
+        SalesWarehouse.oimon => brands.first,
+        SalesWarehouse.riverGarden => brands.last,
+        null => null,
+      };
+
+  // Use a separate account-scoped file for each supplier. Only reusable
+  // supplier fields go into it, never a previous buyer, order or schedule.
+  File? templateFile(String key) => widget.templateBase == null
+      ? null
+      : File('${widget.templateBase!.path}.$key.word.json');
+
+  void selectTemplate(String key) {
+    brand = key;
+    templateStatus = null;
+    seller.text = brandFor(widget.seller) == key ? widget.seller : key;
+    director.clear();
+    bank.clear();
+    account.clear();
+    wordTitle.text = loanWordTitle;
+    final file = templateFile(key);
+    if (file == null) return;
+    try {
+      if (!file.existsSync()) return;
+      final profile = jsonDecode(file.readAsStringSync());
+      if (profile is! Map ||
+          profile['company'] != key ||
+          [
+            'seller',
+            'director',
+            'bank',
+            'account',
+            'title',
+          ].any((k) => profile[k] is! String)) {
+        throw const FormatException();
+      }
+      seller.text = profile['seller'];
+      director.text = profile['director'];
+      bank.text = profile['bank'];
+      account.text = profile['account'];
+      wordTitle.text = profile['title'];
+      templateStatus = '$key загвар';
+    } catch (_) {
+      templateStatus = '$key загварыг уншиж чадсангүй. Мэдээллээ шалгана уу.';
+    }
+  }
+
+  void saveTemplate() {
+    final key = brand;
+    if (key == null) return;
+    final file = templateFile(key);
+    if (file == null) return;
+    final detected = brandFor(seller.text);
+    if (seller.text.trim().isEmpty || (detected != null && detected != key)) {
+      setState(
+        () => templateStatus = '$key загварын худалдагчийн нэрийг шалгана уу.',
+      );
+      return;
+    }
+    try {
+      _writeLocal(file, {
+        'company': key,
+        'seller': seller.text.trim(),
+        'director': director.text.trim(),
+        'bank': bank.text.trim(),
+        'account': account.text.trim(),
+        'title': wordTitle.text.trim(),
+      });
+      setState(
+        () => templateStatus = '$key загварыг энэ компьютерт хадгаллаа.',
+      );
+    } on FileSystemException {
+      setState(() => templateStatus = 'Загварыг хадгалж чадсангүй.');
+    }
+  }
+
+  String get transferDetails =>
+      [bank.text, account.text].where((s) => s.isNotEmpty).join(' · ');
+
+  Widget templateEditor() => ExpansionTile(
+    tilePadding: EdgeInsets.zero,
+    leading: const Icon(Icons.description_outlined),
+    title: Text('Word загвар · ${brand ?? "Сонгох"}'),
+    subtitle: Text(
+      transferDetails.isEmpty
+          ? 'Захирал, банк, данс, гэрээний гарчиг'
+          : transferDetails,
+    ),
+    childrenPadding: const EdgeInsets.only(bottom: 12),
+    children: [
+      Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final key in brands)
+            ChoiceChip(
+              key: ValueKey('word-template-$key'),
+              selected: key == brand,
+              label: Text(key),
+              onSelected: (selected) {
+                if (selected) setState(() => selectTemplate(key));
+              },
+            ),
+          if (brand != null)
+            TextButton(
+              onPressed: () => setState(() => selectTemplate(brand!)),
+              child: const Text('Дахин ачаалах'),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      pair(field(bank, 'Банкны нэр'), field(account, 'Дансны дугаар / IBAN')),
+      const SizedBox(height: 12),
+      field(wordTitle, 'Гэрээний гарчиг', long: true),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(
+        key: const ValueKey('word-template-save'),
+        icon: const Icon(Icons.save_outlined),
+        onPressed: brand == null || widget.templateBase == null
+            ? null
+            : saveTemplate,
+        label: const Text('Word загвар хадгалах'),
+      ),
+      if (templateStatus != null) Text(templateStatus!),
+    ],
+  );
+
+  String buyerRegister(Map? c) => _receiptText([
+    receiptBuyerRegister({'company': c}),
+    c?['company_register_number'],
+    c?['companyRegisterNumber'],
+    c?['registrationNumber'],
+  ]);
+  String buyerAddress(Map? c) => _receiptText([
+    c?['address'],
+    c?['company_address'],
+    c?['companyAddress'],
+    c?['contact_address'],
+    c?['contactAddress'],
+  ]);
+
+  // The reference list may only contain names. Fill gaps in the background
+  // for a selected company. Never replace a staff edit or a reviewed draft.
+  Future<void> fillBuyerDetails() async {
+    final id = companyId;
+    if (widget.api.token.isEmpty ||
+        id == null ||
+        company == null ||
+        [phone, register, address].every((field) => field.text.isNotEmpty))
+      return;
+    final name = buyer.text;
+    final query = Uri(queryParameters: {'no_paginate': '1', 'id[eq]': id})
+        .query;
+    try {
+      final result = await widget.api.get(
+        '/company/list?$query',
+        limit: const Duration(seconds: 6),
+      );
+      if (!mounted || companyId != id || buyer.text != name || review != null)
+        return;
+      final rows = _asMapList(result).where((r) => r['id']?.toString() == id);
+      if (rows.length != 1) return;
+      final detail = rows.single;
+      if (phone.text.isEmpty) phone.text = receiptPhone(detail);
+      if (register.text.isEmpty) register.text = buyerRegister(detail);
+      if (address.text.isEmpty) address.text = buyerAddress(detail);
+    } on Exception {
+      // Offline edits still work with the cached fields.
+    }
+  }
 
   Map<String, dynamic>? get company => widget.companies
       .where((row) => row['id']?.toString() == companyId)
@@ -437,7 +622,19 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     number.text = d?.contractNumber ?? '';
     buyer.text = d?.borrower ?? (company == null ? '' : _refName(company!));
     phone.text = d?.phone ?? receiptPhone(company);
+    register.text = d?.borrowerRegister ?? buyerRegister(company);
+    address.text = d?.borrowerAddress ?? buyerAddress(company);
+    if (d == null) unawaited(fillBuyerDetails());
     seller.text = d?.seller ?? widget.seller;
+    director.text = d?.lenderDirector ?? '';
+    bank.text = d?.lenderBank ?? '';
+    account.text = d?.lenderAccount ?? '';
+    wordTitle.text = d == null || d.wordTitle.isEmpty
+        ? loanWordTitle
+        : d.wordTitle;
+    brand = brandFor(seller.text);
+    // Saved agreements keep their original details if a template changes.
+    if (d == null && brand != null) selectTemplate(brand!);
     description.text = d?.description ?? '';
     total.text = d == null || d.total == 0 ? '' : loanAmountText(d.total);
     downPayment.text = loanAmountText(d?.downPayment ?? 0);
@@ -454,6 +651,12 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       buyer,
       phone,
       seller,
+      director,
+      bank,
+      account,
+      wordTitle,
+      register,
+      address,
       description,
       total,
       downPayment,
@@ -465,6 +668,15 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   }
 
   LoanDraft read() {
+    final detected = brandFor(seller.text);
+    if (detected != null &&
+        brand != null &&
+        detected != brand &&
+        [director, bank, account].any((c) => c.text.trim().isNotEmpty)) {
+      throw FormatException(
+        'Худалдагчид тохирох $detected Word загварыг сонгоно уу.',
+      );
+    }
     final amount = loanMinorUnits(total.text);
     final down = downPayment.text.trim().isEmpty
         ? 0
@@ -483,6 +695,14 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       companyId: companyId,
       phone: phone.text.trim(),
       seller: seller.text.trim(),
+      lenderDirector: director.text.trim(),
+      lenderBank: bank.text.trim(),
+      lenderAccount: account.text.trim(),
+      wordTitle: wordTitle.text.trim() == loanWordTitle
+          ? ''
+          : wordTitle.text.trim(),
+      borrowerRegister: register.text.trim(),
+      borrowerAddress: address.text.trim(),
       description: description.text.trim(),
       products: List.unmodifiable(items),
       agreementDate: signed,
@@ -589,15 +809,20 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   Future<void> link() async {
     final id = await widget.chooseCompany(companyId);
     if (!mounted || id == null) return;
-    final changingBuyer = companyId != null && companyId != id;
+    final changingBuyer = companyId != id;
     setState(() {
       companyId = id;
       if (company != null) {
         buyer.text = _refName(company!);
         final contact = receiptPhone(company);
         if (contact.isNotEmpty || changingBuyer) phone.text = contact;
+        if (buyerRegister(company).isNotEmpty || changingBuyer)
+          register.text = buyerRegister(company);
+        if (buyerAddress(company).isNotEmpty || changingBuyer)
+          address.text = buyerAddress(company);
       }
     });
+    await fillBuyerDetails();
   }
 
   Future<void> editItem([int? index]) async {
@@ -725,7 +950,13 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         field(number, 'Гэрээний дугаар'),
         field(seller, 'Салбар / худалдагч'),
       ),
+      field(director, 'Зээлдүүлэгчийн захирлын нэр (монголоор)'),
+      templateEditor(),
       pair(field(buyer, 'Зээлдэгчийн нэр'), field(phone, 'Холбоо барих утас')),
+      pair(
+        field(register, 'Зээлдэгчийн РД'),
+        field(address, 'Зээлдэгчийн хаяг'),
+      ),
       if (widget.companies.isNotEmpty || companyId != null)
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -855,6 +1086,17 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         ].where((s) => s.isNotEmpty).join('   ·   '),
       ),
       if (items.isNotEmpty) productPanel(editable: false),
+      if (draft.lenderDirector.isNotEmpty)
+        Text('Зээлдүүлэгчийн захирал · ${draft.lenderDirector}'),
+      if (draft.lenderBank.isNotEmpty || draft.lenderAccount.isNotEmpty)
+        Text('Төлбөр төлөх данс · ${draft.lenderBank} ${draft.lenderAccount}'),
+      if (draft.borrowerRegister.isNotEmpty || draft.borrowerAddress.isNotEmpty)
+        Text(
+          [
+            draft.borrowerRegister,
+            draft.borrowerAddress,
+          ].where((v) => v.isNotEmpty).join(' · '),
+        ),
       if (draft.description.isNotEmpty) Text(draft.description),
       Container(
         decoration: BoxDecoration(
@@ -998,6 +1240,8 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                           },
                     child: Text(draft == null ? 'Болих' : 'Засах'),
                   ),
+                  if (draft != null)
+                    _LoanWordButton(draft, isDraft: true, enabled: !printing),
                   if (draft != null)
                     OutlinedButton.icon(
                       onPressed: printing ? null : printDraft,

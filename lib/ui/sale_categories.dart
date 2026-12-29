@@ -7,6 +7,21 @@ class _SaleIndex {
   final List<Product> products;
   final List<StockRow> apiCategories;
   final int lowStockThreshold;
+  ProductLookup? _lookup;
+  List<StockRow>? _catalog;
+  ProductLookup lookup(List<StockRow> catalog, String? branch) {
+    if (!identical(catalog, _catalog) || _lookup?.branchId != branch) {
+      _catalog = catalog;
+      _lookup = null;
+    }
+    return _lookup ??= ProductLookup(
+      products,
+      catalog: catalog,
+      categories: apiCategories,
+      branchId: branch,
+    );
+  }
+
   late final _groups = _ProductGroup.byProduct(products);
   late final lowStock = _groups
       .where((g) => g.branchQuantity <= lowStockThreshold)

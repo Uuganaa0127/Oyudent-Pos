@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'loan_company_match.dart';
 import 'loan_docx.dart';
+import 'loan_excel.dart';
 import 'loan_review.dart';
 import 'loans.dart';
 
@@ -87,8 +88,9 @@ class LoanImportItem {
     return LoanImportItem(
       loan.name,
       loan: loan,
-      borrower: agreement?.borrower ?? loan.name,
+      borrower: agreement?.borrower ?? loan.name.split('№').first.trim(),
       phone: agreement?.phone ?? '',
+      registration: agreement?.borrowerRegister ?? '',
       warnings: loan.checkDates ? ['Хуваарийн огноог нягтална уу.'] : [],
     );
   }
@@ -114,9 +116,22 @@ List<LoanImportItem> parseLoanFile(
       ),
     ];
   }
+  if (ext == 'xlsx') {
+    final tracker = readLoanTracker(file.bytes);
+    return [
+      for (final loan in tracker.loans) LoanImportItem.fromLedger(loan),
+      // Keep foreign and unresolved schedules visible for review without
+      // ever counting their amounts as local MNT receipts.
+      for (final source in tracker.excluded.map((r) => r.first).toSet())
+        LoanImportItem(
+          '$source',
+          problem: 'Тусдаа хуудасны гэрээ. Төгрөгийн тайланд оруулахгүй.',
+        ),
+    ];
+  }
   if (ext != 'json')
     throw const FormatException(
-      'Word (.docx) эсвэл зээлийн JSON тайлан сонгоно уу.',
+      'Word (.docx), зээлийн Excel (.xlsx) эсвэл JSON тайлан сонгоно уу.',
     );
   final raw = utf8.decode(file.bytes);
   final data = jsonDecode(raw);
@@ -156,8 +171,14 @@ List<LoanImportItem> parseLoanFile(
   }
 }
 
-String _key(String text) =>
-    text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+String _key(String text) => text
+    .toLowerCase()
+    .replaceAll(RegExp(r'[\u200B-\u200D\u2060\uFEFF]'), '')
+    .replaceAll(RegExp(r'[\s_]+'), ' ')
+    .trim()
+    .replaceFirst(RegExp(r'\.docx$'), '')
+    .replaceAll(RegExp(r' *№ *'), ' №')
+    .trim();
 
 /// Reject aliases of the same document even after a rename or format change.
 class _LoanIds {
@@ -178,13 +199,24 @@ class _LoanIds {
   }
   bool contains(Loan loan) {
     final d = loan.agreement;
-    return source.contains(_key(loan.source)) ||
+    final name = _key(loan.source);
+    return source.contains(name) ||
+        (name.contains('№') && numbers.contains(name.split('№').last)) ||
         (d != null &&
             (numbers.contains(_key(d.contractNumber)) || ids.contains(d.id)));
   }
 
   void add(Loan loan) {
-    source.add(_key(loan.source));
+    for (final raw in [
+      loan.source,
+      loan.serverSource,
+      loan.serverFile,
+    ].whereType<String>()) {
+      final name = _key(raw);
+      source.add(name);
+      if (name.contains('№')) numbers.add(name.split('№').last);
+    }
+    if (loan.serverNumber != null) numbers.add(_key(loan.serverNumber!));
     final d = loan.agreement;
     if (d != null) {
       ids.add(d.id);

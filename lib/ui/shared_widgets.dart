@@ -115,14 +115,14 @@ class _NavSection extends StatelessWidget {
   final Color tint;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: MediaQuery.sizeOf(context).height < 760
+    padding: MediaQuery.sizeOf(context).height < 860
         ? const EdgeInsets.fromLTRB(18, 6, 16, 3)
-        : const EdgeInsets.fromLTRB(18, 13, 16, 6),
+        : const EdgeInsets.fromLTRB(18, 10, 16, 5),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Divider(height: 1, color: Color(0xFF324664)),
-        SizedBox(height: MediaQuery.sizeOf(context).height < 760 ? 6 : 11),
+        SizedBox(height: MediaQuery.sizeOf(context).height < 860 ? 5 : 8),
         Text(
           label,
           style: TextStyle(
@@ -161,9 +161,10 @@ class _NavItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: SizedBox(
           height: switch (MediaQuery.sizeOf(context).height) {
-            < 690 => 31,
-            < 760 => 35,
-            < 850 => 38,
+            < 700 => 30,
+            < 760 => 32,
+            < 850 => 34,
+            < 940 => 39,
             _ => 46,
           },
           child: Row(

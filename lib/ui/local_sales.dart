@@ -259,9 +259,8 @@ extension _SalesRecovery on _PosShellState {
                         title: Text(p.name),
                         subtitle: Text(
                           [
-                                p.detail,
-                                p.apiStock['color_name'],
-                                p.lotNumber,
+                                p.secondName,
+                                _optionDescription(p),
                                 'Үлдэгдэл: ${p.quantity}',
                               ]
                               .whereType<String>()

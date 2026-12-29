@@ -171,6 +171,33 @@ void main() {
     expect(native.ready, isTrue);
   });
 
+  test('A versioned correction or reversal supersedes the original Excel marker only on live rows', () {
+    final source = <String, dynamic>{
+      'amount': '123.45',
+      'paidAmount': '50.13',
+      'dueDate': '2025-02-01',
+      'note': '$_note\n$_marker',
+      'version': 2,
+      'paidDate': '2025-01-14T00:00:00Z',
+    };
+    final correction = serverInstallment(source)!;
+    expect(correction.paidDate, DateTime.utc(2025, 1, 14));
+    expect(correction.received, 5013);
+    expect(correction.note, _note);
+    expect(serverInstallment({...source, 'version': 1}), isNull);
+    expect(serverInstallment(source, preview: true), isNull);
+    for (final amount in [0, null]) {
+      final cleared = {...source, 'paidDate': null, 'paidAmount': amount};
+      final installment = serverInstallment(cleared)!;
+      expect(installment.received, amount);
+      expect(installment.paidDate, isNull);
+      expect(installment.note, _note);
+      expect(serverInstallment({...source, 'paidAmount': amount}), isNull);
+      expect(serverInstallment({...cleared, 'version': 1}), isNull);
+      expect(serverInstallment(cleared, preview: true), isNull);
+    }
+  });
+
   test(
     'a later native receipt supersedes a stale line only for a live payment',
     () {

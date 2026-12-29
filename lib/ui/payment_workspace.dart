@@ -86,16 +86,7 @@ Future<List<_Dispatch>> _salesDispatches(
             'contact_name': c['contact_name'],
         };
       })
-      .map(
-        (r) => _Dispatch(
-          r,
-          const {
-                'true',
-                '1',
-              }.contains(r['is_internal_transfer']?.toString().toLowerCase()) ||
-              _destinationBranch(r, branches) != null,
-        ),
-      )
+      .map((r) => _Dispatch(r, _internalTransfer(r, branches)))
       .toList();
 }
 
@@ -202,6 +193,8 @@ class _FinancePage extends StatefulWidget {
     required this.directory,
     required this.tab,
     required this.onCustomer,
+    required this.onAgreement,
+    required this.lookup,
   });
   final OyudentApi api;
   final String branch, branchName, actor;
@@ -209,6 +202,8 @@ class _FinancePage extends StatefulWidget {
   final Directory? directory;
   final _FinanceTab tab;
   final void Function(String) onCustomer;
+  final VoidCallback? onAgreement;
+  final ProductLookup lookup;
   @override
   State<_FinancePage> createState() => _FinancePageState();
 }
@@ -905,9 +900,13 @@ class _FinancePageState extends State<_FinancePage> {
         builder: (_) => _OrderDetails(
           api: widget.api,
           branches: widget.branches,
+          lookup: widget.lookup,
           id: id,
           order: data,
           printSummary: item,
+          readOnly:
+              _internalTransfer(item, widget.branches) ||
+              _internalTransfer({...item, ...data}, widget.branches),
           startEditing: false,
         ),
       );
@@ -1304,6 +1303,13 @@ class _FinancePageState extends State<_FinancePage> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (tab == _FinanceTab.receipts)
+              FilledButton.icon(
+                key: const ValueKey('payment-new-agreement'),
+                onPressed: busy ? null : widget.onAgreement,
+                icon: const Icon(Icons.note_add_outlined, size: 18),
+                label: const Text('Шинэ гэрээ'),
+              ),
             if (register is! ServerRegister)
               Tooltip(
                 message: 'Олон касс нэг сүлжээнд төлбөр, өдрийн хаалт, баримтын дугаараа хуваалцана. Нэг компьютерт тохируулах шаардлагагүй.',

@@ -1,5 +1,31 @@
 part of '../main.dart';
 
+extension _ProductText on Product {
+  String get secondName {
+    final seen = {name.trim().toLowerCase()};
+    return [
+      englishName,
+      mongolianName,
+    ].where((s) => s.isNotEmpty && seen.add(s.toLowerCase())).join(' · ');
+  }
+
+  String get bothNames =>
+      [name, if (secondName.isNotEmpty) secondName].join(' · ');
+  String get categoryLabel =>
+      categoryName.isNotEmpty ? categoryName : categoryCode;
+  String location({bool mn = true}) => [
+    warehouseName,
+    if (sectionName.isNotEmpty) '${mn ? "Хэсэг" : "Section"} $sectionName',
+    if (shelfLabel.isNotEmpty) '${mn ? "Тавиур" : "Shelf"} $shelfLabel',
+  ].where((s) => s.isNotEmpty).join(' · ');
+}
+
+String _productSummary(Iterable<Object?> parts) => parts
+    .map((p) => p?.toString().trim() ?? '')
+    .where((s) => s.isNotEmpty)
+    .toSet()
+    .join(' · ');
+
 class _ProductCard extends StatelessWidget {
   final _ProductGroup group;
   Product get product => group.product;
@@ -19,12 +45,30 @@ class _ProductCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = inCart > 0;
+    final shell = context.findAncestorStateOfType<_PosShellState>();
+    final expiry = StockExpiry(shell?._stockClock ?? DateTime.now());
+    final nearest = expiry.nearest(group.lines);
+    final warning = nearest == null
+        ? null
+        : _ExpiryWarning(expiry, nearest, mn: mongolian);
+    final category = product.categoryLabel;
+    final code = product.reference.isNotEmpty
+        ? product.reference
+        : product.barcode;
+    final lots = group.lines
+        .map((p) => p.lotNumber)
+        .where((v) => v.isNotEmpty)
+        .toSet();
+    final locations = group.lines.map((p) => p.location(mn: mongolian)).toSet();
     final detail = group.multiple
         ? group.optionsLabel
-        : [
-            product.reference.isNotEmpty ? product.reference : product.barcode,
-            product.lotNumber,
-          ].where((value) => value.isNotEmpty).join(' · ');
+        : _productSummary(['LOT ${lots.firstOrNull ?? "—"}', code]);
+    final place = locations.length == 1
+        ? locations.first
+        : (mongolian
+              ? '${locations.length} байршил'
+              : '${locations.length} locations');
+    final sub = product.secondName;
     final stockColor = stock <= 0
         ? errorInk
         : stock <= 5
@@ -64,18 +108,64 @@ class _ProductCard extends StatelessWidget {
         fontWeight: FontWeight.w700,
       ),
     );
-    final info = Text(
-      detail.isEmpty ? product.detail : detail,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: muted, fontSize: 11),
-    );
+    Widget line(String value, {Color color = muted, bool bold = false}) =>
+        Tooltip(
+          message: value,
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: color,
+              height: 1.32,
+              fontSize: 11.5,
+              fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        );
+    final metadata = [
+      if (sub.isNotEmpty) line(sub, color: ink),
+      if (category.isNotEmpty) line(category, color: violet, bold: true),
+      if (detail.isNotEmpty) line(detail, bold: true),
+      if (group.multiple && lots.isNotEmpty)
+        line(
+          'LOT ${lots.take(3).join(", ")}${lots.length > 3 ? " +${lots.length - 3}" : ""}',
+        ),
+      if (place.isNotEmpty)
+        Tooltip(
+          message: locations.where((v) => v.isNotEmpty).join('\n'),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.location_on_outlined, size: 13, color: green),
+              const SizedBox(width: 3),
+              Expanded(
+                child: Text(
+                  place,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: listMode ? 1 : 2,
+                  style: const TextStyle(
+                    color: green,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    height: 1.27,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ];
     final media = DecoratedBox(
       decoration: BoxDecoration(
         color: const Color(0xFFF2F6F9),
         borderRadius: BorderRadius.circular(7),
       ),
-      child: _ProductImage(imageUrl: product.imageUrl, radius: 7),
+      child: _ProductImage(
+        imageUrl: StockPhotos.url(product),
+        radius: 7,
+        zoom: true,
+      ),
     );
     final action = Container(
       height: 30,
@@ -130,7 +220,19 @@ class _ProductCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.center,
-                        children: [label, info, stockLabel],
+                        children: [
+                          label,
+                          ...metadata,
+                          Row(
+                            children: [
+                              Flexible(child: stockLabel),
+                              if (warning != null) ...[
+                                const SizedBox(width: 6),
+                                Flexible(child: warning),
+                              ],
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -153,10 +255,20 @@ class _ProductCard extends StatelessWidget {
                         fit: StackFit.expand,
                         children: [
                           media,
+                          if (warning != null)
+                            Positioned(
+                              left: 5,
+                              right: 5,
+                              bottom: 4,
+                              child: Align(
+                                alignment: Alignment.bottomLeft,
+                                child: warning,
+                              ),
+                            ),
                           Positioned(
                             left: 5,
                             top: 5,
-                            right: 5,
+                            right: product.imageUrl == null ? 5 : 30,
                             child: Align(
                               alignment: Alignment.topLeft,
                               child: DecoratedBox(
@@ -182,8 +294,8 @@ class _ProductCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    SizedBox(height: 36, child: label),
-                    info,
+                    label,
+                    ...metadata,
                     const SizedBox(height: 5),
                     Row(
                       children: [
@@ -219,19 +331,20 @@ String _optionDescription(Product p) {
     row['size_name'],
     row['weight'],
     row['unit_name'],
-    row['warehouse_name'],
+    p.categoryLabel,
+    p.location(),
     if (p.barcode.isNotEmpty) p.barcode,
-    if ((row['lot_number'] ?? row['lot_no']) != null)
-      'Лот: ${row['lot_number'] ?? row['lot_no']}',
+    if (p.lotNumber.isNotEmpty) 'Лот: ${p.lotNumber}',
     if (row['expiration_date'] != null)
       'Дуусах: ${_displayApiDate(row['expiration_date'])}',
   ].where((v) => v != null && v.toString().trim().isNotEmpty).join(' · ');
 }
 
 class _StockOptions extends StatefulWidget {
-  const _StockOptions({required this.group, required this.query});
+  const _StockOptions({required this.group, required this.query, this.shell});
   final _ProductGroup group;
   final String query;
+  final _PosShellState? shell;
   @override
   State<_StockOptions> createState() => _StockOptionsState();
 }
@@ -250,8 +363,20 @@ class _StockOptionsState extends State<_StockOptions> {
   Widget build(BuildContext context) {
     final group = widget.group;
     final matches = group.choices(search.text);
+    final shell = widget.shell;
+    final expiry = StockExpiry(shell?._stockClock ?? DateTime.now());
+    final suggested = expiry.suggestions(
+      matches,
+      reserved: {
+        if (shell != null)
+          for (final item in shell.cart.entries)
+            if (item.key >= 0 && item.key < shell.products.length)
+              shell.products[item.key]: item.value,
+      },
+    );
     final options = [
-      ...matches.where((p) => p.quantity > 0),
+      ...suggested,
+      ...matches.where((p) => p.quantity > 0 && !suggested.contains(p)),
       if (!stocked) ...matches.where((p) => p.quantity <= 0),
     ];
     final product = group.product;
@@ -320,7 +445,11 @@ class _StockOptionsState extends State<_StockOptions> {
                           color: panelColor,
                           borderRadius: BorderRadius.circular(9),
                         ),
-                        child: _ProductImage(imageUrl: product.imageUrl),
+                        child: _ProductImage(
+                          imageUrl: StockPhotos.url(product),
+                          shell: shell,
+                          zoom: true,
+                        ),
                       ),
                       const SizedBox(width: 13),
                     ],
@@ -338,6 +467,18 @@ class _StockOptionsState extends State<_StockOptions> {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
+                          if (product.secondName.isNotEmpty ||
+                              product.categoryLabel.isNotEmpty)
+                            Text(
+                              _productSummary([
+                                product.secondName,
+                                product.categoryLabel,
+                              ]),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
                           const SizedBox(height: 3),
                           Text(
                             '${group.optionsLabel}  ·  Нийт ${_stockText(group.branchQuantity)}',
@@ -395,7 +536,7 @@ class _StockOptionsState extends State<_StockOptions> {
                       else ...[
                         const Expanded(
                           flex: 6,
-                          child: Text('Агуулах, лот, хугацаа'),
+                          child: Text('Агуулах · Хэсэг · Тавиур · Лот'),
                         ),
                         const SizedBox(
                           width: 92,
@@ -419,8 +560,13 @@ class _StockOptionsState extends State<_StockOptions> {
                       key: ValueKey((stocked, search.text)),
                       itemCount: options.length,
                       separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, i) =>
-                          _StockChoice(product: options[i], compact: compact),
+                      itemBuilder: (_, i) => _StockChoice(
+                        product: options[i],
+                        compact: compact,
+                        suggested: suggested.contains(options[i]),
+                        expiry: expiry,
+                        shell: shell,
+                      ),
                     ),
             ),
           ],
@@ -433,9 +579,18 @@ class _StockOptionsState extends State<_StockOptions> {
 /// A row always points to exactly one warehouse and one incoming invoice.
 /// Two lots of the same variant stay independently selectable.
 class _StockChoice extends StatelessWidget {
-  const _StockChoice({required this.product, required this.compact});
+  const _StockChoice({
+    required this.product,
+    required this.compact,
+    required this.suggested,
+    required this.expiry,
+    required this.shell,
+  });
   final Product product;
   final bool compact;
+  final bool suggested;
+  final StockExpiry expiry;
+  final _PosShellState? shell;
 
   @override
   Widget build(BuildContext context) {
@@ -465,10 +620,10 @@ class _StockChoice extends StatelessWidget {
         : (row['variant_id'] ?? p.name).toString();
     final location = combine([
       row['branch_name'],
-      row['warehouse_name'] ?? row['warehouse_id'],
+      p.location().isEmpty ? row['warehouse_id'] : p.location(),
     ]);
     final lot = _stockLot(row).trim();
-    final expiry = _lotExpiry(row);
+    final printed = _lotExpiry(row);
     final receipt = row['invoice_number'] ?? _orderInvoiceId(row);
     final available = p.quantity > 0;
     Widget info(String title, String detail, {bool secondary = false}) =>
@@ -493,15 +648,59 @@ class _StockChoice extends StatelessWidget {
             ],
           ],
         );
-    final name = info(label, variant.isEmpty || variant == codes ? '' : codes);
-    final warehouse = info(
-      location.isEmpty ? 'Агуулах тодорхойгүй' : location,
-      combine([
-        if (lot.isNotEmpty) 'Лот: $lot',
-        if (expiry.isNotEmpty) 'Дуусах: $expiry',
-        if (receipt != null && receipt.toString().isNotEmpty) '№ $receipt',
-      ]),
-      secondary: true,
+    final photo = StockPhotos.url(p);
+    final name = Row(
+      children: [
+        if (photo != null) ...[
+          SizedBox.square(
+            dimension: 44,
+            child: _ProductImage(imageUrl: photo, shell: shell, zoom: true),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: info(label, variant.isEmpty || variant == codes ? '' : codes),
+        ),
+      ],
+    );
+    final warehouse = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        info(
+          location.isEmpty ? 'Агуулах тодорхойгүй' : location,
+          combine([
+            'Лот: ${lot.isEmpty ? "—" : lot}',
+            if (p.shelfLabel.isEmpty) 'Тавиур —',
+            if (printed.isNotEmpty) 'Дуусах: $printed',
+            if (receipt != null && receipt.toString().isNotEmpty) '№ $receipt',
+          ]),
+          secondary: true,
+        ),
+        if (suggested || StockExpiry.window(expiry.days(p)) != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (suggested)
+                  const Tooltip(
+                    message: 'Энэ хувилбарын үлдэгдэлтэй, хамгийн түрүүнд хугацаа дуусах лот',
+                    child: Text(
+                      'Эхэлж сонгох · FEFO',
+                      style: TextStyle(
+                        color: _checkoutGreen,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                _ExpiryWarning(expiry, p),
+              ],
+            ),
+          ),
+      ],
     );
     final stock = Container(
       constraints: const BoxConstraints(minWidth: 52, maxWidth: 85),
@@ -608,23 +807,33 @@ class _ProductImage extends StatelessWidget {
     child: Icon(Icons.inventory_2_outlined, color: Color(0xFF97AEBB), size: 29),
   );
   final double radius;
-  const _ProductImage({required this.imageUrl, this.radius = 9});
+  final bool zoom;
+  final _PosShellState? shell;
+  const _ProductImage({
+    required this.imageUrl,
+    this.radius = 9,
+    this.zoom = false,
+    this.shell,
+  });
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(radius),
-    child:
-        imageUrl == null ||
-            context.findAncestorStateOfType<_PosShellState>()?._offline == true
-        ? _placeholder
-        : Image.network(
-            imageUrl!,
-            fit: BoxFit.contain,
-            width: double.infinity,
-            height: double.infinity,
-            errorBuilder: (context, error, stackTrace) => _placeholder,
-          ),
-  );
+  Widget build(BuildContext context) {
+    final url = imageUrl;
+    if (url == null || !PhotoCatalog.allowed(url)) return _placeholder;
+    final host = shell ?? context.findAncestorStateOfType<_PosShellState>();
+    final directory = host?._imageDirectory;
+    final offline = host?._offline ?? false;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: _StockPhotoView(
+        key: ValueKey((url, offline, directory?.path)),
+        url: url,
+        offline: offline,
+        directory: directory,
+        zoom: zoom,
+      ),
+    );
+  }
 }
 
 class _SalePriceDialog extends StatefulWidget {
@@ -786,7 +995,10 @@ class _CartLine extends StatelessWidget {
                 color: deepSpaceMid,
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: _ProductImage(imageUrl: product.imageUrl, radius: 9),
+              child: _ProductImage(
+                imageUrl: StockPhotos.url(product),
+                radius: 9,
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -801,9 +1013,32 @@ class _CartLine extends StatelessWidget {
                       fontSize: 13,
                     ),
                   ),
+                  if (product.secondName.isNotEmpty)
+                    Text(
+                      product.secondName,
+                      style: const TextStyle(color: muted, fontSize: 12),
+                    ),
                   Text(
-                    _receiptVariant(product.apiStock),
+                    _productSummary([
+                      product.categoryLabel,
+                      _receiptVariant(product.apiStock),
+                    ]),
                     style: const TextStyle(color: muted, fontSize: 10),
+                  ),
+                  if (product.locationLabel.isNotEmpty)
+                    Text(
+                      product.location(),
+                      style: const TextStyle(color: green, fontSize: 11),
+                    ),
+                  _ExpiryWarning(
+                    StockExpiry(
+                      context
+                              .findAncestorStateOfType<_PosShellState>()
+                              ?._stockClock ??
+                          DateTime.now(),
+                    ),
+                    product,
+                    printedDate: fields?.expiry,
                   ),
                   const SizedBox(height: 4),
                 ],

@@ -1,5 +1,63 @@
 part of '../main.dart';
 
+// A blank Go string is common when the corresponding field lives only in
+// the catalogue, so null coalescing alone misses useful labels.
+String _productValue(Map row, List<String> keys) {
+  for (final key in keys) {
+    final v = row[key];
+    if (v is! String && v is! num) continue;
+    final text = v.toString().trim();
+    if (text.isNotEmpty) return text;
+  }
+  return '';
+}
+
+String _productCategoryCode(Map row) =>
+    _productValue(row, const ['category_code', 'categoryCode']);
+String _productCategoryName(Map row) =>
+    _productValue(row, const ['category_name', 'categoryName', 'category']);
+String _productLot(Map row) => _productValue(row, const [
+  'lot_number',
+  'lot_no',
+  'batch_number',
+  'lotNumber',
+  'batchNumber',
+  'lot',
+]);
+
+const _englishNames = ['english_name', 'product_en_name', 'en_name', 'name_en'];
+const _mongolianNames = [
+  'product_mn_name',
+  'mn_name',
+  'mnName',
+  'mongolian_name',
+  'name_mn',
+];
+const _warehouses = ['warehouse_name', 'warehouseName', 'warehouse'];
+const _sectionNames = [
+  'section_name',
+  'section_code',
+  'section',
+  'warehouse_section',
+  'sectionName',
+];
+const _shelfLabels = [
+  'shelf_label',
+  'shelfLabel',
+  'shelf_code',
+  'shelf_number',
+  'shelf_name',
+  'location_code',
+  'shelf',
+];
+const _displayNames = [
+  'product_display_name',
+  ..._mongolianNames,
+  'product_name',
+  'name',
+  ..._englishNames,
+];
+
 class Product {
   final String name, detail;
   final String reference, lotNumber, barcode;
@@ -8,6 +66,22 @@ class Product {
   final int price;
   final num quantity;
   final Map<String, dynamic> apiStock;
+
+  String get englishName =>
+      _productValue(apiStock, const [..._englishNames, 'product_name', 'name']);
+  String get mongolianName => _productValue(apiStock, _mongolianNames);
+  String get warehouseName => _productValue(apiStock, _warehouses);
+  String get sectionName => _productValue(apiStock, _sectionNames);
+
+  // The backend aggregates all shelf allocations on the actual stock ID.
+  // Keep the associations, counts and any unassigned remainder intact.
+  String get shelfLabel => _productValue(apiStock, _shelfLabels);
+
+  String get locationLabel => [
+    warehouseName,
+    sectionName,
+    shelfLabel,
+  ].where((s) => s.isNotEmpty).join(' · ');
   // A missing flag leaves the register's VAT selection in control.
   bool get vatExempt {
     final exempt = apiStock['vat_exempt'] ?? apiStock['vatExempt'];
@@ -24,16 +98,12 @@ class Product {
       reference,
       barcode,
       lotNumber,
+      categoryCode,
       categoryName,
-      source['name'],
-      source['product_name'],
-      source['product_display_name'],
-      source['product_mn_name'],
-      source['mn_name'],
-      source['mnName'],
-      source['english_name'],
-      source['en_name'],
-      source['name_en'],
+      for (final key in _displayNames) source[key],
+      warehouseName,
+      sectionName,
+      shelfLabel,
       source['sku'],
       source['code'],
       source['refNumber'],
@@ -73,7 +143,6 @@ class Product {
       source['supplier_code'],
       source['partner_name'],
       source['barcode'],
-      source['warehouse_name'],
       source['invoice_number'],
       source['lot_no'],
       source['batch_number'],
@@ -115,21 +184,12 @@ class Product {
   });
 
   factory Product.fromApi(Map<String, dynamic> stock) {
-    final name =
-        (stock['product_display_name'] ??
-                stock['product_name'] ??
-                stock['product_mn_name'] ??
-                stock['name'] ??
-                stock['mn_name'] ??
-                'Бараа')
-            .toString();
-    final categoryName = (stock['category_name'] ?? stock['category'] ?? '')
-        .toString();
-    final categoryCode = (stock['category_code'] ?? stock['categoryCode'] ?? '')
-        .toString();
+    final name = _productValue(stock, _displayNames);
+    final categoryName = _productCategoryName(stock);
+    final categoryCode = _productCategoryCode(stock);
     final size = (stock['size_name'] ?? '').toString();
     final unit = (stock['unit_name'] ?? '').toString();
-    final warehouse = (stock['warehouse_name'] ?? '').toString();
+    final warehouse = _productValue(stock, _warehouses);
     final detail = [
       categoryName,
       size,
@@ -138,7 +198,7 @@ class Product {
     ].where((part) => part.trim().isNotEmpty).join(' · ');
     final quantity = num.tryParse('${stock['quantity']}') ?? 0;
     return Product(
-      name,
+      name.isEmpty ? 'Бараа' : name,
       detail.isEmpty ? 'Бараа' : detail,
       _asInt(stock['unit_price'] ?? stock['base_unit_price'] ?? stock['price']),
       reference:
@@ -148,13 +208,7 @@ class Product {
             stock['code'],
           ].whereType<String>().where((v) => v.trim().isNotEmpty).firstOrNull ??
           '',
-      lotNumber:
-          (stock['lot_number'] ??
-                  stock['lot_no'] ??
-                  stock['batch_number'] ??
-                  stock['expiration_date'] ??
-                  '')
-              .toString(),
+      lotNumber: _productLot(stock),
       barcode: (stock['barcode'] ?? stock['barCode'] ?? stock['bar_code'] ?? '')
           .toString(),
       quantity: quantity.isFinite ? quantity : 0,
@@ -171,16 +225,11 @@ class Product {
   }
 
   factory Product.fromCatalog(Map<String, dynamic> product) {
-    final name =
-        (product['name'] ??
-                product['mn_name'] ??
-                product['product_display_name'] ??
-                'Бараа')
-            .toString();
-    final categoryName = (product['category_name'] ?? '').toString();
+    final name = _productValue(product, _displayNames);
+    final categoryName = _productCategoryName(product);
     final description = (product['description'] ?? '').toString();
     return Product(
-      name,
+      name.isEmpty ? 'Бараа' : name,
       description.trim().isEmpty
           ? (categoryName.isEmpty ? 'Энэ салбарт үлдэгдэлгүй' : categoryName)
           : description,
@@ -189,7 +238,7 @@ class Product {
       lotNumber: '',
       barcode: (product['barcode'] ?? '').toString(),
       quantity: 0,
-      categoryCode: (product['category_code'] ?? '').toString(),
+      categoryCode: _productCategoryCode(product),
       categoryName: categoryName,
       imageUrl: _productImageUrl(
         product['images'] ??
@@ -397,11 +446,65 @@ String _stockLineKey(Map<String, dynamic> stock) => jsonEncode([
     (stock['lot_number'] ?? stock['lot_no'] ?? '').toString(),
 ]);
 
+Map<String, String> _categoryDirectory(Iterable<StockRow> categories) {
+  final byCode = <String, String>{};
+  for (final c in categories) {
+    final code = _productValue(c, const ['code', 'id']);
+    final name = _productValue(c, const ['name', 'mn_name', 'additional']);
+    if (code.isNotEmpty && name.isNotEmpty) byCode[code] = name;
+  }
+  return byCode;
+}
+
+// StockListItem in the admin API omits category_code from JSON. Resolve the
+// category once by product ID against the catalogue in the same download.
+void _fillCategory(
+  StockRow result,
+  Map<String, String> categories, {
+  StockRow? stock,
+  StockRow? catalog,
+  Product? product,
+}) {
+  final row = stock ?? result;
+  var code = _productCategoryCode(row);
+  var name = _productCategoryName(row);
+  if (catalog != null) {
+    final key = _productCategoryCode(catalog);
+    if (code.isEmpty) code = key;
+    if (name.isEmpty && key == code) name = _productCategoryName(catalog);
+  }
+  if (product != null) {
+    if (code.isEmpty) code = product.categoryCode;
+    if (name.isEmpty && code == product.categoryCode)
+      name = product.categoryName;
+  }
+  if (code.isNotEmpty) result['category_code'] = code;
+  if (name.isEmpty) name = categories[code] ?? '';
+  if (name.isNotEmpty) {
+    result['category_name'] = name;
+  } else if (catalog != null && stock != null) {
+    // A stock-specific code must not inherit an unrelated catalogue label.
+    result.remove('category_name');
+  }
+}
+
+Product _cataloguedStock(
+  StockRow stock,
+  StockRow? catalog,
+  Map<String, String> categories,
+) {
+  final merged = {...?catalog, ...stock};
+  _fillCategory(merged, categories, stock: stock, catalog: catalog);
+  return Product.fromApi(merged);
+}
+
 List<Product> _mergeWarehouseStock(
   List<Map<String, dynamic>> apiCatalog,
   List<Map<String, dynamic>> apiStockRows, {
   bool includeCatalogOnly = true,
+  Iterable<StockRow> categories = const [],
 }) {
+  final directory = _categoryDirectory(categories);
   final catalogById = <String, Map<String, dynamic>>{};
   for (final item in apiCatalog) {
     final id = (item['id'] ?? item['product_id'] ?? '').toString();
@@ -413,14 +516,152 @@ List<Product> _mergeWarehouseStock(
     final productId = (stock['product_id'] ?? stock['id'] ?? '').toString();
     final catalog = catalogById[productId];
     if (productId.isNotEmpty) stockedIds.add(productId);
-    productsWithStock.add(Product.fromApi({...?catalog, ...stock}));
+    productsWithStock.add(_cataloguedStock(stock, catalog, directory));
   }
   if (!includeCatalogOnly) return productsWithStock;
   for (final catalog in apiCatalog) {
     final id = (catalog['id'] ?? catalog['product_id'] ?? '').toString();
     if (id.isEmpty || !stockedIds.contains(id)) {
-      productsWithStock.add(Product.fromCatalog(catalog));
+      final row = {...catalog};
+      _fillCategory(row, directory);
+      productsWithStock.add(Product.fromCatalog(row));
     }
   }
   return productsWithStock;
+}
+
+/// Display metadata for outgoing invoice rows, scoped to the downloaded
+/// register. A historical invoice line's id identifies the line, not a stock.
+/// Never use the available quantity, matching expiry or the only remaining
+/// batch as evidence of which lot was sold.
+class ProductLookup {
+  ProductLookup(
+    Iterable<Product> products, {
+    Iterable<StockRow> catalog = const [],
+    Iterable<StockRow> categories = const [],
+    this.branchId,
+  }) : _categories = _categoryDirectory(categories) {
+    for (final item in catalog) {
+      final id = _productValue(item, const ['id', 'product_id']);
+      if (id.isNotEmpty) _catalog[id] = item;
+    }
+    for (final p in products) {
+      final row = p.apiStock;
+      final id = _productValue(row, const ['product_id', 'productId']);
+      if (id.isEmpty) {
+        if (row['id'] != null && !row.containsKey('variant_id')) {
+          _catalog.putIfAbsent(row['id'].toString(), () => row);
+        }
+        continue;
+      }
+      final branch = _productValue(row, const ['branch_id', 'branchId']);
+      if (branchId != null && branch.isNotEmpty && branch != branchId) continue;
+      (_products[id] ??= []).add(p);
+      final stock = _SaleStockCheck.rowId(row);
+      if (stock != null) _stock[stock] = _stock.containsKey(stock) ? null : p;
+    }
+  }
+
+  final String? branchId;
+  final Map<String, String> _categories;
+  final _catalog = <String, StockRow>{};
+  final _products = <String, List<Product>>{};
+  final _stock = <String, Product?>{};
+
+  /// A new stock download is authoritative, even for an empty shelf or lot.
+  /// Join only the catalogue; do not reintroduce old allocations or prices.
+  Product forStock(StockRow row) {
+    final branch = _productValue(row, const ['branch_id', 'branchId']);
+    if (branchId != null && branch.isNotEmpty && branch != branchId) {
+      return Product.fromApi(row);
+    }
+    final id = _productValue(row, const ['product_id', 'productId']);
+    return _cataloguedStock(row, _catalog[id], _categories);
+  }
+
+  Product resolve(Map row, {String? branchId}) {
+    final result = Map<String, dynamic>.from(row);
+    final lot = _readDispatchNote(row['note']).fields.lot ?? _productLot(row);
+    if (lot.isNotEmpty) result['lot_number'] = lot;
+    final branches = {
+      this.branchId,
+      branchId,
+      _productValue(row, const ['branch_id', 'branchId']),
+    }.whereType<String>().where((b) => b.isNotEmpty).toSet();
+    if (branches.length > 1) return Product.fromApi(result);
+    final branch = branches.firstOrNull;
+    final sid = _productValue(row, const ['stock_id', 'stockRowId', 'stockId']);
+    final selected = _stock[sid];
+    var id = _productValue(row, const ['product_id', 'productId']);
+    if (id.isEmpty && selected != null) {
+      id = _productValue(selected.apiStock, const ['product_id', 'productId']);
+    }
+    final variant = _productValue(row, const [
+      'variant_id',
+      'product_variant_id',
+      'variantId',
+      'productVariantId',
+    ]);
+    final warehouse = _productValue(row, const ['warehouse_id', 'warehouseId']);
+    final source = _productValue(row, const ['in_invoice_id', 'inInvoiceId']);
+    final hasSource =
+        source.isNotEmpty && source != '00000000-0000-0000-0000-000000000000';
+    final candidates = (_products[id] ?? const <Product>[]).where((p) {
+      final owner = _productValue(p.apiStock, const ['branch_id', 'branchId']);
+      return branch == null || owner.isEmpty || branch == owner;
+    });
+
+    final master = _catalog[id];
+    final product = candidates.firstOrNull;
+    final mn = master == null ? '' : _productValue(master, _mongolianNames);
+    final en = master == null
+        ? ''
+        : _productValue(master, const ['name', ..._englishNames]);
+    final name = _productValue(row, const ['product_name', 'name']);
+    final mnName = mn.isEmpty ? product?.mongolianName ?? '' : mn;
+    final enName = en.isEmpty ? product?.englishName ?? '' : en;
+    if (mnName.isNotEmpty && _productValue(row, _mongolianNames).isEmpty) {
+      result['product_mn_name'] = mnName;
+    }
+    if (enName.isNotEmpty && _productValue(row, _englishNames).isEmpty) {
+      result['english_name'] = enName;
+    }
+    // The sales API sends product_name in Mongolian where available.
+    if (name.isNotEmpty &&
+        _productValue(row, const ['product_display_name']).isEmpty) {
+      result['product_display_name'] = name;
+    }
+    _fillCategory(result, _categories, catalog: master, product: product);
+
+    if (sid.isNotEmpty ||
+        (variant.isNotEmpty &&
+            warehouse.isNotEmpty &&
+            (lot.isNotEmpty || hasSource))) {
+      final exact = candidates
+          .where((p) {
+            final stock = p.apiStock;
+            return (sid.isEmpty || identical(p, selected)) &&
+                (warehouse.isEmpty ||
+                    warehouse == stock['warehouse_id']?.toString()) &&
+                (variant.isEmpty ||
+                    variant == stock['variant_id']?.toString()) &&
+                (!hasSource || source == _orderInvoiceId(stock)?.toString()) &&
+                (lot.isEmpty || p.lotNumber == lot);
+          })
+          .take(2)
+          .toList();
+      if (exact.length == 1) {
+        final matched = exact.single;
+        if (lot.isEmpty) result['lot_number'] = matched.lotNumber;
+        if (_productValue(row, _warehouses).isEmpty)
+          result['warehouse_name'] = matched.warehouseName;
+        if (_productValue(row, _shelfLabels).isEmpty &&
+            _productValue(row, _sectionNames).isEmpty) {
+          result['section_name'] = matched.sectionName;
+          result['shelf_label'] = matched.shelfLabel;
+        }
+      }
+    }
+    return Product.fromApi(result);
+  }
 }

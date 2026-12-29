@@ -96,6 +96,7 @@ void main() {
       Future<void> tap(String label) async {
         final item = find.text(label).first;
         await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
         await tester.tap(item);
         await tester.pumpAndSettle();
       }
@@ -126,6 +127,7 @@ void main() {
           await tap('Customer');
           final edit = find.byIcon(Icons.edit_outlined).first;
           await tester.ensureVisible(edit);
+          await tester.pumpAndSettle();
           await tester.tap(edit);
           await tester.pumpAndSettle();
           await tester.enterText(find.byType(TextFormField), '700');
@@ -138,6 +140,7 @@ void main() {
           expect(find.textContaining('1 хоног хэтэрсэн'), findsOneWidget);
           final check = find.byType(Checkbox).first;
           await tester.ensureVisible(check);
+          await tester.pumpAndSettle();
           await tester.tap(check);
           await tester.pumpAndSettle();
           await tap('Хадгалах');

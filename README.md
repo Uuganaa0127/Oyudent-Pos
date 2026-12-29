@@ -10,6 +10,16 @@ Use [Oyudent Warehouse 2](https://github.com/Uuganaa0127/Oyudent-Warehouse-2) fo
 
 ## Sales stock and lots
 
+**Борлуулалт** shows the Mongolian and English names, category and stock location when available. For products with several lots, select a specific stock line to see its lot, warehouse, section and shelf allocations. A printed lot on a new outgoing order is preserved in the line note for later reprints.
+
+Search **Борлуулалт** by Mongolian or English name, barcode, lot or shelf. **Агуулахын үлдэгдэл харьцуулах** shows stock and refresh times at authorized branches. Previously viewed photos can be cached locally. Warnings flag expired stock and 30, 60 and 90 day windows. POS suggests the earliest dated, unexpired lot available for the same branch and variant. The cashier chooses the lot. Missing shelves and lots stay unknown.
+
+**Зарлага** filters invoices by delivery status, invoice date range and payment state. The list loads product lines when you open Зарлага. Search matches product names, lots and shelf labels as well as invoice numbers and customers. The offline view uses the last saved lines for the same account, branch and invoice revision.
+
+**Шилжүүлэг** shows incoming and outgoing branch transfers. Filter by direction and delivery status or search for a product, lot or invoice. Open a shipped transfer to check missing lots against outbound stock history. Ambiguous lots stay blank. At the sending branch, open an eligible pending or preparing transfer online and select **Засах**. Review and confirm edits, preparation, shipment or cancellation. A posted shipment is locked. The reviewed server issues stock in FIFO order, so the suggested or printed lot can differ from the actual shipment. Check the movement history and verify the receiving lot physically when it is missing. If a reply was interrupted, verify the actual stock movements before enabling a retry.
+
+Open **Хүлээн авалт шалгах** to compare physical counts and lots to the shipment. You can check saved transfers and set deadlines offline. Counts, manual deadlines, confirmations and local action history stay on this computer under the cashier's account. Remote history and names depend on what the server supplies. Use Warehouse for stock receipts.
+
 **Орлогын падаан** and **Орлогодох** belong to Warehouse. POS reads the available stock and lot references needed for checkout. Signing in, refreshing stock and syncing sales do not download supplier invoices. Previously saved supplier invoice lists are no longer opened.
 
 The sales screen still shows negative balances. Cashiers can add a shortage to the cart manually. Before sync, the POS checks the selected lot and holds the sale for review if the shortage grows. Barcode scans remain limited to available stock.
@@ -21,10 +31,18 @@ At sign-in, you can search and scan as soon as the branch stock and catalogue ar
 1. Sign in online. **Борлуулалт → Серверээс авах** downloads the current branch stock, product catalogue, customers and outgoing invoice lists. Visit each branch you will use before going offline. Refresh keeps the cart tied to its original warehouse and lot. A price or lot mismatch leaves the current cart intact for review.
 2. For a disconnected shift, select **Офлайн ажиллах** in the profile menu. To reopen after a restart, use the fingerprint button in **Борлуулалт** while online and verify with Windows Hello. Choose **Офлайнаар нээх** at sign-in. Only use a personal Windows profile. Anyone who can verify that profile can open the selected POS data for up to 24 hours. Signing out or freshly signing in clears the register grant. The fingerprint button in **Зээл** also supports a smaller, loan-only grant.
 3. Select **Баримт шалгах**. Either **Хэвлэхгүй хадгалах** or a successful **Хэвлээд хадгалах** saves the sale on this PC and reserves its quantity locally. Saving a preview PDF alone leaves the cart open. **Зарлага** shows queued receipts and the last downloaded server list. For older invoices whose server list has no line items, open the details online once to print them offline.
-4. Before closing the day, sign in online as the same cashier and choose **Бүгдийг синк хийх** at the bottom of the menu. Review sales across branches, confirmed agreements and queued loan receipts. Clear a group to leave it on the device. **Илгээж шинэчлэх** sends the selected changes and downloads the latest server data. A product refresh or restarting the POS never submits sales.
+4. Before closing the day, sign in online as the same cashier and choose **Бүгдийг синк хийх** on the bottom bar. Review sales across branches, confirmed agreements and queued loan receipts. Clear a group to leave it on the device. **Илгээж шинэчлэх** sends the selected changes and downloads the latest server data. A product refresh or restarting the POS never submits sales.
 5. Review failed items in **Зарлага** or **Зээл** before retrying. Each new sale has a stable request ID. Independent offline tills can issue the same number. Conflicts stay on the PC for review. A configured shared numbering folder still needs to be reachable over the local network. Shipping, returns, bank matching, regular invoice collection and closing use their existing online checks.
 
+The bottom bar shows session status, pending sales, agreements and payments, and the time of the last complete sync. Select the bar to see failed items and backup locations. POS preserves recent versions of the sales queue and loan book plus a pre-sync copy. Backups are never submitted automatically. Pending records stay on the device if the cashier lacks upload permission.
+
 In **Зээл → Гэрээ шалгах**, importing a Word agreement preserves the original DOCX under this account on this computer. Use **Эх Word хадгалах** to export those exact bytes and **Эх гэрээ хэвлэх** to open the print dialog or the default document editor. Later payments and edits leave the original unchanged. For an older import, select the same DOCX again to attach the source. Only the schedule goes to the loan tracker.
+
+## Хяналт
+
+The dashboard shows the day's delivered sales, receipts, outstanding balances, overdue agreements, low stock and branch totals. Unresolved payments appear separately. Branch snapshots may have different refresh times. Open **Зээл** to load contract schedules before relying on overdue totals.
+
+Try “Өнөөдөр ямар бараа хамгийн их зарагдсан бэ?” or “GI implant аль агуулахын ямар тавиур дээр байна?” in the question field. It uses Mongolian and English keywords and downloaded records to answer stock, sales and customer questions. The seven-day stock estimate uses the past 30 days of delivered quantities by product and variant, rounded up. Review inventory before ordering. No order is placed automatically.
 
 ## Social replies
 
@@ -106,13 +124,17 @@ The setup EXE in `build/installers` includes the app, Flutter assets, plugins, a
 
 ## Loan contracts
 
+Use **Төлбөр → Шинэ гэрээ** to create an agreement. Select a customer and check the imported buyer details. In **Word загвар** select Oyudent or Centech, enter the lender's director in Mongolian, check the bank and account and choose **Word загвар хадгалах** to reuse the details on this PC. Review the schedule and choose **Word хадгалах**. Unconfirmed exports are marked as drafts. To export a saved agreement again, expand its entry in **Зээл**. The editable Word form includes the director's name in both the approval and signature areas. Review any optional clauses on this computer before including them. Fill in missing bank, address and unit price information before printing. Saving a Word file does not send a payment or sync a loan.
+
+**Зээл → Өнөөдөр төлөх** opens first with today's open installments, including partial payment balances. Check the sync time when using saved data. Use **График** to review totals and monthly payments.
+
 With access to contracts and payments, **Зээл → Бүх гэрээ** combines the [admin tracker](https://admin.oyudent.com/loan-tracker) and this cashier’s local agreements. The first visit downloads the full contracts and payments lists. Later visits open the saved copy, including its last refresh time. **Серверийн гэрээ** and **Энэ компьютер** filter the same view. Choose **Төлөлт** for the live online payment tools.
 
-The POS shows the tracker tabs your account can read. If you have only payment access, **Төлөлт** opens first. Without either permission, the POS opens **Энэ компьютер**. The buyer shortcut opens that customer’s saved agreements.
+The POS shows the tracker tabs your account can read. With permission to read only one tracker list, the first tab shows today's entries from that list. Without tracker access you can use the local ledger. The buyer shortcut opens that customer’s saved agreements.
 
 ### Import Word agreements
 
-**Гэрээ шалгах** accepts one review JSON or multiple Word `.docx` files. JSON opens the review inbox. Word creates verified Excel schedules offline. Clean MNT agreements are stored on this PC. Repeated documents and conflicting versions are flagged. Review the results or select **Excel хадгалах** to save a combined copy. **Синк хийх** lets you select which agreements and queued receipts to send. Each new Word agreement gets its own workbook and a server duplicate check.
+**Гэрээ шалгах** accepts a review JSON, tracker Excel workbooks (.xlsx) or Word agreements (.docx). Select one format per batch. JSON opens the review inbox. Word creates verified Excel schedules offline. Clean MNT agreements are stored on this PC. Repeated documents and conflicting versions are flagged. Review the results or select **Excel хадгалах** to save a combined copy. **Синк хийх** lets you select which agreements and queued receipts to send. Each new Word agreement gets its own workbook and a server duplicate check.
 
 EUR and USD schedules stay on this PC under **Тусдаа** with their original amounts, payment cells and literal dates. They are excluded from MNT totals and sync. The Excel preview API reads only the active MNT rows. The upload copy also includes the ISO payment date on a reserved note line because this API omits the paid-date column from its preview. POS verifies the echoed date and amounts before committing.
 
@@ -126,7 +148,7 @@ EUR and USD schedules stay on this PC under **Тусдаа** with their original
 
 ### Local review and server copies
 
-In **Зээл → Энэ компьютер → Тайлан импортлох**, select Word agreements (.docx), PDFs with selectable text, or a POS loan review or ledger JSON file. For Word and PDF, use one agreement per document with a dated installment table and MNT amounts. Image-only scans and daily sales summaries have no readable installment schedule. You can select several files at once. Each file can be up to 12 MB.
+In **Зээл → Энэ компьютер → Тайлан импортлох**, select Word agreements (.docx), tracker schedules (.xlsx), PDFs with selectable text, or a POS loan review or ledger JSON file. For Word and PDF, use one agreement per document with a dated installment table and MNT amounts. Image-only scans and daily sales summaries have no readable installment schedule. You can select several files at once. Each file can be up to 12 MB.
 
 Review the borrower, company, amounts and due dates. Matching uses the company registration number or a unique normalized name, with phone numbers helping resolve duplicate names. Conflicts stay unlinked until you choose a company. A Word-only selection opens the same Excel draft review. Other selections use **Оруулах** to add the checked loans to your local account. Repeated contract numbers and document IDs are blocked. A blank receipt remains unverified. An explicit zero records nonpayment.
 
@@ -138,7 +160,7 @@ For offline access after restarting Windows, use the fingerprint icon while sign
 
 Open a contract to check the next due date, overdue amounts and payment dates. Choose an installment and enter the cumulative amount received and the actual date. **Төлөөгүй (0 ₮)** confirms a missed payment. **Баталгаажаагүй** means the receipt is still unknown. A missing historical date stays unknown until someone supplies it. Company links let the cashier see a buyer's loan information at checkout.
 
-**Захиалгын зээл** lists financed orders. **Өнөөдөр төлөх** shows order payments due today. Server payment edits depend on your admin permissions. See [API coverage](API-COVERAGE.md).
+**Захиалгын зээл** lists financed orders. **Өнөөдрийн захиалга** shows order payments due today. Keep this view separate from agreement totals to avoid counting the same payment twice. Server payment edits depend on your admin permissions. See [API coverage](API-COVERAGE.md).
 
 ## Payment register and closing
 

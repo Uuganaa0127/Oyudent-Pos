@@ -288,7 +288,8 @@ void main() {
           items.first['note'],
           'Шалгасан\n[Падааны лот: 007-A/4]\n[Падааны дуусах огноо: 2028-04]',
         );
-        expect(items[1]['note'], '');
+        // Keep an unedited lot on reprint even when order details omit it.
+        expect(items[1]['note'], '[Падааны лот: B]');
         expect(items.last['note'], '');
         expect(items[1], containsPair('variantId', 'variant-0'));
         expect(items[1], containsPair('warehouseId', 'w-annex'));

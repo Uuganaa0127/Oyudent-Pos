@@ -5,6 +5,71 @@ import 'cashier_fixture.dart';
 
 void main() {
   testWidgets(
+    'Word templates keep each supplier separate and fill only the chosen buyer',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1240, 850);
+      addTearDown(tester.view.reset);
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Finder key(String value) => find.byKey(ValueKey(value));
+      String value(String label) => tester
+          .widget<EditableText>(
+            find.descendant(
+              of: key(label),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text;
+      Future<void> type(String label, String value) async {
+        await tester.ensureVisible(key(label));
+        await tester.enterText(key(label), value);
+      }
+
+      const director = 'Зээлдүүлэгчийн захирлын нэр (монголоор)';
+      const account = 'Дансны дугаар / IBAN';
+      await withCashier(tester, () async {
+        await tap(find.text('Зээл').first);
+        await tap(find.text('Шинэ зээл'));
+        await tap(find.text('Байгууллага сонгох'));
+        await tap(find.text('Customer').last);
+        expect(value('Зээлдэгчийн нэр'), 'Customer');
+        expect(value('Холбоо барих утас'), '99000001');
+        await type('Зээлдэгчийн РД', 'PRIVATE-123');
+        await tap(find.text('Word загвар · Centech'));
+        await type(director, 'Д.Цэнгэл');
+        await type('Банкны нэр', 'Банк C');
+        await type(account, 'C-123');
+        await tap(key('word-template-save'));
+        await tap(key('word-template-Oyudent'));
+        expect(value(director), isEmpty);
+        expect(value(account), isEmpty);
+        await type(director, 'О.Болд');
+        await type(account, 'O-456');
+        await tap(key('word-template-save'));
+        await tap(find.text('Болих').last);
+        await tap(find.text('Шинэ зээл'));
+        expect(value('Зээлдэгчийн нэр'), isEmpty);
+        expect(value('Зээлдэгчийн РД'), isEmpty);
+        expect(value(director), 'Д.Цэнгэл');
+        await tap(find.text('Word загвар · Centech'));
+        expect(value(account), 'C-123');
+        expect(value('Банкны нэр'), 'Банк C');
+        await tap(key('word-template-Oyudent'));
+        expect(value(director), 'О.Болд');
+        expect(value(account), 'O-456');
+        expect(value('Банкны нэр'), isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    },
+  );
+  testWidgets(
     'Cashier edits, reviews and confirms a local draft without posting an order',
     (tester) async {
       tester.view.devicePixelRatio = 1;

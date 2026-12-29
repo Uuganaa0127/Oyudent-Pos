@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'oyudent_api.dart';
+import 'pos_backup.dart';
 
 typedef _Row = Map<String, dynamic>;
 
@@ -256,6 +257,7 @@ class SaleQueue {
       flush: true,
     );
     staging.renameSync(file.path);
+    PosBackup.save(file);
   }
 
   List<_Row> enqueue(_Row body, _Row receipt, {bool attempted = false}) {

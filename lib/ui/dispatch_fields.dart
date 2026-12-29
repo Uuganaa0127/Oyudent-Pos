@@ -30,8 +30,7 @@ typedef _DispatchFields = ({String? lot, String? expiry});
 const _noDispatchFields = (lot: null, expiry: null);
 final _lotSuffix = RegExp(r'(?:^|\n)\[Падааны лот: ([^\r\n]+)\]$');
 
-String _stockLot(Map? row) =>
-    (row?['lot_number'] ?? row?['lot_no'] ?? row?['batch_number'] ?? '').toString();
+String _stockLot(Map? row) => row == null ? '' : _productLot(row);
 
 ({String note, _DispatchFields fields}) _readDispatchNote(dynamic value) {
   var note = value?.toString() ?? '';
@@ -43,11 +42,15 @@ String _stockLot(Map? row) =>
   return (note: note, fields: (expiry: expiry, lot: lotMatch?[1]));
 }
 
-String _dispatchNote(String note, _DispatchFields? fields) => [
-  if (note.isNotEmpty) note,
-  if (fields?.lot != null) '[Падааны лот: ${fields!.lot}]',
-  if (fields?.expiry != null) '[Падааны дуусах огноо: ${fields!.expiry}]',
-].join('\n');
+String _dispatchNote(String note, _DispatchFields? fields, {Map? stock}) {
+  final lot = (fields?.lot ?? _stockLot(stock)).trim();
+  return [
+    if (note.isNotEmpty) note,
+    if (lot.isNotEmpty && !lot.contains(RegExp(r'[\r\n]')))
+      '[Падааны лот: $lot]',
+    if (fields?.expiry != null) '[Падааны дуусах огноо: ${fields!.expiry}]',
+  ].join('\n');
+}
 
 class _DispatchFieldsButton extends StatelessWidget {
   const _DispatchFieldsButton({

@@ -129,6 +129,7 @@ class ReviewedAgreement {
       borrower: borrower,
       trackerSource: _trackerSource,
       phone: field('phone'),
+      borrowerRegister: field('companyRegister'),
       seller: field('seller').isEmpty ? seller : field('seller'),
       description: field('description'),
       agreementDate: date,

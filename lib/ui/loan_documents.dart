@@ -12,18 +12,24 @@ Future<void> _reviewDriveLoans(
   Future<void> Function(LoanDraft) editDraft,
   bool aiEnabled,
   Future<LoanCompanyDirectory> Function() loadCompanies,
+  Future<void> Function(FilePickerResult) importReport,
 ) async {
   try {
     final prepared = _loanSidecar('loan-review.json');
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['docx', 'json'],
+      allowedExtensions: ['docx', 'xlsx', 'json'],
       allowMultiple: true,
       lockParentWindow: true,
       initialDirectory: await prepared.exists() ? prepared.parent.path : null,
-      dialogTitle: 'Word → Excel · Энэ компьютерт хадгалах эсвэл JSON нээх',
+      dialogTitle:
+          'Word → Excel · Энэ компьютерт хадгалах, Excel эсвэл JSON нээх',
     );
     if (picked == null || picked.files.isEmpty || !context.mounted) return;
+    if (picked.files.every((f) => f.name.toLowerCase().endsWith('.xlsx'))) {
+      await importReport(picked);
+      return;
+    }
     if (picked.files.every((f) => f.name.toLowerCase().endsWith('.docx'))) {
       final items = await _readWordFiles(context, local, picked, aiEnabled);
       if (context.mounted) await _saveCheckedWord(context, local, items);
@@ -32,7 +38,7 @@ Future<void> _reviewDriveLoans(
     if (picked.files.length != 1 ||
         !picked.files.single.name.toLowerCase().endsWith('.json')) {
       throw const FormatException(
-        'Нэг JSON тайлан эсвэл Word (.docx) гэрээнүүдийг тусад нь сонгоно уу.',
+        'Нэг JSON тайлан, Excel (.xlsx) эсвэл Word (.docx) гэрээнүүдийг тусад нь сонгоно уу.',
       );
     }
     final file = picked.files.single;

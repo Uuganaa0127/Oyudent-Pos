@@ -3,6 +3,9 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oyudent_pos/services/loan_excel.dart';
+import 'package:oyudent_pos/services/loan_import.dart';
+import 'package:oyudent_pos/services/loan_company_match.dart';
+import 'package:oyudent_pos/services/loans.dart';
 
 const headers = [
   'Эх файл',
@@ -68,6 +71,32 @@ Uint8List tracker(
 }
 
 void main() {
+  test('Offline Excel preview matches the buyer, isolates held rows and blocks duplicate contracts', () {
+    final bytes = tracker([
+      ['Sample №17.docx', '2025-01-02', '100', '10'],
+    ], held: 'Other');
+    final entries = parseLoanFile((
+      file: (name: 'report.XLSX', bytes: bytes),
+      seller: '',
+    ));
+    final directory = LoanCompanyDirectory([
+      {'id': 'buyer', 'name': 'Sample'},
+    ]);
+    final preview = previewLoanReport(LoanBook([]), entries, directory);
+    expect(preview.first.companyId, 'buyer');
+    expect(preview.last.eligible, isFalse);
+    expect(preview.last.item.problem, contains('Тусдаа'));
+    final book = appendLoanReport(LoanBook([]), preview);
+    expect(book.loans.single.recordedBalance, 9000);
+    expect(previewLoanReport(book, entries, directory).first.duplicate, isTrue);
+    final renamed = LoanBook([
+      Loan('Another company № 17', book.loans.single.rows),
+    ]);
+    expect(
+      previewLoanReport(renamed, entries, directory).first.duplicate,
+      isTrue,
+    );
+  });
   test('Tracker reads literal amounts, ignores formulas in totals and isolates held rows', () {
     final book = readLoanTracker(
       tracker(

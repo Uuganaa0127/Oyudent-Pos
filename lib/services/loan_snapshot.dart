@@ -523,10 +523,11 @@ class _Identity {
   };
 
   static String _borrower(String name) => name
+      .replaceAll(RegExp(r'["“”«»]'), '')
       .replaceFirst(RegExp(r'^зээлийн гэрээ\s+'), '')
       .replaceFirst(RegExp(r'\s+зээлийн гэрээ$'), '')
-      .replaceFirst(RegExp(r'\s+(ххк|llc)$'), '')
-      .replaceAll(' ', '');
+      .replaceFirst(RegExp(r'[\s,]+(ххк|l\.?l\.?c)\.?$'), '')
+      .replaceAll(RegExp(r'[\s\-‐‑–—]+'), '');
 
   bool exact(_Identity other) =>
       numbers.length == 1 &&

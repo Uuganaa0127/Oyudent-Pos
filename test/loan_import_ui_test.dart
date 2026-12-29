@@ -24,7 +24,7 @@ class _Picker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
-    expect(allowedExtensions, containsAll(['docx', 'pdf', 'json']));
+    expect(allowedExtensions, containsAll(['docx', 'xlsx', 'pdf', 'json']));
     expect(allowMultiple, isTrue);
     final bytes = Uint8List.fromList(
       utf8.encode(

@@ -39,7 +39,7 @@ class LoanAccess {
 
 // The older Excel importer persists notes but omits the paid-date column.
 // Reserve one exact final line so an ordinary date in a note is never read
-// as a receipt. Native payment edits replace this line with a real paidDate.
+// as a receipt. Native payment edits leave the original marker in the note.
 const _receiptPrefix = '[OYUDENT-POS · Төлсөн огноо';
 final _receiptLine = RegExp(
   r'(?:^|\r?\n)\[OYUDENT-POS · Төлсөн огноо (\d{4}-\d{2}-\d{2})\]$',
@@ -99,7 +99,7 @@ Installment? serverInstallment(
   var note = row['note']?.toString() ?? '';
   if (!order && note.contains(_receiptPrefix)) {
     final marker = _receiptLine.firstMatch(note);
-    if (marker == null || (received ?? 0) <= 0) return null;
+    if (marker == null) return null;
     note = note.substring(0, marker.start);
     final legacy = parseLoanDate(marker[1]!);
     if (note.contains(_receiptPrefix) ||
@@ -119,11 +119,16 @@ Installment? serverInstallment(
       }
       date = parsed;
     }
-    date ??= legacy;
-    if (date != legacy && (preview || date.isBefore(legacy))) {
-      // Previews must agree exactly. A later live receipt can supersede
-      // the old annotation when another client retained the original note.
-      return null;
+    // Imports start at version 1. Marking the row increments its version
+    // without touching the note, even for a reversal or date correction.
+    final edited = !preview && (int.tryParse('${row['version']}') ?? 0) > 1;
+    if ((received ?? 0) <= 0) {
+      if (!edited || date != null) return null;
+    } else {
+      date ??= legacy;
+      if (date != legacy && (preview || (!edited && date.isBefore(legacy)))) {
+        return null;
+      }
     }
   }
   final version = row['version'];
@@ -141,6 +146,19 @@ Installment? serverInstallment(
 }
 
 final _timeSeparator = RegExp('[T ]');
+
+// The order endpoint adds the entire submitted amount to the loan's paid
+// total. It cannot settle the remainder of a partially recorded installment.
+bool canChangeOrderInstallment(LoanRow row) {
+  if (row['id'] == null ||
+      (row['is_paid'] != null && row['is_paid'] != false)) {
+    return false;
+  }
+  for (final key in ['paid_amount', 'paidAmount']) {
+    if (row[key] != null && loanMinorUnits('${row[key]}') != 0) return false;
+  }
+  return true;
+}
 
 class LoanApi {
   LoanApi(this.api);
@@ -308,13 +326,19 @@ class LoanApi {
               for (final loan in loans.skip(start).take(100))
                 {
                   'name': loan.name,
-                  'contractNumber': loan.agreement?.contractNumber ?? '',
+                  'contractNumber':
+                      loan.agreement?.contractNumber ??
+                      (loan.name.split('№').length == 2
+                          ? loan.name.split('№').last.trim()
+                          : ''),
                   'companyId': _uuid.hasMatch(loan.companyId ?? '')
                       ? loan.companyId
                       : null,
                   'sourceFile': loan.source,
                   if (loan.agreement != null)
-                    'details': loan.agreement!.toJson(),
+                    'details': loan.agreement!.toJson(
+                      includeWordDetails: false,
+                    ),
                   'schedules': [
                     for (final row in loan.rows)
                       {
@@ -851,6 +875,17 @@ class LoanApi {
     final result = await api.get(
       today ? '/order-loan/due-today' : '/order-loan/list?no_paginate=1',
     );
+    // DueToday scans into a nil Go slice on days with no unpaid rows.
+    // Only this endpoint's explicit successful null is an empty list.
+    if (today &&
+        result['status'] == 'success' &&
+        result.containsKey('data') &&
+        result['data'] == null &&
+        result['errors'] == null &&
+        !result.containsKey('items') &&
+        !result.containsKey('rows')) {
+      return const [];
+    }
     return loanRows(result['data'] ?? result);
   }
 
@@ -867,17 +902,18 @@ class LoanApi {
     required String note,
   }) async {
     final cents = loanMinorUnits(amount);
-    if (row['id'] == null ||
-        row['is_paid'] == true ||
-        cents == null ||
-        cents <= 0 ||
-        parseLoanDate(date) == null)
+    if (!canChangeOrderInstallment(row)) {
+      throw const FormatException('Бүртгэлтэй төлөлтийг серверээс шалгана уу.');
+    }
+    if (cents == null || cents <= 0 || parseLoanDate(date) == null)
       throw const FormatException('Огноо болон дүнг шалгана уу.');
     if (!editing) {
       _validatePaymentDate(date);
       final due = loanMinorUnits('${row['amount']}');
-      if (due == null || cents < due)
-        throw const FormatException('Бүтэн төлөлтийн дүн шаардлагатай.');
+      if (due == null || cents != due)
+        throw const FormatException(
+          'Хуваарийн дүнтэй яг тэнцүү төлөлт оруулна уу.',
+        );
     }
     await _data(
       api.post(editing ? '/order-loan/schedule/edit' : '/order-loan/pay', {

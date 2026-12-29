@@ -17,60 +17,91 @@ final _uuid = RegExp(
   caseSensitive: false,
 );
 
-String? _problem(LoanBook book, LoanSnapshot local, Loan loan) {
-  if (loan.serverId != null || book.loans.where((l) => l == loan).length != 1) {
-    return 'Сонгосон гэрээ энэ компьютерт байхгүй эсвэл серверт бүртгэлтэй байна.';
-  }
-  final draft = loan.agreement;
-  final parts = loan.name.split('№');
-  final number = parts.length == 2 ? _key(parts.last) : '';
-  if (number.isEmpty ||
-      _key(parts.first).isEmpty ||
-      loan.source.contains(RegExp(r'[/\\]')) ||
-      (draft != null && _key(draft.contractNumber) != number)) {
-    return 'Гэрээний нэр, дугаарыг эх баримттай тулгана уу.';
-  }
-  if (local.matches(loan).length != 1 ||
-      (draft != null &&
-          book.loans.any(
-            (other) =>
-                other != loan &&
-                other.agreement != null &&
-                _key(other.agreement!.id) == _key(draft.id),
-          )) ||
-      book.drafts.any(
-        (d) =>
-            _key(d.contractNumber) == number ||
-            (draft != null && _key(d.id) == _key(draft.id)),
-      )) {
-    return 'Энэ компьютерт ижил гэрээ эсвэл ноорог байна.';
-  }
-  if (draft != null) {
-    draft.validate();
-    if (!loan.sameSchedule(Loan(draft.source, draft.rows))) {
-      return 'Хуваарь эх гэрээтэй зөрж байна.';
+// Index once for the entire preview so checking a full offline day doesn't
+// repeatedly scan every contract and draft for each selected row.
+class _Preflight {
+  _Preflight(LoanBook book) : snapshot = LoanSnapshot.cached(book) {
+    for (final loan in book.loans) {
+      counts[loan] = (counts[loan] ?? 0) + 1;
+      if (loan.agreement case final draft?) addId(draft.id);
+    }
+    for (final draft in book.drafts) {
+      addId(draft.id);
+      draftNumbers.add(_key(draft.contractNumber));
     }
   }
-  if (loan.companyId != null && !_uuid.hasMatch(loan.companyId!)) {
-    return 'Байгууллагын дугаарыг шалгана уу.';
+  final LoanSnapshot snapshot;
+  final counts = <Loan, int>{};
+  final ids = <String, int>{};
+  final draftNumbers = <String>{};
+
+  void addId(String value) {
+    final key = _key(value);
+    ids[key] = (ids[key] ?? 0) + 1;
   }
-  if (loan.checkDates ||
-      loan.rows.length > 600 ||
-      loan.rows.any(
-        (r) =>
-            r.amount <= 0 ||
-            r.amount >= 100000000000000 ||
-            (r.received ?? 0) < 0 ||
-            (r.received ?? 0) > r.amount ||
-            parseLoanDate(loanDate(r.due)) != r.due ||
-            (r.paidDate != null &&
-                ((r.received ?? 0) <= 0 ||
-                    r.paidDate!.isAfter(loanToday()) ||
-                    parseLoanDate(loanDate(r.paidDate!)) != r.paidDate)),
-      )) {
-    return 'Төлөлтийн дүн, хуваарь эсвэл огноог шалгана уу.';
+
+  String? problem(Loan loan) {
+    if (loan.serverId != null || counts[loan] != 1) {
+      return 'Сонгосон гэрээ энэ компьютерт байхгүй эсвэл серверт бүртгэлтэй байна.';
+    }
+    final draft = loan.agreement;
+    final parts = loan.name.split('№');
+    final number = parts.length == 2 ? _key(parts.last) : '';
+    if (number.isEmpty ||
+        _key(parts.first).isEmpty ||
+        loan.source.contains(RegExp(r'[/\\]')) ||
+        (draft != null && _key(draft.contractNumber) != number)) {
+      return 'Гэрээний нэр, дугаарыг эх баримттай тулгана уу.';
+    }
+    if (snapshot.matches(loan).length != 1 ||
+        (draft != null && ids[_key(draft.id)] != 1) ||
+        draftNumbers.contains(number)) {
+      return 'Энэ компьютерт ижил гэрээ эсвэл ноорог байна.';
+    }
+    if (draft != null) {
+      draft.validate();
+      if (!loan.sameSchedule(Loan(draft.source, draft.rows))) {
+        return 'Хуваарь эх гэрээтэй зөрж байна.';
+      }
+    }
+    if (loan.companyId != null && !_uuid.hasMatch(loan.companyId!)) {
+      return 'Байгууллагын дугаарыг шалгана уу.';
+    }
+    if (loan.checkDates ||
+        loan.rows.length > 600 ||
+        loan.rows.any(
+          (r) =>
+              r.amount <= 0 ||
+              r.amount >= 100000000000000 ||
+              (r.received ?? 0) < 0 ||
+              (r.received ?? 0) > r.amount ||
+              parseLoanDate(loanDate(r.due)) != r.due ||
+              (r.paidDate != null &&
+                  ((r.received ?? 0) <= 0 ||
+                      r.paidDate!.isAfter(loanToday()) ||
+                      parseLoanDate(loanDate(r.paidDate!)) != r.paidDate)),
+        )) {
+      return 'Төлөлтийн дүн, хуваарь эсвэл огноог шалгана уу.';
+    }
+    return null;
   }
-  return null;
+}
+
+/// Read-only local review. The live snapshot is still checked before each
+/// write because another branch may have registered a contract since review.
+Map<Loan, String> loanSyncConflicts(LoanBook book, Iterable<Loan> candidates) {
+  if (candidates.isEmpty) return {};
+  final local = _Preflight(book);
+  final issues = <Loan, String>{};
+  for (final loan in candidates) {
+    try {
+      final reason = local.problem(loan);
+      if (reason != null) issues[loan] = reason;
+    } on FormatException catch (e) {
+      issues[loan] = e.message;
+    }
+  }
+  return issues;
 }
 
 /// Sends only explicitly selected local contracts. A snapshot is used for
@@ -92,7 +123,7 @@ Future<({LoanBook book, int synced, List<String> issues})> pushLoanContracts(
       issues: ['Серверийн гэрээ, төлөлтийг тулгаж шалгах эрх дутуу байна.'],
     );
   }
-  final local = LoanSnapshot.cached(book);
+  final local = _Preflight(book);
   var current = book;
   var synced = 0;
   final issues = <String>[];
@@ -117,7 +148,7 @@ Future<({LoanBook book, int synced, List<String> issues})> pushLoanContracts(
     late final LoanSnapshot before;
     LoanUploadPreview? preview;
     try {
-      final problem = _problem(book, local, loan);
+      final problem = local.problem(loan);
       if (problem != null) {
         issue(problem);
         continue;

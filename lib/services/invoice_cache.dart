@@ -148,6 +148,20 @@ class InvoiceCache {
           for (final (i, item) in items.indexed)
             {
               'product_name': lines[i]['name'],
+              'product_id': item['productId'],
+              'variant_id': item['variantId'],
+              'warehouse_id': item['warehouseId'],
+              'in_invoice_id': item['inInvoiceId'],
+              for (final key in const [
+                'english_name',
+                'product_mn_name',
+                'category_name',
+                'warehouse_name',
+                'section_name',
+                'shelf_label',
+                'stockRowId',
+              ])
+                if (lines[i][key] != null) key: lines[i][key],
               'variant_name': lines[i]['variant'],
               'unit_name': lines[i]['unit'],
               'variant_code': lines[i]['code'],

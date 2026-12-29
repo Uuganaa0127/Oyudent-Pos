@@ -17,6 +17,28 @@ http.Response success(Object? data) => http.Response.bytes(
 
 void main() {
   final api = LoanApi(OyudentApi('fixture'));
+  test('Go due-today can return a successful null on an empty day', () async {
+    await http.runWithClient(
+      () async {
+        expect(await api.orderList(today: true), isEmpty);
+        await expectLater(api.orderList(), throwsFormatException);
+      },
+      () => MockClient((r) async {
+        expect(r.method, 'GET');
+        return success(null);
+      }),
+    );
+    for (final body in [
+      '{}',
+      '{"status":"success"}',
+      '{"data":null}',
+      '{"status":"success","data":"bad"}',
+    ]) {
+      await http.runWithClient(() async {
+        await expectLater(api.orderList(today: true), throwsFormatException);
+      }, () => MockClient((_) async => http.Response(body, 200)));
+    }
+  });
   final row = <String, dynamic>{
     'id': 1,
     'version': 3,
@@ -169,11 +191,32 @@ void main() {
             throwsFormatException,
           );
           await expectLater(
+            submit({...row, 'amount': 200}, false),
+            throwsFormatException,
+          );
+          for (final paid in [1, '0.01', 'unknown']) {
+            for (final editing in [true, false]) {
+              await expectLater(
+                submit({
+                  ...row,
+                  'is_paid': false,
+                  'paid_amount': paid,
+                }, editing),
+                throwsFormatException,
+              );
+            }
+          }
+          await expectLater(
             submit({...row, 'is_paid': true}, true),
             throwsFormatException,
           );
-          await submit(row, true);
-          await submit(row, false);
+          expect(writes, isEmpty);
+          await submit({...row, 'amount': 190, 'paid_amount': 0}, true);
+          await submit({
+            ...row,
+            'is_paid': false,
+            'paid_amount': '0.00',
+          }, false);
           expect(writes, {
             '/order-loan/pay': {
               'scheduleId': 1,
@@ -308,21 +351,131 @@ void main() {
           await tester.tap(find.byTooltip('Серверээс шинэчлэх'));
           await tester.pumpAndSettle();
           expect(find.text('Зээл А'), findsOneWidget);
+          expect(find.text('Partial installment'), findsOneWidget);
+          expect(find.text('Already settled'), findsNothing);
+          expect(
+            find.textContaining('огноо эсвэл үлдэгдэл зөрсөн'),
+            findsNothing,
+          );
           expect(find.byTooltip('Төлөлт засах'), findsNothing);
-          expect(reads, ['payments', 'payments']);
+          expect(reads, ['payments', 'payments', 'payments']);
         },
         () => MockClient((r) async {
           if (!r.url.path.contains('/loan-tracker/')) return success([]);
           expect(r.method, 'GET');
           expect(r.headers['Authorization'], 'Bearer fixture');
-          expect(r.url.queryParameters['page'], '1');
+          final today = loanDate(loanToday());
+          final args = r.url.queryParameters;
+          expect(args['page'], reads.length < 2 ? '1' : '2');
+          expect(args['status'], 'ALL');
+          expect(args['from'], today);
+          expect(args['to'], today);
           reads.add(r.url.pathSegments.last);
           if (reads.length == 1) {
             return http.Response('{"message":"Tracker unavailable"}', 503);
           }
           return success({
-            'items': [row],
-            'total': 1,
+            'items': [
+              if (args['page'] == '1') ...[
+                {...row, 'dueDate': today},
+                {
+                  ...row,
+                  'id': 2,
+                  'dueDate': today,
+                  'name': 'Already settled',
+                  'paidAmount': '200.10',
+                },
+              ] else
+                {
+                  ...row,
+                  'id': 3,
+                  'dueDate': today,
+                  'name': 'Partial installment',
+                  'paidAmount': '50',
+                  'status': 'PARTIAL',
+                },
+            ],
+            'total': 3,
+          });
+        }),
+      );
+    },
+  );
+
+  testWidgets(
+    'Contracts-only roles see server dues first without payment reads or inferred installment amounts',
+    (tester) async {
+      tester.view.physicalSize = const Size(1366, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('oyudent-contracts');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final reads = <String>[];
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: PosShell(
+                initialToken: 'fixture',
+                accountId: 'contracts',
+                draftDirectory: dir,
+                reportClock: () => DateTime.utc(2026, 12, 27, 1),
+                loanAccess: LoanAccess({
+                  'perms': ['GET_API_V1_LOAN_TRACKER_LOANS'],
+                }),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Зээл').first);
+          await tester.pumpAndSettle();
+          expect(find.text('Өнөөдрийн гэрээ · Сервер'), findsOneWidget);
+          expect(find.text('Live due'), findsOneWidget);
+          expect(find.text('Partial with older arrears'), findsOneWidget);
+          expect(find.text('Settled'), findsNothing);
+          expect(find.text('Төлөлт'), findsNothing);
+          expect(find.byKey(const ValueKey('loan-due-total')), findsNothing);
+          await tester.tap(find.text('Серверийн гэрээ'));
+          await tester.pumpAndSettle();
+          expect(find.text('Settled'), findsOneWidget);
+          expect(reads, ['DUE_TODAY', 'PARTIAL', 'ALL']);
+        },
+        () => MockClient((request) async {
+          if (!request.url.path.contains('/loan-tracker/')) return success([]);
+          expect(request.method, 'GET');
+          expect(request.url.path, endsWith('/loan-tracker/loans'));
+          final args = request.url.queryParameters;
+          final mode = args['status']!;
+          reads.add(mode);
+          final day = mode == 'ALL' ? '' : loanDate(loanToday());
+          expect(args['from'], day);
+          expect(args['to'], day);
+          return success({
+            'total': 2,
+            'items': [
+              {
+                'id': 1,
+                'name': 'Live due',
+                'nextDue': loanDate(loanToday()),
+                'balance': 1500,
+              },
+              if (mode == 'PARTIAL')
+                {
+                  'id': 3,
+                  'name': 'Partial with older arrears',
+                  'nextDue': loanDate(
+                    loanToday().subtract(const Duration(days: 5)),
+                  ),
+                  'balance': 2500,
+                }
+              else
+                {
+                  'id': 2,
+                  'name': 'Settled',
+                  'nextDue': loanDate(loanToday()),
+                  'balance': 0,
+                },
+            ],
           });
         }),
       );
@@ -382,7 +535,7 @@ void main() {
           expect(
             tester
                 .widget<ChoiceChip>(
-                  find.widgetWithText(ChoiceChip, 'Бүх гэрээ'),
+                  find.widgetWithText(ChoiceChip, 'Өнөөдөр төлөх'),
                 )
                 .selected,
             isTrue,
@@ -419,7 +572,10 @@ void main() {
           await tap('Төлөлт');
           expect(find.byTooltip('Төлөлт засах'), findsNothing);
           await tap('Өнөөдөр төлөх');
+          await tap('Өнөөдрийн захиалгыг харах');
           expect(find.textContaining('Demo buyer'), findsOneWidget);
+          expect(find.textContaining('Settled buyer'), findsNothing);
+          expect(find.textContaining('Paid by amount'), findsNothing);
           await tap('Энэ компьютер');
           expect(find.textContaining('Excel'), findsNothing);
         },
@@ -430,6 +586,17 @@ void main() {
           if (path.endsWith('/due-today'))
             return success([
               {'company_name': 'Demo buyer', 'invoice_number': '123'},
+              {
+                'company_name': 'Settled buyer',
+                'invoice_number': '321',
+                'is_paid': true,
+              },
+              {
+                'company_name': 'Paid by amount',
+                'invoice_number': '99',
+                'amount': 100,
+                'paid_amount': 100,
+              },
             ]);
           if (path.endsWith('/loan-tracker/loans/1')) {
             return success({

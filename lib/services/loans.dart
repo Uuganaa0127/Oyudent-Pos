@@ -278,6 +278,12 @@ class LoanDraft {
     this.companyId,
     this.phone = '',
     this.seller = '',
+    this.lenderDirector = '',
+    this.lenderBank = '',
+    this.lenderAccount = '',
+    this.borrowerRegister = '',
+    this.borrowerAddress = '',
+    this.wordTitle = '',
     this.description = '',
     this.products = const [],
     required this.agreementDate,
@@ -289,6 +295,8 @@ class LoanDraft {
   });
 
   final String id, contractNumber, borrower, phone, seller, description;
+  final String lenderDirector, lenderBank, lenderAccount, wordTitle;
+  final String borrowerRegister, borrowerAddress;
   final List<LoanProduct> products;
   String get productText => products.map((item) => item.summary).join('\n');
   final String? companyId;
@@ -308,6 +316,12 @@ class LoanDraft {
     companyId: id,
     phone: phone,
     seller: seller,
+    lenderDirector: lenderDirector,
+    lenderBank: lenderBank,
+    lenderAccount: lenderAccount,
+    borrowerRegister: borrowerRegister,
+    borrowerAddress: borrowerAddress,
+    wordTitle: wordTitle,
     description: description,
     products: products,
     agreementDate: agreementDate,
@@ -412,7 +426,7 @@ class LoanDraft {
     }
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool includeWordDetails = true}) => {
     'id': id,
     'contractNumber': contractNumber,
     'borrower': borrower,
@@ -420,6 +434,14 @@ class LoanDraft {
     'companyId': companyId,
     'phone': phone,
     'seller': seller,
+    if (includeWordDetails) ...{
+      if (lenderDirector.isNotEmpty) 'lenderDirector': lenderDirector,
+      if (lenderBank.isNotEmpty) 'lenderBank': lenderBank,
+      if (lenderAccount.isNotEmpty) 'lenderAccount': lenderAccount,
+      if (wordTitle.isNotEmpty) 'wordTitle': wordTitle,
+      if (borrowerRegister.isNotEmpty) 'borrowerRegister': borrowerRegister,
+      if (borrowerAddress.isNotEmpty) 'borrowerAddress': borrowerAddress,
+    },
     'description': description,
     if (products.isNotEmpty)
       'products': [for (final product in products) product.toJson()],
@@ -440,6 +462,12 @@ class LoanDraft {
     companyId: data['companyId'],
     phone: data['phone'] ?? '',
     seller: data['seller'] ?? '',
+    lenderDirector: data['lenderDirector'] ?? '',
+    lenderBank: data['lenderBank'] ?? '',
+    lenderAccount: data['lenderAccount'] ?? '',
+    borrowerRegister: data['borrowerRegister'] ?? '',
+    borrowerAddress: data['borrowerAddress'] ?? '',
+    wordTitle: data['wordTitle'] ?? '',
     description: data['description'] ?? '',
     products: [
       for (final item in data['products'] ?? const [])
