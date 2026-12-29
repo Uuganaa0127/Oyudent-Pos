@@ -28,10 +28,10 @@ jobs:
             if ($LASTEXITCODE -notin @(0,3010)) { exit $LASTEXITCODE }
           }
           ./packaging/build-windows.ps1
-      - name: Test Messenger, local AI setup and social replies
+      - name: Test POS scope, sales, offline access, Messenger and social replies
         shell: pwsh
         run: |
-          $tests = (Get-ChildItem -Path 'test/messenger_*_test.dart','test/social_*_test.dart').FullName
+          $tests = (Get-ChildItem -Path 'test/messenger_*_test.dart','test/social_*_test.dart','test/pos_scope_test.dart','test/negative_stock_sale_test.dart','test/loan_unlock_test.dart').FullName
           if (!$tests) { throw "Missing Messenger and AI tests" }
           flutter test --no-pub --reporter expanded @tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -53,6 +53,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Oyudent-POS-1.1.15-Windows-x64
+          name: Oyudent-POS-1.1.16-Windows-x64
           path: build/installers/*-windows-x64.exe
           if-no-files-found: error

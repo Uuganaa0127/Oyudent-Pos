@@ -35,7 +35,6 @@ extension _OfflineRegister on _PosShellState {
           '${b['id']}',
     ];
     final loans = LoanUnlock.eligible(id, access);
-    final incoming = access?.can('GET_API_V1_IN_INVOICE_LIST') == true;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -43,7 +42,7 @@ extension _OfflineRegister on _PosShellState {
         content: SizedBox(
           width: 420,
           child: Text(
-            'Зөвхөн өөрийн Windows бүртгэл дээр тохируулна уу. Windows Hello баталгаажуулах боломжтой хүн 24 цагийн турш ${branches.length} салбарын хадгалсан бараа, харилцагч, зарлага${incoming ? ", орлогын падаан" : ""}${loans ? ", зээл" : ""} үзэж, борлуулалт${loans ? ", төлөлт" : ""} бүртгэнэ.\n\nЭнэ нь өмнөх офлайн эрхийг солино. Синк хийхдээ онлайнаар нэвтэрнэ. Кассаас гарахад эрх цуцлагдана.',
+            'Зөвхөн өөрийн Windows бүртгэл дээр тохируулна уу. Windows Hello баталгаажуулах боломжтой хүн 24 цагийн турш ${branches.length} салбарын хадгалсан бараа, харилцагч, зарлага${loans ? ", зээл" : ""} үзэж, борлуулалт${loans ? ", төлөлт" : ""} бүртгэнэ.\n\nЭнэ нь өмнөх офлайн эрхийг солино. Синк хийхдээ онлайнаар нэвтэрнэ. Кассаас гарахад эрх цуцлагдана.',
           ),
         ),
         actions: [

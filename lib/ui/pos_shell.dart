@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-enum _PosPage { sales, invoices, incoming, loans, finance, social }
+enum _PosPage { sales, invoices, loans, finance, social }
 
 class PosShell extends StatefulWidget {
   final bool verifiedProfile;
@@ -30,12 +30,6 @@ class PosShell extends StatefulWidget {
 
 class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   _SaleSnapshot? snapshot;
-  IncomingSnapshot? _incoming;
-  String? _incomingError;
-  int _incomingGeneration = 0;
-  bool _incomingBusy = false;
-  final _incomingGranted = <String>{};
-  final _incomingDenied = <String>{};
   List<StockRow> localOrders = [];
   Map<String, int> queueCounts = {};
   int invoiceRevision = 0;
@@ -56,8 +50,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
     _stopMessenger();
     _stopDaily();
     setState(() {
-      _incomingGeneration++;
-      _incomingBusy = false;
       usingCache = true;
       page = _PosPage.sales;
     });
@@ -430,7 +422,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
 
   Future<void> _connectApi(String token) async {
     _endReads();
-    _resetIncoming(session: true);
     _reads = http.Client();
     _sessionApi = OyudentApi(token, reads: _reads);
     final revision = ++_historyRevision;
@@ -490,7 +481,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         return;
       _installCatalog(data, cached: cached, selectBuyer: true);
       selectedCategory = 'Бүх бараа';
-      if (page == _PosPage.incoming) unawaited(_loadIncoming());
       if (!cached) {
         _warmHistory(data, history, serial, revision);
         _startDaily();
@@ -575,7 +565,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
 
   void _signOut() {
     _historyRevision++;
-    _resetIncoming(session: true);
     _endReads();
     _stopMessenger();
     _stopDaily();
@@ -709,7 +698,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       draftReady = false;
       _clearCart();
       selectedBranchId = id;
-      _resetIncoming();
       _resetSocialPage();
       snapshot = next;
       usingCache = cached;
@@ -727,7 +715,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       noteController.clear();
       apiBusy = false;
       _resetSaleSearch();
-      if (page == _PosPage.incoming) unawaited(_loadIncoming());
       await _offerDraft();
     } catch (error) {
       if (mounted) {
@@ -1130,11 +1117,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         page = next;
         loanCompanyFilter = null;
       });
-      if (next == _PosPage.incoming &&
-          !_incomingBusy &&
-          (_incoming == null || _incomingError != null)) {
-        unawaited(_loadIncoming());
-      }
     }
 
     return Material(
@@ -1182,13 +1164,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                       selected: page == _PosPage.invoices,
                       onTap: () => selectPage(_PosPage.invoices),
                     ),
-                    if (!_offline || _canReadIncomingCache)
-                      _NavItem(
-                        icon: Icons.move_to_inbox_outlined,
-                        label: _t('Орлогын падаан', 'Stock in'),
-                        selected: page == _PosPage.incoming,
-                        onTap: () => selectPage(_PosPage.incoming),
-                      ),
                     if (!_offline)
                       _NavItem(
                         icon: Icons.forum_outlined,
@@ -1509,17 +1484,6 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                           directory: widget.draftDirectory,
                           apiToken: apiToken,
                           branches: apiBranches,
-                        ),
-                        _PosPage.incoming => _IncomingPage(
-                          key: ValueKey((activeDraftUser, selectedBranchId)),
-                          data: _incoming,
-                          stock: snapshot,
-                          branchName: currentWarehouse,
-                          mongolian: _mongolian,
-                          offline: _offline,
-                          busy: _incomingBusy,
-                          error: _incomingError,
-                          refresh: () => _loadIncoming(refreshStock: true),
                         ),
                         _PosPage.loans => _LoanWorkspace(
                           key: ValueKey((activeDraftUser, loanCompanyFilter)),

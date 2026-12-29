@@ -15,7 +15,6 @@ class OfflineLoanGrant {
     bool mark,
     this._current, {
     this.branches = const [],
-    this.includeIncoming = false,
     this.includeLoans = true,
   }) : access = LoanAccess({
          'perms': [if (mark) 'POST_API_V1_LOAN_TRACKER_PAYMENTS_MARK'],
@@ -24,7 +23,6 @@ class OfflineLoanGrant {
   final String accountId;
   final List<String> branches;
   final bool includeLoans;
-  final bool includeIncoming;
   final DateTime issued;
   final LoanAccess access;
   final bool Function() _current;
@@ -58,7 +56,8 @@ class LoanUnlock {
   static int _revision = 0;
   static const _version = 'oyudent-offline-loans-v1';
   static const _register = 'oyudent-offline-register-v1';
-  static const _withIncoming = 'oyudent-offline-register-with-receipts-v1';
+  // Accept older register grants for their original branches and loans only.
+  static const _legacyRegister = 'oyudent-offline-register-with-receipts-v1';
 
   static bool _validId(String? accountId) =>
       accountId != null &&
@@ -151,11 +150,8 @@ class LoanUnlock {
         branches.toSet().length != branches.length)
       return false;
     final loans = eligible(id, access);
-    final scope = access?.can('GET_API_V1_IN_INVOICE_LIST') == true
-        ? _withIncoming
-        : _register;
     return _protect(
-      jsonEncode([scope, id, loans, loans && access!.mark, branches]),
+      jsonEncode([_register, id, loans, loans && access!.mark, branches]),
     );
   }
 
@@ -202,7 +198,8 @@ class LoanUnlock {
               bool mark,
               List ids,
             ]
-            when registerScope == _register || registerScope == _withIncoming) {
+            when registerScope == _register ||
+                registerScope == _legacyRegister) {
           if (!_validId(id) ||
               ids.isEmpty ||
               (mark && !loans) ||
@@ -214,7 +211,6 @@ class LoanUnlock {
             mark,
             () => revision == _revision && listEquals(data, _read()),
             includeLoans: loans,
-            includeIncoming: registerScope == _withIncoming,
             branches: List<String>.unmodifiable(ids),
           );
           if (grant.validAt(_now())) return grant;

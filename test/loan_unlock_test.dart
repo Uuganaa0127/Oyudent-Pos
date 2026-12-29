@@ -103,7 +103,6 @@ void main() {
       );
       final grant = (await restart().open())!;
       expect(grant.includeLoans, isFalse);
-      expect(grant.includeIncoming, isFalse);
       expect(grant.access.mark, isFalse);
       expect(grant.branches, ['a', 'b']);
       expect(await service.enrollRegister('demo', admin, ['a']), isTrue);
@@ -111,7 +110,7 @@ void main() {
       expect(full.branches, ['a']);
       expect(full.access.admin, isFalse);
       expect(full.includeLoans, isTrue);
-      expect(full.includeIncoming, isTrue);
+      expect(scope, '["oyudent-offline-register-v1","demo",true,true,["a"]]');
       expect(full.access.mark, isTrue);
       expect(full.access.upload, isFalse);
       expect(grant.validAt(clock), isFalse);
@@ -119,6 +118,19 @@ void main() {
       expect(await restart().open(), isNull);
     },
   );
+
+  test('older receipt scopes reopen as ordinary register grants', () async {
+    expect(await service.enrollRegister('demo', admin, ['a']), isTrue);
+    scope = '["oyudent-offline-register-with-receipts-v1","demo",false,false,["a","b"]]';
+    final grant = (await restart().open())!;
+    expect(grant.accountId, 'demo');
+    expect(grant.branches, ['a', 'b']);
+    expect(grant.includeLoans, isFalse);
+    expect(grant.access.permissions, isEmpty);
+    expect(grant.access.admin, isFalse);
+    clock = issued.add(const Duration(hours: 24));
+    expect(await restart().open(), isNull);
+  });
 
   test('a fresh login preserves only the exact account and rights', () async {
     expect(await service.enroll('demo', reader), isTrue);

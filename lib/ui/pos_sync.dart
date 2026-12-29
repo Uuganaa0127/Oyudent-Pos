@@ -327,7 +327,6 @@ extension _PosSync on _PosShellState {
         _numberReady = null;
         _installCatalog(next, cached: false);
         downloadedOrders = orders;
-        final receipts = _refreshKnownIncoming();
         for (final id in work.keys) {
           final queue = _queue(account, id);
           final entries = queue.read();
@@ -367,10 +366,7 @@ extension _PosSync on _PosShellState {
           'account': account,
           'branch': next.branch,
         });
-        await receipts;
         if (!active()) return;
-        if (_incomingError != null)
-          issues.add('Орлогын падаан · $_incomingError');
         if (!draftReady) await _offerDraft();
       } catch (e) {
         if (_canUseCache(e) && snapshot != null) {

@@ -8,13 +8,11 @@ The POS handles sales, outgoing invoices, customers, loans, bank reconciliation 
 
 Use [Oyudent Warehouse 2](https://github.com/Uuganaa0127/Oyudent-Warehouse-2) for catalogue management, receiving and reference data. It is maintained separately.
 
-## Incoming invoices and negative stock
+## Sales stock and lots
 
-In **Орлогын падаан**, supplier invoices open first. **Сөрөг үлдэгдэл** shows internal invoices whose numbers begin with `NEG-STOCK-`. The server creates a zero opening row when an order is saved before the first receipt of that variant at the selected branch and warehouse. Shipping can then take the balance below zero. **Зөвхөн хасахтай** filters the internal list to invoices with a negative line in the downloaded sales warehouse. A dash means there is no matching balance in that download. The invoice remains separate even if its balance returns to zero.
+**Орлогын падаан** and **Орлогодох** belong to Warehouse. POS reads the available stock and lot references needed for checkout. Signing in, refreshing stock and syncing sales do not download supplier invoices. Previously saved supplier invoice lists are no longer opened.
 
-Open an invoice to see its matching stock lines. The server balance excludes local reservations. Cashiers can use the manual cart to sell below zero. The POS shows the expected balance and holds the sale for review if the lot changes or the shortage grows before sync. Barcode scans remain limited to available stock.
-
-Open the list online or choose **Серверээс авах** to download it for your branch. Users with incoming invoice access can renew Windows Hello offline access to include the saved list. Older offline grants keep their original scope.
+The sales screen still shows negative balances. Cashiers can add a shortage to the cart manually. Before sync, the POS checks the selected lot and holds the sale for review if the shortage grows. Barcode scans remain limited to available stock.
 
 ## Offline sales and end-of-day sync
 

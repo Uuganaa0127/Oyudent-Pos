@@ -562,9 +562,7 @@ extension _SaleStorage on _PosShellState {
       if (!active()) return;
       final initial = snapshot == null;
       _installCatalog(next, cached: false, selectBuyer: initial);
-      final receipts = _refreshKnownIncoming();
       if (initial) await _offerDraft();
-      await receipts;
       if (!active()) return;
       try {
         final orders = await history;

@@ -2,7 +2,7 @@
 
 The Windows cashier uses `https://api.oyudent.com/admin/api/v1` unless another host is shown.
 
-The POS reads product categories, branch stock, variants and lots for sales. It excludes internal transfers from customer collections. Catalogue editing and receiving are handled separately.
+The POS reads product categories, branch stock, variants and lots for sales. It excludes internal transfers from customer collections. Only Warehouse handles catalogue editing and receiving. POS keeps the lot reference supplied with stock for checkout and reconciliation. It makes no calls to the supplier invoice register.
 
 ## Loans and reports
 
