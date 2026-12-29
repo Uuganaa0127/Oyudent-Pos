@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as im;
 import 'package:oyudent_pos/main.dart';
 import 'package:oyudent_pos/services/messenger_vault.dart';
 
@@ -25,6 +26,20 @@ class MemoryPages implements MessengerCredentialStore {
 class InboxFixture {
   final vault = MemoryPages();
   final posts = <String>[];
+  final photoRequests = <http.Request>[];
+  Uint8List? photo;
+  late Directory dir;
+  int oimonPrice = 79000;
+
+  List<File> get learnedFiles => dir
+      .listSync(recursive: true)
+      .whereType<File>()
+      .where(
+        (file) =>
+            file.parent.uri.pathSegments.contains('photo-learning') &&
+            file.path.endsWith('.json'),
+      )
+      .toList();
   String incoming = 'Do you have Filtek Flowable A2? How much?';
   int revision = 1;
   int centechRevision = 1;
@@ -45,6 +60,14 @@ class InboxFixture {
   Future<http.Response> request(http.Request request) async {
     final uri = request.url;
     if (uri.host == 'api.github.com') return http.Response('', 404);
+    if (uri.host == 'scontent.xx.fbcdn.net' && photo != null) {
+      photoRequests.add(request);
+      return http.Response.bytes(
+        photo!,
+        200,
+        headers: {'content-type': 'image/png'},
+      );
+    }
     if (uri.host == 'graph.facebook.com') {
       final path = uri.path;
       final auth = request.headers['Authorization'];
@@ -82,6 +105,18 @@ class InboxFixture {
             ],
           },
           if (withText) 'message': incoming,
+          if (photo != null &&
+              (uri.queryParameters['fields'] ?? '').contains('attachments'))
+            'attachments': {
+              'data': [
+                {
+                  'image_data': {
+                    'url':
+                        'https://scontent.xx.fbcdn.net/product.png?sig=private-$currentRevision',
+                  },
+                },
+              ],
+            },
         },
       ];
       if (path == '/v27.0/me')
@@ -151,7 +186,7 @@ class InboxFixture {
             'sku': 'FF-A2',
             'product_id': 'p',
             'variant_id': 'v',
-            'unit_price': wh == 'Oimon' ? 79000 : 67000,
+            'unit_price': wh == 'Oimon' ? oimonPrice : 67000,
             'quantity': wh == 'Oimon' ? 5 : 8,
             'branch_id': branch,
           },
@@ -166,7 +201,7 @@ class InboxFixture {
   }
 
   Future<void> run(WidgetTester tester, Future<void> Function() actions) async {
-    final dir = Directory.systemTemp.createTempSync('page-mock-');
+    dir = Directory.systemTemp.createTempSync('page-mock-');
     addTearDown(() => dir.deleteSync(recursive: true));
     tester.view.physicalSize = const Size(1250, 760);
     tester.view.devicePixelRatio = 1;
@@ -231,7 +266,163 @@ Future<void> pollAlerts(WidgetTester t) async {
   await t.pumpAndSettle();
 }
 
+// Allow real decode, matching and persistence isolates to finish while keeping
+// the inbox's polling clock under the widget test's control.
+Future<void> _waitPhoto(
+  WidgetTester t,
+  Finder widget, {
+  bool present = true,
+}) async {
+  for (int i = 0; i < 150; i++) {
+    await t.pump(const Duration(milliseconds: 20));
+    if (widget.evaluate().isNotEmpty == present) return;
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+  }
+  expect(widget, present ? findsOneWidget : findsNothing);
+}
+
+InboxFixture _photoInbox({String caption = ''}) => InboxFixture()
+  ..incoming = caption
+  ..photo = im.encodePng(
+    im.Image(width: 64, height: 48)..clear(im.ColorRgb8(20, 60, 220)),
+  );
+
+Future<void> _openPhoto(WidgetTester t, InboxFixture f) async {
+  await press(t, byId('photo-match-client-${f.revision}-0'));
+  await _waitPhoto(t, byId('photo-search'));
+  expect(byId('photo-review'), findsOneWidget);
+  expect(t.widget<FilledButton>(byId('photo-confirm')).onPressed, isNull);
+}
+
 void main() {
+  testWidgets(
+    'A photo-only message learns after staff confirmation, then suggests that variant for a later photo without sending',
+    (t) async {
+      final f = _photoInbox();
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, byId('messenger-thread-t_101'));
+        expect(draft(t), isEmpty);
+        expect(f.photoRequests, isEmpty);
+
+        final product = byId('photo-item-["p","v"]');
+        await _openPhoto(t, f);
+        final request = f.photoRequests.single;
+        expect(request.method, 'GET');
+        expect(request.headers['Authorization'], isNull);
+        expect(product, findsNothing);
+        await t.enterText(byId('photo-search'), 'Filtek A2');
+        await t.pump();
+        await press(t, product);
+        expect(f.learnedFiles, isEmpty);
+        expect(f.posts, isEmpty);
+        await press(t, byId('photo-confirm'));
+        await _waitPhoto(t, byId('photo-review'), present: false);
+        await t.pumpAndSettle();
+        final confirmed = draft(t);
+        expect(confirmed, contains('Filtek Flowable (A2)'));
+        expect(confirmed, contains('79,000'));
+        expect(confirmed, isNot(contains('67,000')));
+        expect(f.posts, isEmpty);
+        final memory = f.learnedFiles.single.readAsStringSync();
+        expect(jsonDecode(memory)['examples'], hasLength(1));
+        expect(memory, isNot(contains('private-')));
+        expect(memory, isNot(contains('Номин')));
+        expect(memory, isNot(contains(base64Encode(f.photo!))));
+
+        await press(t, byId('photo-settings'));
+        await _waitPhoto(t, byId('photo-count'));
+        expect(
+          t.widget<Text>(byId('photo-count')).data,
+          '1 жишээ · 1 хувилбар',
+        );
+        for (final key in ['photo-export', 'photo-import']) {
+          expect(t.widget<OutlinedButton>(byId(key)).onPressed, isNotNull);
+        }
+        await press(t, byId('photo-close-settings'));
+        expect(draft(t), confirmed);
+
+        f.revision++;
+        await press(t, byId('messenger-refresh'));
+        expect(draft(t), isEmpty);
+        await _openPhoto(t, f);
+        expect(f.photoRequests, hasLength(2));
+        expect(find.textContaining('Сурсан жишээ'), findsOneWidget);
+        expect(product, findsOneWidget);
+        await press(t, product);
+        await press(t, byId('photo-confirm'));
+        await _waitPhoto(t, byId('photo-review'), present: false);
+        await t.pumpAndSettle();
+        expect(draft(t), confirmed);
+        expect(
+          jsonDecode(f.learnedFiles.single.readAsStringSync())['examples'],
+          hasLength(1),
+        );
+        await press(t, byId('messenger-review'));
+        expect(f.posts, isEmpty);
+        await press(t, byId('messenger-approve'));
+        expect(f.posts, [confirmed]);
+      });
+    },
+  );
+
+  testWidgets(
+    'Captioned photos wait for review. Asking for a clearer label never learns or sends',
+    (t) async {
+      final f = _photoInbox(caption: 'Filtek Flowable A2 price?');
+      await f.run(t, () async {
+        await connect(t);
+        await press(t, byId('messenger-thread-t_101'));
+        expect(draft(t), isEmpty);
+        await _openPhoto(t, f);
+        await press(t, byId('photo-item-["p","v"]'));
+        await press(t, byId('photo-clarify'));
+        expect(draft(t), contains('REF'));
+        expect(draft(t), isNot(contains('79,000')));
+        expect(f.learnedFiles, isEmpty);
+        expect(f.posts, isEmpty);
+        await press(t, byId('photo-settings'));
+        await _waitPhoto(t, byId('photo-count'));
+        expect(
+          t.widget<Text>(byId('photo-count')).data,
+          '0 жишээ · 0 хувилбар',
+        );
+        expect(
+          t.widget<OutlinedButton>(byId('photo-export')).onPressed,
+          isNull,
+        );
+        expect(
+          t.widget<OutlinedButton>(byId('photo-import')).onPressed,
+          isNotNull,
+        );
+        await press(t, byId('photo-close-settings'));
+      });
+    },
+  );
+
+  testWidgets('A changed price blocks learning and a stale photo quote', (
+    t,
+  ) async {
+    final f = _photoInbox(caption: 'Filtek A2');
+    await f.run(t, () async {
+      await connect(t);
+      await press(t, byId('messenger-thread-t_101'));
+      await _openPhoto(t, f);
+      await press(t, byId('photo-item-["p","v"]'));
+      f.oimonPrice = 81000;
+      await press(t, byId('photo-confirm'));
+      expect(find.textContaining('Үлдэгдэл өөрчлөгдсөн'), findsOneWidget);
+      expect(f.learnedFiles, isEmpty);
+      await press(
+        t,
+        find.descendant(of: byId('photo-review'), matching: find.text('Буцах')),
+      );
+      expect(draft(t), isEmpty);
+      expect(f.posts, isEmpty);
+    });
+  });
   testWidgets('Reading before the next poll suppresses a late alert', (
     t,
   ) async {

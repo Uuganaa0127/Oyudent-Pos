@@ -327,7 +327,13 @@ class _FacebookInboxState extends State<_FacebookInbox> {
       );
     if (newest != null &&
         guard.eligible(pageId: pageId, thread: thread, latest: newest)) {
-      editor._incoming(newest.text);
+      // A caption by itself must never result in a price for an unconfirmed photo.
+      if (newest.photos.isEmpty) {
+        editor._incoming(newest.text);
+      } else {
+        editor._incoming('');
+        editor.input.text = newest.text;
+      }
     } else {
       editor._incoming('');
     }
@@ -681,19 +687,38 @@ class _FacebookInboxState extends State<_FacebookInbox> {
                       style: const TextStyle(color: muted, fontSize: 11),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      message.text.trim().isEmpty
-                          ? t(
-                              'Хавсралт эсвэл текстгүй зурвас',
-                              'Attachment or non-text message',
-                            )
-                          : message.text,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: ink,
-                        height: 1.4,
+                    if (message.text.trim().isNotEmpty ||
+                        ours ||
+                        message.photos.isEmpty)
+                      Text(
+                        message.text.trim().isEmpty
+                            ? t(
+                                'Хавсралт эсвэл текстгүй зурвас',
+                                'Attachment or non-text message',
+                              )
+                            : message.text,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: ink,
+                          height: 1.4,
+                        ),
                       ),
-                    ),
+                    if (!ours)
+                      for (final (index, uri) in message.photos.indexed)
+                        OutlinedButton.icon(
+                          key: ValueKey('photo-match-${message.id}-$index'),
+                          onPressed:
+                              locked ||
+                                  issue != null ||
+                                  editor.widget.loadStock == null ||
+                                  editor._photoStore == null
+                              ? null
+                              : () => _openPhoto(thread, message, uri),
+                          icon: const Icon(Icons.image_search, size: 18),
+                          label: Text(
+                            '${t("Зургаар хайх", "Find by photo")}${message.photos.length > 1 ? " · ${index + 1}" : ""}',
+                          ),
+                        ),
                   ],
                 ),
               ),
@@ -702,6 +727,38 @@ class _FacebookInboxState extends State<_FacebookInbox> {
         ),
       ),
   ]);
+
+  Future<void> _openPhoto(
+    MessengerThread thread,
+    MessengerMessage message,
+    Uri uri,
+  ) async {
+    final latest = messages.firstOrNull;
+    if (latest == null || !active || locked) return;
+    final from = page!;
+    final outgoing = latest.senderId == from.id;
+    final canReply = guard.eligible(
+      pageId: from.id,
+      thread: thread,
+      latest: latest,
+      lastCustomer: outgoing ? _lastCustomer : null,
+    );
+    bool current() =>
+        active &&
+        selected == thread &&
+        page == from &&
+        messages.firstOrNull == latest &&
+        issue == null;
+    await editor._reviewPhoto(
+      fetch: () => session.api.photo(uri),
+      caption: message.text,
+      current: current,
+      canReply: canReply,
+    );
+    if (current() && outgoing && editor.draft.text.isNotEmpty) {
+      setState(() => followUp = true);
+    }
+  }
 
   Widget _conversation() {
     final thread = selected;
@@ -771,6 +828,7 @@ class _FacebookInboxState extends State<_FacebookInbox> {
                   runSpacing: 8,
                   children: [
                     if (!outgoing &&
+                        latest.photos.isEmpty &&
                         latest.text.trim().isNotEmpty &&
                         latest.text.length <= 2000 &&
                         editor.widget.loadStock != null)

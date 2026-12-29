@@ -214,7 +214,7 @@ void main() {
     expect(request.url.path, '/v27.0/t_12/messages');
     expect(
       request.url.queryParameters['fields'],
-      'id,created_time,from,to,message',
+      'id,created_time,from,to,message,attachments{image_data}',
     );
     expect(history.map((m) => m.id), ['m_2', 'm_3', 'm_1']);
     expect(history.first.text, isEmpty);

@@ -59,6 +59,9 @@ class _Api implements MessengerApi {
   Future<List<MessengerMessage>> messages(String threadId) =>
       fail('Linking a Page must not open a customer thread');
   @override
+  Future<Uint8List> photo(Uri uri) =>
+      fail('Linking a Page must not fetch customer photos');
+  @override
   Future<String> sendText({
     required String pageId,
     required String recipientId,

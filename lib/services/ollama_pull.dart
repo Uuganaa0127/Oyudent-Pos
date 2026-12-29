@@ -19,6 +19,7 @@ class OllamaPull {
 
   OllamaPull.forTesting(this._client);
 
+  static const String visionModel = 'qwen3-vl:2b';
   static const String model = 'qwen3:1.7b';
   static const _cancelled = OllamaFailure('Ollama download cancelled.');
   static const _invalid = OllamaFailure(
@@ -36,7 +37,10 @@ class OllamaPull {
     unawaited(_lines?.cancel());
   }
 
-  Future<void> download(void Function(double? progress) onProgress) async {
+  Future<void> download(
+    void Function(double? progress) onProgress, {
+    bool vision = false,
+  }) async {
     if (_stop.isCompleted) throw _cancelled;
     if (_running) throw const OllamaFailure('Download already in progress.');
     _running = true;
@@ -50,7 +54,10 @@ class OllamaPull {
             ..followRedirects = false
             ..maxRedirects = 0
             ..headers['Content-Type'] = 'application/json'
-            ..body = jsonEncode({'model': model, 'stream': true});
+            ..body = jsonEncode({
+              'model': vision ? visionModel : model,
+              'stream': true,
+            });
       final response = await Future.any<http.StreamedResponse>([
         _client.send(request),
         _stop.future.then<http.StreamedResponse>((_) => throw _cancelled),

@@ -67,6 +67,16 @@ List<SocialItem> socialStock(List<Product> products, DateTime now) {
         ? 'nitrile'
         : '';
     return SocialItem(
+      photoKey: jsonEncode([
+        row['product_id'].toString(),
+        row['variant_id'].toString(),
+      ]),
+      imageUrl: first.imageUrl,
+      barcodes: lots
+          .map((p) => p.barcode.trim())
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList(),
       name: first.name,
       sku: sku ?? '',
       barcode: first.barcode,

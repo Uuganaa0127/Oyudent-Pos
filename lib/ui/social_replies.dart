@@ -20,6 +20,7 @@ class _SocialReplies extends StatefulWidget {
     required this.mn,
     required this.loadStock,
     required this.settings,
+    required this.photoFile,
     required this.account,
     required this.branchId,
     required this.branchIds,
@@ -48,7 +49,7 @@ class _SocialReplies extends StatefulWidget {
   final SalesWarehouse? location;
   final bool mn;
   final Future<List<Product>> Function()? loadStock;
-  final File? settings;
+  final File? settings, photoFile;
 
   @override
   State<_SocialReplies> createState() => _SocialRepliesState();
@@ -114,7 +115,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
   int? sample;
   int generation = 0;
   String channel = 'Messenger';
-  String? filePath, model, error, engine;
+  String? filePath, model, error, engine, visionModel;
   SocialMatch? result;
   AiSuggestion? suggestion;
   OllamaClient? client;
@@ -140,6 +141,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
         enabled = data['enabled'] != false;
         filePath = data['gguf'] as String?;
         model = data['ollama'] as String?;
+        visionModel = data['vision'] as String?;
       } else if (SocialGguf.supported) {
         final file = File(
           '${File(Platform.resolvedExecutable).parent.path}/data/social-model.txt',
@@ -169,6 +171,7 @@ class _SocialRepliesState extends State<_SocialReplies> {
         'enabled': enabled,
         'gguf': filePath,
         'ollama': model,
+        'vision': visionModel,
       });
     } catch (_) {
       _notice(
@@ -180,6 +183,27 @@ class _SocialRepliesState extends State<_SocialReplies> {
         failed: true,
       );
     }
+  }
+
+  void _chooseVision(String? value) {
+    setState(() => visionModel = value);
+    _saveSettings();
+  }
+
+  void _stopDraft() => setState(_stop);
+
+  void _setPhotoReply(SocialMatch reply) {
+    setState(() {
+      _clear();
+      result = reply;
+      draft.text = reply.draft;
+      engine = reply.requested == null
+          ? t('Шошго тодруулах', 'Request a clearer label')
+          : t(
+              'Ажилтан баталгаажуулсан · Зургаар хайх',
+              'Photo match confirmed by staff',
+            );
+    });
   }
 
   void _stop() {
@@ -593,6 +617,17 @@ class _SocialRepliesState extends State<_SocialReplies> {
             ),
         ],
       ),
+    if (!demo) ...[
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        key: const ValueKey('photo-open-file'),
+        onPressed: busy || widget.loadStock == null || _photoStore == null
+            ? null
+            : _localPhoto,
+        icon: const Icon(Icons.image_search, size: 18),
+        label: Text(t('Зургаар хайх', 'Find by photo')),
+      ),
+    ],
     const SizedBox(height: 14),
     TextField(
       key: const ValueKey('social-input'),
@@ -965,6 +1000,12 @@ class _SocialRepliesState extends State<_SocialReplies> {
                 label: Text(t('Facebook чат', 'Facebook inbox')),
               ),
               _setupAiButton(),
+              OutlinedButton.icon(
+                key: const ValueKey('photo-settings'),
+                onPressed: _photoStore == null || busy ? null : _photoSettings,
+                icon: const Icon(Icons.photo_library_outlined, size: 18),
+                label: Text(t('Зургийн сан ба AI', 'Photo learning & AI')),
+              ),
               for (final examples in [false, true])
                 OutlinedButton.icon(
                   key: ValueKey(examples ? 'social-samples' : 'social-live'),

@@ -7,6 +7,9 @@ class SocialItem {
     required this.sku,
     required this.stock,
     required this.price,
+    this.photoKey = '',
+    this.imageUrl,
+    this.barcodes = const [],
     this.variant = '',
     this.barcode = '',
     this.category = '',
@@ -15,6 +18,10 @@ class SocialItem {
   });
 
   final String name, sku, variant, barcode, category, aliases, comparisonGroup;
+  // For local photo matching only. Never include these in AI prompts.
+  final String photoKey;
+  final String? imageUrl;
+  final List<String> barcodes;
   final num stock;
   final int price;
 
@@ -243,8 +250,23 @@ SocialMatch matchSocial(
   List<SocialItem> items, {
   String? suggestedSku,
   String? intent,
+}) => _draftSocial(message, items, suggestedSku: suggestedSku, intent: intent);
+
+SocialMatch confirmedPhotoReply(
+  SocialItem item,
+  String caption, {
+  required bool english,
+}) => _draftSocial(caption, [item], selected: item, defaultEnglish: english);
+
+SocialMatch _draftSocial(
+  String message,
+  List<SocialItem> items, {
+  String? suggestedSku,
+  String? intent,
+  SocialItem? selected,
+  bool defaultEnglish = false,
 }) {
-  final en = _english(message);
+  final en = message.trim().isEmpty ? defaultEnglish : _english(message);
   final raw = _clean(message);
   final counts = _quantity.allMatches(raw).toList();
   final count = counts.isEmpty ? 1 : int.tryParse(counts.first[1]!) ?? 0;
@@ -273,6 +295,7 @@ SocialMatch matchSocial(
           : 'Сайн байна уу? Хөнгөлөлт үзүүлэх боломжтой эсэхийг шалгая. Барааны код, тоо ширхгийг баталгаажуулж өгнө үү.',
     );
   }
+  if (selected != null) return _stockReply(selected, items, count, en, intent);
   final query = _withoutCount(raw);
   final hits = _search(query, items).toList();
   final coded = hits.any((h) => h.rank == 4);
@@ -311,7 +334,16 @@ SocialMatch matchSocial(
                 : 'Сайн байна уу? Барааны нэр, загвар эсвэл шошгоны зургийг явуулна уу. Үлдэгдлийг шалгаад хариу өгье.'),
     );
   }
-  final item = matches.single.item;
+  return _stockReply(matches.single.item, items, count, en, intent);
+}
+
+SocialMatch _stockReply(
+  SocialItem item,
+  List<SocialItem> items,
+  int count,
+  bool en,
+  String? intent,
+) {
   final stock = item.stock.isFinite && item.stock > 0 ? item.stock : 0;
   final status = stock >= count
       ? 'available'

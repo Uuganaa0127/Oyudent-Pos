@@ -40,9 +40,13 @@ class MessengerMessage {
     required this.recipientId,
     required this.created,
     required this.text,
+    this.photos = const [],
   });
   final String id, senderId, recipientId, text;
   final DateTime created;
+
+  /// Short-lived signed CDN URLs. Keep these in the open conversation only.
+  final List<Uri> photos;
 }
 
 /// Graph errors and paging URLs can contain credentials. Only app-defined
@@ -106,6 +110,47 @@ List<dynamic> _rows(_Json json) {
   final rows = json['data'];
   if (rows is! List) throw _invalid;
   return rows;
+}
+
+final _photoHost = RegExp(r'^(?:[a-z0-9-]+\.)+(?:fbcdn\.net|fbsbx\.com)$');
+
+bool _isPhotoUrl(Uri uri) {
+  if (uri.scheme != 'https' ||
+      uri.userInfo.isNotEmpty ||
+      uri.port != 443 ||
+      !_photoHost.hasMatch(uri.host) ||
+      uri.hasFragment ||
+      uri.toString().length > 8192) {
+    return false;
+  }
+  try {
+    return !uri.queryParameters.keys.any(
+      (key) => key.toLowerCase() == 'access_token',
+    );
+  } on FormatException {
+    return false;
+  }
+}
+
+List<Uri> _photos(Object? attachments) {
+  final rows = attachments is _Json ? attachments['data'] : null;
+  if (rows is! List) return const [];
+  final photos = <Uri>{};
+  for (final row in rows.whereType<_Json>()) {
+    final image = row['image_data'];
+    if (image is! _Json || image['render_as_sticker'] == true) continue;
+    for (final field in ['url', 'preview_url']) {
+      final url = image[field];
+      if (url is! String || url.length > 8192) continue;
+      final uri = Uri.tryParse(url);
+      if (uri != null && _isPhotoUrl(uri)) {
+        photos.add(uri);
+        break;
+      }
+    }
+    if (photos.length == 30) break;
+  }
+  return List.unmodifiable(photos);
 }
 
 /// One Facebook Page session. The caller verifies the thread and obtains
@@ -269,10 +314,19 @@ class MessengerApi {
   Future<List<MessengerMessage>> messages(String threadId) async {
     if (_alertsOnly) throw const MessengerException('permission');
     if (!_threadId.hasMatch(threadId)) throw _invalid;
-    final data = await _request(
+    const fields = 'id,created_time,from,to,message';
+    Future<_Json> read(String requested) => _request(
       '$threadId/messages',
-      query: {'fields': 'id,created_time,from,to,message', 'limit': '30'},
+      query: {'fields': requested, 'limit': '30'},
     );
+    _Json data;
+    try {
+      data = await read('$fields,attachments{image_data}');
+    } on MessengerException catch (error) {
+      // Some Pages can read messages without access to attachment fields.
+      if (error.graphCode != 100 && error.code != 'permission') rethrow;
+      data = await read(fields);
+    }
     final result = <MessengerMessage>[];
     final ids = <String>{};
     // Dropping a malformed message would make an older message look current.
@@ -301,6 +355,7 @@ class MessengerApi {
           recipientId: recipient,
           created: _date(row['created_time']),
           text: text as String? ?? '',
+          photos: _photos(row['attachments']),
         ),
       );
     }
@@ -312,6 +367,65 @@ class MessengerApi {
         return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
       });
     return List.unmodifiable(ordered.map((entry) => entry.$2));
+  }
+
+  /// Fetch a selected photo without ever forwarding the Page bearer header.
+  Future<Uint8List> photo(Uri uri) async {
+    if (_alertsOnly) throw const MessengerException('permission');
+    if (_closed) throw _auth;
+    if (!_isPhotoUrl(uri)) throw _invalid;
+    final abort = Completer<void>();
+    final request =
+        http.AbortableRequest('GET', uri, abortTrigger: abort.future)
+          ..followRedirects = false
+          ..maxRedirects = 0
+          ..headers['Accept'] = 'image/jpeg,image/png,image/webp';
+    try {
+      final image = await _readPhoto(request).timeout(
+        _timeout,
+        onTimeout: () {
+          abort.complete();
+          throw _offline;
+        },
+      );
+      if (_closed) throw _auth;
+      return image;
+    } on MessengerException {
+      rethrow;
+    } catch (_) {
+      // A transport exception may contain the signed URL.
+      throw _offline;
+    }
+  }
+
+  Future<Uint8List> _readPhoto(http.Request request) async {
+    const limit = 8 * 1024 * 1024;
+    final response = await _client.send(request);
+    final mime = response.headers['content-type']
+        ?.split(';')
+        .first
+        .trim()
+        .toLowerCase();
+    if (response.statusCode != 200 ||
+        (response.contentLength ?? 0) > limit ||
+        !const {'image/jpeg', 'image/png', 'image/webp'}.contains(mime)) {
+      await response.stream.listen(null).cancel();
+      throw _invalid;
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      if (bytes.length + chunk.length > limit) throw _invalid;
+      bytes.add(chunk);
+    }
+    final image = bytes.takeBytes();
+    final format = switch (image) {
+      [0xff, 0xd8, 0xff, ...] => 'image/jpeg',
+      [137, 80, 78, 71, 13, 10, 26, 10, ...] => 'image/png',
+      [82, 73, 70, 70, _, _, _, _, 87, 69, 66, 80, ...] => 'image/webp',
+      _ => null,
+    };
+    if (format != mime) throw _invalid;
+    return image;
   }
 
   Future<String> sendText({

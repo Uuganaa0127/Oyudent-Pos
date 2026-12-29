@@ -1440,6 +1440,15 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                           mn: _mongolian,
                           branch: currentWarehouse,
                           location: _salesLocation,
+                          photoFile:
+                              activeDraftUser == null ||
+                                  selectedBranchId == null ||
+                                  _salesLocation == null
+                              ? null
+                              : _posFile('photo-learning', [
+                                  selectedBranchId!,
+                                  _salesLocation!.name,
+                                ], directory: widget.draftDirectory),
                           settings: activeDraftUser == null
                               ? null
                               : _posFile('social-settings', [
