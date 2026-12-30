@@ -31,6 +31,21 @@ class _SaleIndex {
   // A scanner supplies an exact code. Keep leading zeros and every lot
   // with that code, then check current cart quantities at scan time.
   late final byBarcode = _barcodeIndex();
+  List<int>? matchBarcode(String code) {
+    final exact = byBarcode[code];
+    if (exact != null) return exact;
+    // A UPC-A and an EAN-13 with one extra leading zero encode the same
+    // bars. Never strip other zeros or reinterpret arbitrary numeric IDs.
+    if (!RegExp(r'^0?[0-9]{12}$').hasMatch(code)) return null;
+    final upc = code.length == 12 ? code : code.substring(1);
+    var checksum = 0;
+    for (var i = 0; i < upc.length; i++) {
+      checksum += (upc.codeUnitAt(i) - 48) * (i.isEven ? 3 : 1);
+    }
+    if (checksum % 10 != 0) return null;
+    return byBarcode[code.length == 12 ? '0$code' : upc];
+  }
+
   Map<String, List<int>> _barcodeIndex() {
     final positions = <String, List<int>>{};
     for (final (index, product) in products.indexed) {

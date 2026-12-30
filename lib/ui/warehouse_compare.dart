@@ -340,8 +340,11 @@ class _WarehouseComparisonState extends State<_WarehouseComparison> {
             controller: search,
             autofocus: true,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+            decoration: InputDecoration(
+              prefixIcon: _ScanButton(
+                key: const ValueKey('scan-comparison'),
+                onCode: (code) => setState(() => search.text = code),
+              ),
               hintText: 'Нэр, баркод, лот, тавиур',
             ),
           ),

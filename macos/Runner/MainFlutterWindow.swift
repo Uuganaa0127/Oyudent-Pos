@@ -1,4 +1,6 @@
 import Cocoa
+import AVFoundation
+import IOKit.hid
 import PDFKit
 import FlutterMacOS
 import Security
@@ -13,6 +15,7 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     MessengerKeychain.install(on: flutterViewController.engine.binaryMessenger)
     OllamaLauncher.install(on: flutterViewController.engine.binaryMessenger)
+    BarcodeCamera.install(on: flutterViewController.engine.binaryMessenger)
 
     let printing = FlutterMethodChannel(name: "oyudent/printing", binaryMessenger: flutterViewController.engine.binaryMessenger)
     printing.setMethodCallHandler { call, reply in
@@ -150,5 +153,203 @@ private enum MessengerKeychain {
     default:
       return FlutterMethodNotImplemented
     }
+  }
+}
+
+/// All capture, switching, and frame delivery share a serial queue. Device
+/// discovery never opens an input. Only the current scan may request video.
+private final class BarcodeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+  private let queue = DispatchQueue(label: "com.oyudent.pos.barcode-camera", qos: .userInitiated)
+  private var sessionID: Int?
+  private var pending: (token: UUID, reply: FlutterResult)?
+  private var capture: (session: AVCaptureSession, camera: AVCaptureDevice, output: AVCaptureVideoDataOutput)?
+  private var latest: CVPixelBuffer?
+
+  static func install(on messenger: FlutterBinaryMessenger) {
+    let scanner = BarcodeCamera()
+    let channel = FlutterMethodChannel(name: "oyudent/scanner", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, reply in
+      scanner.queue.async {
+        scanner.handle(call.method, args: call.arguments as? [String: Any] ?? [:]) { value in
+          DispatchQueue.main.async { reply(value) }
+        }
+      }
+    }
+  }
+
+  private static func cameras() -> [AVCaptureDevice] {
+    let types: [AVCaptureDevice.DeviceType]
+    if #available(macOS 14, *) {
+      types = [.builtInWideAngleCamera, .external, .continuityCamera]
+    } else {
+      types = [.builtInWideAngleCamera, .externalUnknown]
+    }
+    return AVCaptureDevice.DiscoverySession(
+      deviceTypes: types, mediaType: .video, position: .unspecified
+    ).devices.filter { $0.isConnected }
+  }
+
+  // Inspect public device metadata only. Never open a keyboard or install an
+  // event tap. Generic keyboard-mode readers still work via Flutter text input.
+  private static func readers() -> [String] {
+    var iterator: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDDevice"), &iterator)
+            == KERN_SUCCESS else { return [] }
+    defer { IOObjectRelease(iterator) }
+    var names = Set<String>()
+    while true {
+      let entry = IOIteratorNext(iterator)
+      if entry == 0 { break }
+      defer { IOObjectRelease(entry) }
+      func property(_ key: String) -> Any? {
+        IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+      }
+      let name = (property(kIOHIDProductKey) as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let usage = property(kIOHIDPrimaryUsagePageKey) as? Int
+      let pairs = property(kIOHIDDeviceUsagePairsKey) as? [[String: Any]] ?? []
+      if usage == kHIDPage_BarCodeScanner ||
+          pairs.contains(where: { $0[kIOHIDDeviceUsagePageKey] as? Int == kHIDPage_BarCodeScanner }) ||
+          name.range(of: #"(?i)bar[ -]?code|(?:^|\s)(?:QR|HID|USB|BT) scanner\b"#, options: .regularExpression) != nil {
+        names.insert(name.isEmpty ? "HID Barcode Scanner" : name)
+      }
+    }
+    return names.sorted()
+  }
+
+  private func error(_ code: String) -> FlutterError {
+    FlutterError(code: code, message: nil, details: nil)
+  }
+
+  private func handle(_ method: String, args: [String: Any], reply: @escaping FlutterResult) {
+    if method == "devices" {
+      let cameras = Self.cameras().map { ["id": $0.uniqueID, "name": $0.localizedName] }
+      reply(["cameras": cameras, "readers": Self.readers()])
+      return
+    }
+    guard let id = args["session"] as? Int else { reply(error("arguments")); return }
+    switch method {
+    case "start":
+      guard let cameraID = args["cameraId"] as? String else { reply(error("arguments")); return }
+      close()
+      guard let camera = Self.cameras().first(where: { $0.uniqueID == cameraID }) else {
+        reply(error("unavailable"))
+        return
+      }
+      sessionID = id
+      let token = UUID()
+      pending = (token, reply)
+      AVCaptureDevice.requestAccess(for: .video) { allowed in
+        self.queue.async {
+          // The cashier might switch cameras or close the dialog during the permission prompt.
+          guard self.pending?.token == token else { return }
+          self.pending = nil
+          let failure = allowed ? self.open(camera) : "permission"
+          if let failure = failure {
+            self.close()
+            reply(self.error(failure))
+          } else {
+            reply(nil)
+          }
+        }
+      }
+    case "frame":
+      guard id == sessionID else { reply(error("disconnected")); return }
+      guard let current = capture, current.session.isRunning, current.camera.isConnected else {
+        close()
+        reply(error("disconnected"))
+        return
+      }
+      guard let buffer = latest else { reply(nil); return }
+      latest = nil
+      reply(Self.frame(buffer))
+    case "stop":
+      if id == sessionID { close() }
+      reply(nil)
+    default:
+      reply(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func open(_ camera: AVCaptureDevice) -> String? {
+    guard camera.isConnected else { return "disconnected" }
+    let session = AVCaptureSession()
+    guard let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
+      return "busy"
+    }
+    session.addInput(input)
+    for preset: AVCaptureSession.Preset in [.hd1280x720, .vga640x480, .medium] {
+      if session.canSetSessionPreset(preset) {
+        session.sessionPreset = preset
+        break
+      }
+    }
+    let output = AVCaptureVideoDataOutput()
+    guard session.canAddOutput(output) else { return "unavailable" }
+    session.addOutput(output)
+    let formats = [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                   kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_32BGRA]
+    guard let format = formats.first(where: output.availableVideoPixelFormatTypes.contains) else {
+      return "unavailable"
+    }
+    output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: format]
+    output.alwaysDiscardsLateVideoFrames = true
+    output.setSampleBufferDelegate(self, queue: queue)
+    capture = (session, camera, output)
+    session.startRunning()
+    return session.isRunning ? nil : "busy"
+  }
+
+  private func close() {
+    sessionID = nil
+    pending?.reply(error("disconnected"))
+    pending = nil
+    capture?.output.setSampleBufferDelegate(nil, queue: nil)
+    capture?.session.stopRunning()
+    capture = nil
+    latest = nil
+  }
+
+  func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                     from connection: AVCaptureConnection) {
+    guard capture?.output === output else { return }
+    latest = CMSampleBufferGetImageBuffer(sampleBuffer)
+  }
+
+  // Copy only on demand. NV12's first plane holds luma, often with padded rows.
+  // Some USB cameras expose BGRA only. Bound both the preview and decode work.
+  private static func frame(_ buffer: CVPixelBuffer) -> [String: Any]? {
+    guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    let format = CVPixelBufferGetPixelFormatType(buffer)
+    let planar = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+      format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    guard planar || format == kCVPixelFormatType_32BGRA else { return nil }
+    let address = planar ? CVPixelBufferGetBaseAddressOfPlane(buffer, 0) : CVPixelBufferGetBaseAddress(buffer)
+    guard let base = address?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    let stride = planar ? CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) : CVPixelBufferGetBytesPerRow(buffer)
+    let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+    let step = max(1, (w + 1279) / 1280, (h + 719) / 720)
+    let width = w / step, height = h / step
+    guard width > 0, height > 0 else { return nil }
+    var bytes = Data(count: width * height)
+    bytes.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+      let pixels = raw.bindMemory(to: UInt8.self).baseAddress!
+      for y in 0..<height {
+        let src = base + y * step * stride
+        let dst = pixels + y * width
+        if planar && step == 1 {
+          dst.update(from: src, count: width)
+        } else if planar {
+          for x in 0..<width { dst[x] = src[x * step] }
+        } else {
+          for x in 0..<width {
+            let p = src + x * step * 4
+            let red = Int(p[2]) * 77, green = Int(p[1]) * 150, blue = Int(p[0]) * 29
+            dst[x] = UInt8((red + green + blue) >> 8)
+          }
+        }
+      }
+    }
+    return ["width": width, "height": height, "bytes": FlutterStandardTypedData(bytes: bytes)]
   }
 }

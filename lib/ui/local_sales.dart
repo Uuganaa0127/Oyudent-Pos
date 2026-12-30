@@ -210,6 +210,7 @@ extension _SalesRecovery on _PosShellState {
     final code = input.trim();
     if (!mounted ||
         _scanning ||
+        !_hasSales ||
         code.isEmpty ||
         page != _PosPage.sales ||
         apiBusy ||
@@ -221,8 +222,9 @@ extension _SalesRecovery on _PosShellState {
     final stock = products;
     _scanning = true;
     try {
-      final indices = _saleIndex.byBarcode[code];
+      final indices = _saleIndex.matchBarcode(code);
       if (indices == null) {
+        searchController.text = code;
         _applySearch(code);
         _notice(context, 'Баркод олдсонгүй: $code');
         searchController.selection = TextSelection(

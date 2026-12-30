@@ -216,8 +216,11 @@ class _LoanItemPickerState extends State<_LoanItemPicker> {
             key: const ValueKey('loan-product-search'),
             controller: search,
             autofocus: true,
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+            decoration: InputDecoration(
+              prefixIcon: _ScanButton(
+                key: const ValueKey('scan-loan-product'),
+                onCode: (code) => setState(() => search.text = code),
+              ),
               hintText: 'Барааны нэр, код, баркод, серийн дугаар',
             ),
             onChanged: (_) => setState(() {}),
@@ -316,10 +319,17 @@ class _LoanItemPickerState extends State<_LoanItemPicker> {
           key: const ValueKey('loan-product-serial'),
           controller: serial,
           autofocus: picked?.productId != null,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Серийн дугаар',
             hintText: 'Гараар оруулах эсвэл сканнердах',
-            prefixIcon: Icon(Icons.qr_code_scanner_rounded),
+            prefixIcon: _ScanButton(
+              key: const ValueKey('scan-loan-serial'),
+              serial: true,
+              onCode: (code) => setState(() {
+                serial.text = code;
+                error = null;
+              }),
+            ),
           ),
         ),
         TextField(

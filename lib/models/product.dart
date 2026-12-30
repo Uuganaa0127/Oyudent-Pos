@@ -25,6 +25,14 @@ String _productLot(Map row) => _productValue(row, const [
   'lot',
 ]);
 
+const _barcodeFields = [
+  'barcode',
+  'barCode',
+  'bar_code',
+  'variant_barcode',
+  'variantBarcode',
+];
+
 const _englishNames = ['english_name', 'product_en_name', 'en_name', 'name_en'];
 const _mongolianNames = [
   'product_mn_name',
@@ -209,8 +217,7 @@ class Product {
           ].whereType<String>().where((v) => v.trim().isNotEmpty).firstOrNull ??
           '',
       lotNumber: _productLot(stock),
-      barcode: (stock['barcode'] ?? stock['barCode'] ?? stock['bar_code'] ?? '')
-          .toString(),
+      barcode: _productValue(stock, _barcodeFields),
       quantity: quantity.isFinite ? quantity : 0,
       categoryCode: categoryCode,
       categoryName: categoryName,
@@ -236,7 +243,7 @@ class Product {
       0,
       reference: (product['code'] ?? product['sku'] ?? '').toString(),
       lotNumber: '',
-      barcode: (product['barcode'] ?? '').toString(),
+      barcode: _productValue(product, _barcodeFields),
       quantity: 0,
       categoryCode: _productCategoryCode(product),
       categoryName: categoryName,
@@ -521,6 +528,30 @@ Product _cataloguedStock(
   Map<String, String> categories,
 ) {
   final merged = {...?catalog, ...stock};
+  // Some branches send a blank barcode on the lot and the actual value
+  // on its catalog variant. A sibling variant must never identify this lot.
+  var code = _productValue(stock, _barcodeFields);
+  final id = _productValue(stock, const ['variant_id', 'variantId']);
+  if (code.isEmpty && id.isNotEmpty) {
+    for (final v in [
+      if (merged['variant'] is Map) merged['variant'] as Map,
+      ..._searchVariants(merged['variants']),
+    ]) {
+      if (_productValue(v, const ['variant_id', 'variantId', 'id']) != id ||
+          ['branch_id', 'warehouse_id'].any(
+            (key) =>
+                stock[key] != null &&
+                v[key] != null &&
+                '${stock[key]}' != '${v[key]}',
+          ))
+        continue;
+      code = _productValue(v, _barcodeFields);
+      if (code.isNotEmpty) break;
+    }
+  }
+  if (code.isEmpty && catalog != null)
+    code = _productValue(catalog, _barcodeFields);
+  if (code.isNotEmpty) merged['barcode'] = code;
   _fillCategory(merged, categories, stock: stock, catalog: catalog);
   return Product.fromApi(merged);
 }

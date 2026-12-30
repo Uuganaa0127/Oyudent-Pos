@@ -403,7 +403,10 @@ class _StockOptionsState extends State<_StockOptions> {
         hintText: compact
             ? 'Хувилбар, лот, код'
             : 'Хувилбар, агуулах, лот, баркодоор хайх',
-        prefixIcon: const Icon(Icons.search_rounded, size: 21),
+        prefixIcon: _ScanButton(
+          key: const ValueKey('scan-variant'),
+          onCode: (code) => setState(() => search.text = code),
+        ),
         suffixIcon: search.text.isEmpty
             ? null
             : IconButton(

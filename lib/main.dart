@@ -12,6 +12,9 @@ import 'package:flutter/services.dart'
     show
         rootBundle,
         MethodChannel,
+        PlatformException,
+        KeyEvent,
+        HardwareKeyboard,
         KeyDownEvent,
         LogicalKeyboardKey,
         Clipboard,
@@ -28,6 +31,7 @@ import 'services/sale_queue.dart';
 import 'services/pos_backup.dart';
 import 'services/pos_update.dart';
 import 'services/sales_insights.dart';
+import 'services/scan_camera.dart';
 import 'services/invoice_payment.dart';
 import 'services/payment_register.dart';
 import 'services/server_register.dart';
@@ -80,6 +84,7 @@ part 'ui/warehouse_compare.dart';
 part 'ui/stock_insights.dart';
 
 part 'ui/app_theme.dart';
+part 'ui/barcode_scanner.dart';
 part 'ui/design_tokens.dart';
 part 'ui/desktop_select.dart';
 part 'ui/identity.dart';

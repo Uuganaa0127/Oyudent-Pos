@@ -370,7 +370,16 @@ class _PhotoReviewState extends State<_PhotoReview> {
                   controller: search,
                   enabled: !saving,
                   decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search),
+                    prefixIcon: _ScanButton(
+                      key: const ValueKey('scan-photo-product'),
+                      mn: editor.widget.mn,
+                      onCode: saving
+                          ? null
+                          : (code) => setState(() {
+                              search.text = code;
+                              selected = null;
+                            }),
+                    ),
                     hintText: t(
                       'Бусад бараа · нэр, REF, баркод',
                       'Search all items by name, REF or barcode',

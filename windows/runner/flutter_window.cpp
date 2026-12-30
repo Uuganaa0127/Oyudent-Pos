@@ -28,6 +28,7 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   loan_unlock_ = RegisterLoanUnlock(
       GetHandle(), flutter_controller_->engine()->messenger());
+  scanner_ = RegisterScanner(flutter_controller_->engine()->messenger());
   print_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "oyudent/printing",
@@ -60,6 +61,10 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   if (flutter_controller_) {
+    if (scanner_) {
+      scanner_->SetMethodCallHandler(nullptr);
+      scanner_.reset();
+    }
     if (loan_unlock_) {
       loan_unlock_->SetMethodCallHandler(nullptr);
       loan_unlock_.reset();

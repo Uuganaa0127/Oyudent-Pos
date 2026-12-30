@@ -192,13 +192,94 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   }
 
   bool _scanning = false;
+  String _readerKeys = '';
+  Timer? _readerReset;
+
+  // Keyboard-mode readers are ordinary keyboards to Windows and macOS.
+  // Handle rapid bursts on the live register when a button has focus, but
+  // leave all text editors (including normal product search) to the OS.
+  KeyEventResult _readerKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final focus = FocusManager.instance.primaryFocus;
+    final keys = HardwareKeyboard.instance;
+    if (page != _PosPage.sales ||
+        !_hasSales ||
+        _scanning ||
+        apiBusy ||
+        checkoutBusy ||
+        printedOrder != null ||
+        scanFocus.hasFocus ||
+        keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed ||
+        ModalRoute.isCurrentOf(context) != true ||
+        focus?.context?.findAncestorWidgetOfExactType<EditableText>() != null ||
+        focus?.context?.widget is EditableText ||
+        Scaffold.maybeOf(focus?.context ?? context)?.isDrawerOpen == true) {
+      _readerKeys = '';
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.tab) {
+      final code = _readerKeys;
+      _readerKeys = '';
+      if (code.length < 4) return KeyEventResult.ignored;
+      _scanSale(code);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.shiftLeft ||
+        key == LogicalKeyboardKey.shiftRight) {
+      return KeyEventResult.ignored;
+    }
+    final character = event.character;
+    if (character == null ||
+        character.length != 1 ||
+        character.codeUnitAt(0) < 32 ||
+        _readerKeys.length >= 256) {
+      _readerKeys = '';
+      return KeyEventResult.ignored;
+    }
+    _readerReset?.cancel();
+    _readerKeys += character;
+    _readerReset = Timer(
+      const Duration(milliseconds: 85),
+      () => _readerKeys = '',
+    );
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _openSaleScanner() async {
+    if (!_hasSales ||
+        _scanning ||
+        checkoutBusy ||
+        apiBusy ||
+        printedOrder != null)
+      return;
+    final branch = selectedBranchId;
+    final stock = products;
+    final code = await _readBarcode(context, mn: _mongolian);
+    if (!mounted ||
+        !_hasSales ||
+        page != _PosPage.sales ||
+        branch != selectedBranchId ||
+        !identical(stock, products))
+      return;
+    if (code != null) {
+      await _scanSale(code);
+    } else {
+      _focusScan();
+    }
+  }
+
   Timer? _searchDebounce;
   late final scanFocus = FocusNode(
     onKeyEvent: (_, event) {
       // A Tab suffix should still navigate normally for ordinary text searches.
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
         final code = searchController.text.trim();
-        if (code.isNotEmpty && _saleIndex.byBarcode.containsKey(code)) {
+        if (code.isNotEmpty && _saleIndex.matchBarcode(code) != null) {
           _scanSale(code);
           return KeyEventResult.handled;
         }
@@ -290,6 +371,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _restoreLoans();
+    FocusManager.instance.addEarlyKeyEventHandler(_readerKey);
     noteController.addListener(_saveDraft);
     if (localSession) {
       WidgetsBinding.instance.addObserver(this);
@@ -1111,6 +1193,8 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
     _stopDaily();
     scanTimer?.cancel();
     _searchDebounce?.cancel();
+    FocusManager.instance.removeEarlyKeyEventHandler(_readerKey);
+    _readerReset?.cancel();
     scanFocus.dispose();
     searchController.dispose();
     noteController.dispose();
@@ -1487,6 +1571,8 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                               if (!apiBusy && apiCompanies.isNotEmpty)
                                 const SingleActivator(LogicalKeyboardKey.f4):
                                     _pickCompany,
+                              const SingleActivator(LogicalKeyboardKey.f8):
+                                  _openSaleScanner,
                               const SingleActivator(LogicalKeyboardKey.f9):
                                   _reviewTicket,
                             },
@@ -1721,12 +1807,13 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                       'Product, code or barcode',
                     ),
                     hintStyle: const TextStyle(color: muted, fontSize: 13),
-                    prefixIcon: Tooltip(
-                      message: _t(
-                        'Монгол, англи нэр, баркод, лот, тавиураар хайна',
-                        'Search by name, barcode, lot or shelf',
-                      ),
-                      child: const Icon(
+                    prefixIcon: IconButton(
+                      key: const ValueKey('scan-sale'),
+                      tooltip: _t('Баркод уншуулах · F8', 'Scan barcode · F8'),
+                      onPressed: _hasSales && printedOrder == null
+                          ? _openSaleScanner
+                          : null,
+                      icon: const Icon(
                         Icons.qr_code_scanner_rounded,
                         color: green,
                         size: 23,

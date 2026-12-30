@@ -24,6 +24,15 @@ When the server keeps goods in transit, the receiving branch opens a **Замд 
 
 The sales screen still shows negative balances. Cashiers can add a shortage to the cart manually. Before sync, the POS checks the selected lot and holds the sale for review if the shortage grows. Barcode scans remain limited to available stock.
 
+## Scan a barcode
+
+Click the scanner icon in **Борлуулалт** or press **F8**. The same scanner opens in variant search, branch stock comparison, the loan product and serial fields, and social photo review. Only the sales register adds a unit to the cart. Other fields use the result for lookup or to fill the chosen serial field.
+
+- Use USB or Bluetooth scanners in **keyboard (HID) mode** with an **Enter** or **Tab** suffix. A reader may appear to the operating system as an ordinary keyboard. In Sales, **F2** focuses the search box for direct scans. The scanner dialog also accepts typed codes. Serial port, proprietary and raw HID POS reports require a keyboard-mode adapter or driver.
+- POS checks connected devices each time the scanner opens. A named reader takes priority. Otherwise POS starts the first available camera. Use the camera button to switch from a reader, the switch icon to cycle cameras, or refresh after plugging in a device. If access is blocked, allow POS camera access in system privacy settings. Keyboard input remains available.
+- Center one label on the guide line. Two matching camera frames complete one scan. Supported formats include EAN-8/13, UPC-A/E, Code 39/128, QR and Data Matrix. Images stay in memory on this computer. No browser, file picker or AI service is needed. Scanned links are treated as text and never opened.
+- POS checks the selected branch and sellable stock. A shared barcode opens the lot picker. An unknown code stays in search. An exact barcode takes priority over an equivalent UPC-A or zero-prefixed EAN-13.
+
 ## Offline sales and end-of-day sync
 
 At sign-in, you can search and scan as soon as the branch stock and catalogue are ready. Invoice history downloads in the background. Receipt preview uses the next number from the server, including earlier reservations. On older servers the first preview waits for invoice history. To confirm you have the latest offline copy before disconnecting, wait for **Серверээс авах** to finish.
