@@ -73,9 +73,18 @@ class ScanFrame {
   final Uint8List bytes;
   final int width, height;
 
-  static String? _decode(ScanFrame frame) =>
-      decodeBarcodeFrame(frame.bytes, frame.width, frame.height);
-  Future<String?> decode() => compute(_decode, this, debugLabel: 'POS barcode');
+  static String? _decode((ScanFrame, bool) request) {
+    final (frame, qrOnly) = request;
+    return decodeBarcodeFrame(
+      frame.bytes,
+      frame.width,
+      frame.height,
+      qrOnly: qrOnly,
+    );
+  }
+
+  Future<String?> decode({required bool qrOnly}) =>
+      compute(_decode, (this, qrOnly), debugLabel: 'POS QR and barcode');
 
   // Decode the full luminance plane but bound the cost of painting the preview.
   Future<ui.Image> preview() async {

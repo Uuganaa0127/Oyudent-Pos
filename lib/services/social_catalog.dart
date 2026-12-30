@@ -10,6 +10,7 @@ class SocialItem {
     this.photoKey = '',
     this.imageUrl,
     this.barcodes = const [],
+    this.scanLabels = const [],
     this.variant = '',
     this.barcode = '',
     this.category = '',
@@ -22,6 +23,9 @@ class SocialItem {
   final String photoKey;
   final String? imageUrl;
   final List<String> barcodes;
+  // Exact scanner lookup in the manual photo review only. Lot codes are
+  // private inventory data and must stay out of aliases and replies.
+  final List<String> scanLabels;
   final num stock;
   final int price;
 

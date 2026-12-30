@@ -82,6 +82,7 @@ List<SocialItem> socialStock(List<Product> products, DateTime now) {
       barcode: first.barcode,
       variant: variant,
       category: first.categoryName,
+      scanLabels: lots.expand((lot) => lot.labelCodes).toSet().toList(),
       aliases: fields([
         first.reference,
         for (final key in [

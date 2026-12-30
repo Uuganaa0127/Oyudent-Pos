@@ -183,6 +183,8 @@ Iterable<PhotoCandidate> searchPhotoItems(
     final text =
         '${item.label} ${item.sku} ${item.aliases} ${item.barcode} ${item.barcodes.join(' ')}'
             .toLowerCase();
-    if (words.every(text.contains)) yield PhotoCandidate(item, 0);
+    if (item.scanLabels.contains(search.trim()) || words.every(text.contains)) {
+      yield PhotoCandidate(item, 0);
+    }
   }
 }

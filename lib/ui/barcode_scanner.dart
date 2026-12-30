@@ -26,18 +26,75 @@ class _ScanButton extends StatelessWidget {
     tooltip: serial
         ? 'Серийн дугаар уншуулах'
         : mn
-        ? 'Баркод уншуулах'
-        : 'Scan barcode',
+        ? 'QR, баркод уншуулах'
+        : 'Scan QR or barcode',
     icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
     color: green,
     onPressed: onCode == null
         ? null
         : () async {
             final code = await _readBarcode(context, mn: mn, serial: serial);
-            if (code != null && context.mounted) onCode!(code);
+            if (code == null || !context.mounted) return;
+            if (_previewScan(code)) {
+              await _showScanText(context, code, mn: mn);
+              return;
+            }
+            onCode!(code);
           },
   );
 }
+
+// Shelf labels identify a storage location, never a product. Show non-item
+// codes locally, without following a URL or inserting it in a serial field.
+bool _shelfScan(String code) => code.toUpperCase().startsWith('OYSH1-');
+
+bool _previewScan(String code) =>
+    _shelfScan(code) ||
+    code.length > 256 ||
+    RegExp(r'[\x00-\x1f\x7f]').hasMatch(code) ||
+    RegExp(
+      r'^(?:[a-z][a-z0-9+.-]*://|www\.|WIFI:|mailto:|tel:|data:|BEGIN:|\{|\[)',
+      caseSensitive: false,
+    ).hasMatch(code);
+
+Future<void> _showScanText(
+  BuildContext context,
+  String code, {
+  required bool mn,
+}) => showDialog<void>(
+  context: context,
+  builder: (ctx) => AlertDialog(
+    key: const ValueKey('scan-text'),
+    title: Text(mn ? 'QR код уншигдлаа' : 'QR code read'),
+    scrollable: true,
+    content: SizedBox(
+      width: 440,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _shelfScan(code)
+                ? (mn
+                      ? 'Энэ нь тавиурын QR код байна. Барааны шошгыг уншуулна уу.'
+                      : 'This is a shelf QR. Scan the product label instead.')
+                : (mn
+                      ? 'Доорх мэдээллийг зөвхөн энэ төхөөрөмж дээр харуулж байна.'
+                      : 'The contents are shown only on this device.'),
+          ),
+          const SizedBox(height: 12),
+          SelectableText(code, style: const TextStyle(color: ink)),
+        ],
+      ),
+    ),
+    actions: [
+      FilledButton(
+        onPressed: () => Navigator.pop(ctx),
+        child: Text(mn ? 'Хаах' : 'Close'),
+      ),
+    ],
+  ),
+);
 
 class _ScannerDialog extends StatefulWidget {
   const _ScannerDialog({required this.mn, required this.serial});
@@ -66,7 +123,25 @@ class _ScannerDialogState extends State<_ScannerDialog>
   ui.Image? _image;
   String? _warning, _fieldError;
   int _generation = 0;
-  bool _checking = true, _done = false;
+  bool _checking = true, _done = false, _qrOnly = false;
+  int _modeRevision = 0;
+
+  void _changeMode(Set<bool> selection) {
+    final next = selection.single;
+    if (_qrOnly == next) return;
+    setState(() {
+      _qrOnly = next;
+      _modeRevision++;
+      _fieldError = null;
+    });
+    // A named reader can be a 1D laser. QR mode makes the camera
+    // immediately usable even when that reader is still plugged in.
+    if (_qrOnly && _camera == null && _devices.cameras.isNotEmpty) {
+      _start(_devices.cameras.keys.first);
+    }
+    _focus.requestFocus();
+  }
+
   String t(String mn, String en) => widget.mn ? mn : en;
 
   @override
@@ -121,7 +196,7 @@ class _ScannerDialogState extends State<_ScannerDialog>
         _devices = devices;
         _checking = false;
       });
-      if (devices.readers.isEmpty &&
+      if ((_qrOnly || devices.readers.isEmpty) &&
           devices.cameras.isNotEmpty &&
           _input.text.isEmpty) {
         _start(devices.cameras.keys.first);
@@ -168,6 +243,8 @@ class _ScannerDialogState extends State<_ScannerDialog>
     try {
       await camera.start();
       String? last;
+      int? lastMode;
+      final sinceMatch = Stopwatch()..start();
       final waiting = Stopwatch()..start();
       while (_camera == camera) {
         final frame = await camera.frame();
@@ -189,16 +266,25 @@ class _ScannerDialogState extends State<_ScannerDialog>
           });
           // At most one decode in flight. Require agreement on two distinct
           // frames, then stop capture before handing a single result to POS.
-          final code = await frame.decode();
+          final mode = _modeRevision;
+          final code = await frame.decode(qrOnly: _qrOnly);
           if (_camera != camera) return;
+          if (mode != _modeRevision) continue;
+          // A moving QR may briefly fall out of focus between good frames.
           if (code != null &&
               code == last &&
+              lastMode == mode &&
+              sinceMatch.elapsedMilliseconds < 1400 &&
               _input.text.isEmpty &&
               ModalRoute.isCurrentOf(context) == true) {
             _submit(code);
             return;
           }
-          last = code;
+          if (code != null) {
+            last = code;
+            lastMode = mode;
+            sinceMatch.reset();
+          }
         }
         await Future<void>.delayed(const Duration(milliseconds: 80));
       }
@@ -211,13 +297,10 @@ class _ScannerDialogState extends State<_ScannerDialog>
     final code = text.trim();
     if (_done || code.isEmpty || ModalRoute.isCurrentOf(context) != true)
       return;
-    if (code.length > 256 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(code)) {
+    if (code.length > 8192) {
       _stop();
       setState(
-        () => _fieldError = t(
-          'Кодын хэлбэр буруу байна.',
-          'Invalid code format.',
-        ),
+        () => _fieldError = t('Код хэт урт байна.', 'This code is too long.'),
       );
       return;
     }
@@ -239,12 +322,29 @@ class _ScannerDialogState extends State<_ScannerDialog>
             children: [
               if (_image != null) ...[
                 RawImage(image: _image, fit: BoxFit.contain),
-                Center(
-                  child: FractionallySizedBox(
-                    widthFactor: .78,
-                    child: Container(height: 2, color: _mint),
+                if (_qrOnly)
+                  Center(
+                    child: FractionallySizedBox(
+                      heightFactor: .82,
+                      child: AspectRatio(
+                        aspectRatio: 1,
+                        child: DecoratedBox(
+                          key: const ValueKey('scan-qr-guide'),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: _mint, width: 2),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Center(
+                    child: FractionallySizedBox(
+                      widthFactor: .78,
+                      child: Container(height: 2, color: _mint),
+                    ),
                   ),
-                ),
               ] else
                 const Center(child: CircularProgressIndicator(color: _mint)),
             ],
@@ -277,7 +377,7 @@ class _ScannerDialogState extends State<_ScannerDialog>
               child: Text(
                 widget.serial
                     ? t('Серийн дугаар уншуулах', 'Scan serial number')
-                    : t('Баркод уншуулах', 'Scan barcode'),
+                    : t('QR, баркод уншуулах', 'Scan QR or barcode'),
                 style: const TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 19,
@@ -362,23 +462,51 @@ class _ScannerDialogState extends State<_ScannerDialog>
                   ),
                 ],
               ),
+              if (cameras.isNotEmpty && !_checking) ...[
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: false,
+                      icon: const Icon(
+                        Icons.center_focus_strong_rounded,
+                        size: 17,
+                      ),
+                      label: Text(t('Авто', 'Auto')),
+                    ),
+                    const ButtonSegment(
+                      value: true,
+                      icon: Icon(Icons.qr_code_2_rounded, size: 18),
+                      label: Text('QR', key: ValueKey('scan-qr-mode')),
+                    ),
+                  ],
+                  selected: {_qrOnly},
+                  onSelectionChanged: _changeMode,
+                ),
+                const SizedBox(height: 10),
+              ],
               if (_checking) const LinearProgressIndicator(),
               if (active != null) ...[_preview(), const SizedBox(height: 10)],
               Text(
                 _warning ??
                     (active != null
-                        ? t(
-                            'Кодыг зураасны голд хөдөлгөөнгүй барина уу.',
-                            'Hold the code still at the center of the line.',
-                          )
+                        ? _qrOnly
+                              ? t(
+                                  'QR кодыг хүрээ дотор бүтнээр нь багтааж, хөдөлгөөнгүй барина уу.',
+                                  'Fit the entire QR code inside the square and hold it still.',
+                                )
+                              : t(
+                                  'QR эсвэл баркодыг голд нь тогтоож барина уу.',
+                                  'Hold the QR code or barcode still in the center.',
+                                )
                         : cameras.isEmpty && readers.isEmpty
                         ? t(
                             'Камер олдсонгүй. Уншигчаар уншуулах эсвэл кодыг гараар оруулна уу.',
                             'No camera found. Scan with a reader or enter a code.',
                           )
                         : t(
-                            'Уншигчаар уншуулах эсвэл кодыг гараар оруулна уу.',
-                            'Scan with a reader or enter a code.',
+                            'QR кодыг камераар уншуулах бол QR товчийг дарна уу.',
+                            'Scan with your reader or press QR to use the camera.',
                           )),
                 style: TextStyle(
                   color: _warning == null ? muted : warningInk,
@@ -401,7 +529,7 @@ class _ScannerDialogState extends State<_ScannerDialog>
                 decoration: InputDecoration(
                   labelText: widget.serial
                       ? t('Серийн дугаар', 'Serial number')
-                      : t('Баркод', 'Barcode'),
+                      : t('QR, баркод эсвэл REF', 'QR, barcode or REF'),
                   errorText: _fieldError,
                   border: const OutlineInputBorder(),
                   prefixIcon: const Icon(Icons.keyboard_outlined),

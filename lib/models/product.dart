@@ -33,6 +33,43 @@ const _barcodeFields = [
   'variantBarcode',
 ];
 
+// Warehouse QR labels contain the lot, the variant barcode or the REF
+// printed on the package. A stock row must never inherit a sibling's REF.
+const _labelFields = [
+  'ref',
+  'ref_number',
+  'refNumber',
+  'reference',
+  'sku',
+  'product_variant_code',
+  'variant_code',
+  'variantCode',
+  'product_code',
+  'code',
+  'qr_code',
+  'qrCode',
+];
+
+Iterable<Map> _labelVariants(Map row) sync* {
+  final id = _productValue(row, const ['variant_id', 'variantId']);
+  if (id.isEmpty) return;
+  for (final v in [
+    if (row['variant'] is Map) row['variant'] as Map,
+    ..._searchVariants(row['variants']),
+  ]) {
+    if (_productValue(v, const ['variant_id', 'variantId', 'id']) != id)
+      continue;
+    if (const ['branch_id', 'warehouse_id'].any(
+      (key) =>
+          row[key] != null &&
+          v[key] != null &&
+          row[key].toString() != v[key].toString(),
+    ))
+      continue;
+    yield v;
+  }
+}
+
 const _englishNames = ['english_name', 'product_en_name', 'en_name', 'name_en'];
 const _mongolianNames = [
   'product_mn_name',
@@ -98,6 +135,19 @@ class Product {
         const {'false', '0'}.contains('$applies'.trim().toLowerCase());
   }
 
+  Iterable<String> get labelCodes sync* {
+    if (barcode.isNotEmpty) yield barcode;
+    if (lotNumber.isNotEmpty) yield lotNumber;
+    for (final row in [apiStock, ..._labelVariants(apiStock)]) {
+      for (final key in _labelFields) {
+        final value = row[key];
+        if (value is! String && value is! num) continue;
+        final code = value.toString().trim();
+        if (code.isNotEmpty && code != '-' && code != '—') yield code;
+      }
+    }
+  }
+
   String get searchText {
     final source = apiStock;
     return [
@@ -112,13 +162,8 @@ class Product {
       warehouseName,
       sectionName,
       shelfLabel,
-      source['sku'],
-      source['code'],
-      source['refNumber'],
-      source['ref_number'],
-      source['reference'],
+      for (final key in _labelFields) source[key],
       source['barCode'],
-      source['product_code'],
       // Nested variants may carry their own labels and scan codes.
       for (final variant in _searchVariants(source['variants']))
         for (final key in const [
@@ -141,7 +186,7 @@ class Product {
           'unitCode',
           'unit_code',
           'weight',
-          'sku',
+          ..._labelFields,
           'barcode',
           'barCode',
         ])
@@ -167,8 +212,6 @@ class Product {
       source['variant_size'],
       source['variant_name'],
       source['variantName'],
-      source['variant_code'],
-      source['variantCode'],
       source['lot_number'],
       source['serial_number'],
       source['serialNumber'],
@@ -531,20 +574,8 @@ Product _cataloguedStock(
   // Some branches send a blank barcode on the lot and the actual value
   // on its catalog variant. A sibling variant must never identify this lot.
   var code = _productValue(stock, _barcodeFields);
-  final id = _productValue(stock, const ['variant_id', 'variantId']);
-  if (code.isEmpty && id.isNotEmpty) {
-    for (final v in [
-      if (merged['variant'] is Map) merged['variant'] as Map,
-      ..._searchVariants(merged['variants']),
-    ]) {
-      if (_productValue(v, const ['variant_id', 'variantId', 'id']) != id ||
-          ['branch_id', 'warehouse_id'].any(
-            (key) =>
-                stock[key] != null &&
-                v[key] != null &&
-                '${stock[key]}' != '${v[key]}',
-          ))
-        continue;
+  if (code.isEmpty) {
+    for (final v in _labelVariants(merged)) {
       code = _productValue(v, _barcodeFields);
       if (code.isNotEmpty) break;
     }

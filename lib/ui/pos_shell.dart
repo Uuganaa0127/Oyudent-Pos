@@ -236,13 +236,13 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
     final character = event.character;
     if (character == null ||
         character.length != 1 ||
-        character.codeUnitAt(0) < 32 ||
-        _readerKeys.length >= 256) {
+        character.codeUnitAt(0) < 32) {
       _readerKeys = '';
       return KeyEventResult.ignored;
     }
     _readerReset?.cancel();
-    _readerKeys += character;
+    // Never treat the trailing digits of a long QR as a new product scan.
+    if (_readerKeys.length < 8192) _readerKeys += character;
     _readerReset = Timer(
       const Duration(milliseconds: 85),
       () => _readerKeys = '',
@@ -279,7 +279,8 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       // A Tab suffix should still navigate normally for ordinary text searches.
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
         final code = searchController.text.trim();
-        if (code.isNotEmpty && _saleIndex.matchBarcode(code) != null) {
+        if (code.isNotEmpty &&
+            (_saleIndex.matchBarcode(code) != null || _previewScan(code))) {
           _scanSale(code);
           return KeyEventResult.handled;
         }
@@ -1809,7 +1810,10 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
                     hintStyle: const TextStyle(color: muted, fontSize: 13),
                     prefixIcon: IconButton(
                       key: const ValueKey('scan-sale'),
-                      tooltip: _t('Баркод уншуулах · F8', 'Scan barcode · F8'),
+                      tooltip: _t(
+                        'QR, баркод уншуулах · F8',
+                        'Scan QR or barcode · F8',
+                      ),
                       onPressed: _hasSales && printedOrder == null
                           ? _openSaleScanner
                           : null,

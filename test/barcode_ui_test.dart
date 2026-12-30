@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:oyudent_pos/main.dart';
+import 'package:oyudent_pos/services/social_photos.dart';
+import 'package:qr/qr.dart';
 import 'package:zxing_lib/zxing.dart';
 
 import 'cashier_fixture.dart';
@@ -49,7 +52,236 @@ Map<String, Object> _frame(String code) {
   return {'width': w, 'height': h, 'bytes': bytes};
 }
 
+Map<String, Object> _qrFrame(String code) {
+  const w = 640, h = 360;
+  final symbol = QrImage(
+    QrCode.fromData(data: code, errorCorrectLevel: QrErrorCorrectLevel.M),
+  );
+  const scale = 5;
+  final side = symbol.moduleCount * scale;
+  final pixels = Uint8List(w * h)..fillRange(0, w * h, 233);
+  for (int y = 0; y < side; y++) {
+    for (int x = 0; x < side; x++) {
+      if (symbol.isDark(y ~/ scale, x ~/ scale)) {
+        pixels[(y + (h - side) ~/ 2) * w + x + (w - side) ~/ 2] = 18;
+      }
+    }
+  }
+  return {'width': w, 'height': h, 'bytes': pixels};
+}
+
+Map<String, dynamic> _stock(String name, Map<String, dynamic> fields) => {
+  'product_id': name,
+  'variant_id': 'v-$name',
+  'product_name': name,
+  'warehouse_id': 'w',
+  'branch_id': 'b',
+  'unit_price': 300,
+  'quantity': 5,
+  ...fields,
+};
+
 void main() {
+  test('Warehouse QR lookup stays local to manual photo search', () {
+    final rows = socialStock([
+      Product.fromApi(_stock('Dental item', {'lot_number': 'LOT-000045'})),
+    ], DateTime.utc(2026, 12, 27));
+    expect(
+      searchPhotoItems(rows, 'LOT-000045').single.item.name,
+      'Dental item',
+    );
+    expect(searchPhotoItems(rows, 'LOT-00004'), isEmpty);
+    expect(rows.single.aliases, isNot(contains('LOT-000045')));
+    expect(rows.single.barcodes, isNot(contains('LOT-000045')));
+  });
+
+  testWidgets(
+    'QR mode starts the camera beside a reader and ignores a competing barcode',
+    (tester) async {
+      final methods = <String>[];
+      final frames = [
+        _frame('10001001'),
+        _frame('10001001'),
+        _qrFrame('Цуврал-012'),
+        {'width': 640, 'height': 360, 'bytes': Uint8List(640 * 360)},
+        _qrFrame('Цуврал-012'),
+      ];
+      _configure(tester, (call) async {
+        methods.add(call.method);
+        if (call.method == 'devices')
+          return {
+            'cameras': [_camera],
+            'readers': ['USB Barcode Reader'],
+          };
+        if (call.method == 'frame' && frames.isNotEmpty)
+          return frames.removeAt(0);
+        return null;
+      });
+      await withCashier(
+        tester,
+        () async {
+          await _open(tester, 'scan-sale');
+          expect(methods, ['devices']);
+          await _open(tester, 'scan-qr-mode');
+          var guide = false;
+          for (var i = 0; i < 250 && !methods.contains('stop'); i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+            guide |= _key('scan-qr-guide').evaluate().isNotEmpty;
+          }
+          expect(guide, isTrue);
+          expect(methods.where((s) => s == 'stop'), hasLength(1));
+          expect(frames, isEmpty);
+          await tester.pumpAndSettle();
+          expect(find.textContaining('Уншуулсан: QR product'), findsOneWidget);
+          expect(find.text('1 ш'), findsWidgets);
+          expect(tester.takeException(), isNull);
+        },
+        extraStock: [
+          _stock('QR product', {
+            'barcode': '00298',
+            'lot_number': 'Цуврал-012',
+          }),
+        ],
+      );
+    },
+  );
+
+  testWidgets(
+    'Warehouse REF, SKU and lot labels match exactly and keep leading zeros',
+    (tester) async {
+      _configure(
+        tester,
+        (call) async => {
+          'readers': ['USB Scanner'],
+        },
+      );
+      await withCashier(
+        tester,
+        () async {
+          for (final (i, code) in [
+            'LOT-000001',
+            'OYB-000001',
+            'REF-0003',
+            'SKU-09',
+            '00071',
+          ].indexed) {
+            await _open(tester, 'scan-sale');
+            await _enter(tester, code);
+            expect(
+              find.textContaining('Уншуулсан: Right'),
+              findsOneWidget,
+              reason: code,
+            );
+            expect(find.text('${i + 1} ш'), findsWidgets);
+          }
+          for (final code in [
+            '71',
+            'REF-000',
+            'REF-SIBLING',
+            'REF-WRONG-WAREHOUSE',
+          ]) {
+            await _open(tester, 'scan-sale');
+            await _enter(tester, code);
+            expect(find.text('5 ш'), findsWidgets);
+            expect(find.text(code), findsOneWidget);
+          }
+        },
+        extraStock: [
+          _stock('Right', {
+            'batch_number': 'LOT-000001',
+            'variantCode': 'OYB-000001',
+            'sku': 'SKU-09',
+            'qrCode': '00071',
+            'variants': [
+              {'id': 'v-Right', 'ref_number': 'REF-0003'},
+              {'id': 'v-Wrong', 'ref_number': 'REF-SIBLING'},
+              {
+                'id': 'v-Right',
+                'warehouse_id': 'elsewhere',
+                'ref_number': 'REF-WRONG-WAREHOUSE',
+              },
+            ],
+          }),
+        ],
+      );
+    },
+  );
+
+  testWidgets(
+    'A barcode shared with a different lot requires an explicit selection',
+    (tester) async {
+      _configure(
+        tester,
+        (call) async => {
+          'readers': ['2D Scanner'],
+        },
+      );
+      await withCashier(
+        tester,
+        () async {
+          await _open(tester, 'scan-sale');
+          await _enter(tester, '10001001');
+          expect(find.text('Баркодын бараа сонгох'), findsOneWidget);
+          expect(find.text('1 ш'), findsNothing);
+          await tester.tap(find.text('Болих'));
+          await tester.pumpAndSettle();
+          expect(find.text('1 ш'), findsNothing);
+        },
+        extraStock: [
+          _stock('Another lot', {'lot_number': '10001001', 'sku': '10001001'}),
+        ],
+      );
+    },
+  );
+
+  testWidgets(
+    'Non-product QR text and shelf labels are readable but never added as stock',
+    (tester) async {
+      const shelf = 'OYSH1-1234567890ABCDEF';
+      _configure(
+        tester,
+        (call) async => {
+          'readers': ['2D Scanner'],
+        },
+      );
+      await withCashier(
+        tester,
+        () async {
+          for (final data in [
+            shelf,
+            'https://example.test/p/10001001',
+            '{"brand":"A","code":"10001001"}',
+            'X' * 350,
+          ]) {
+            await _open(tester, 'scan-sale');
+            await _enter(tester, data);
+            expect(_key('scan-text'), findsOneWidget);
+            expect(
+              find.byWidgetPredicate(
+                (widget) => widget is SelectableText && widget.data == data,
+              ),
+              findsOneWidget,
+            );
+            await tester.tap(
+              find.descendant(
+                of: _key('scan-text'),
+                matching: find.text('Хаах'),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(find.text('1 ш'), findsNothing);
+          }
+        },
+        extraStock: [
+          _stock('Shelf', {'barcode': shelf}),
+        ],
+      );
+    },
+  );
+
   testWidgets('Scanner button prioritizes a USB reader and accepts Tab', (
     tester,
   ) async {

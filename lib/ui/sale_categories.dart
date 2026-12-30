@@ -30,9 +30,10 @@ class _SaleIndex {
 
   // A scanner supplies an exact code. Keep leading zeros and every lot
   // with that code, then check current cart quantities at scan time.
-  late final byBarcode = _barcodeIndex();
+  late final _byLabel = _labelIndex();
   List<int>? matchBarcode(String code) {
-    final exact = byBarcode[code];
+    if (code.isEmpty || _shelfScan(code)) return null;
+    final exact = _byLabel[code];
     if (exact != null) return exact;
     // A UPC-A and an EAN-13 with one extra leading zero encode the same
     // bars. Never strip other zeros or reinterpret arbitrary numeric IDs.
@@ -43,14 +44,20 @@ class _SaleIndex {
       checksum += (upc.codeUnitAt(i) - 48) * (i.isEven ? 3 : 1);
     }
     if (checksum % 10 != 0) return null;
-    return byBarcode[code.length == 12 ? '0$code' : upc];
+    final equivalent = code.length == 12 ? '0$code' : upc;
+    // UPC aliases apply to barcodes only, never to a numeric lot or REF.
+    final matches = _byLabel[equivalent]
+        ?.where((i) => products[i].barcode.trim() == equivalent)
+        .toList();
+    return matches == null || matches.isEmpty ? null : matches;
   }
 
-  Map<String, List<int>> _barcodeIndex() {
+  Map<String, List<int>> _labelIndex() {
     final positions = <String, List<int>>{};
     for (final (index, product) in products.indexed) {
-      final code = product.barcode.trim();
-      if (code.isNotEmpty) (positions[code] ??= []).add(index);
+      for (final code in product.labelCodes.toSet()) {
+        (positions[code] ??= []).add(index);
+      }
     }
     return positions;
   }

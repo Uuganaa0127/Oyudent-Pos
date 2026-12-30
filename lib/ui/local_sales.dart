@@ -224,9 +224,20 @@ extension _SalesRecovery on _PosShellState {
     try {
       final indices = _saleIndex.matchBarcode(code);
       if (indices == null) {
+        if (_previewScan(code)) {
+          _resetSaleSearch();
+          await _showScanText(context, code, mn: _mongolian);
+          return;
+        }
         searchController.text = code;
         _applySearch(code);
-        _notice(context, 'Баркод олдсонгүй: $code');
+        _notice(
+          context,
+          _t(
+            'Код уншигдлаа. Баркод олдсонгүй: $code',
+            'Code read. No matching product for $code',
+          ),
+        );
         searchController.selection = TextSelection(
           baseOffset: 0,
           extentOffset: searchController.text.length,
@@ -244,7 +255,15 @@ extension _SalesRecovery on _PosShellState {
         _notice(context, 'Энэ баркодын борлуулах үлдэгдэл хүрэлцэхгүй.');
         return;
       }
-      final selected = available.length == 1
+      // A lot and a barcode can coincide. Never silently substitute the
+      // last available lot for a sold-out label of a different item.
+      final ambiguousLabel =
+          indices.length > 1 &&
+          indices.any(
+            (i) =>
+                stock[i].barcode != code && stock[i].labelCodes.contains(code),
+          );
+      final selected = available.length == 1 && !ambiguousLabel
           ? available.single
           : await showDialog<int>(
               context: context,
