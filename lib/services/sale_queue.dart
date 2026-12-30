@@ -420,13 +420,16 @@ class SaleQueue {
         try {
           response = (await api.post('/order/', uploadBody(body)))['data'];
         } on OyudentApiException catch (error) {
-          if ([400, 401, 403, 422].contains(error.status)) {
+          if (error.refused || [400, 401, 403, 422].contains(error.status)) {
             row['attempted'] = false;
             row['issue'] = error.status == 401 || error.status == 403
                 ? 'Нэвтрэх эрхээ шалгана уу.'
+                : error.refused
+                ? 'Шалгах шаардлагатай: ${error.message}'
                 : 'Сервер захиалгыг хүлээж авсангүй (${error.status}). Баримтаа шалгана уу.';
             _write(rows);
-            if (error.status == 400 || error.status == 422) continue;
+            // One sale that needs review must not hold back the rest.
+            if (error.status != 401 && error.status != 403) continue;
           }
           break;
         } catch (_) {

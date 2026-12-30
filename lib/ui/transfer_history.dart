@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-// The server creates a TR-<order id> opening at shipment time. Its original
+// Older servers create a TR-<order id> opening at shipment time. Its original
 // quantities are the stock posting, not proof of human delivery. Current stock
 // can change later and must never be substituted for first_quantity.
 Future<StockRow?> _postedTransfer(OyudentApi api, _BranchMove doc) async {
@@ -135,6 +135,31 @@ extension _TransferAudit on _BranchMove {
   List<StockRow> get events => _asMapList(header['events']);
   StockRow? lastEvent(String action) =>
       events.where((e) => e['action'] == action).lastOrNull;
+
+  // A server that keeps goods in transit reports the state of each dispatched
+  // transfer. It is empty when the receipt was posted at dispatch.
+  String get state => header['transfer_state']?.toString() ?? '';
+  bool get inTransit => state == 'IN_TRANSIT';
+  List<StockRow>? get serverLines {
+    final data = header['transfer'];
+    return state.isNotEmpty && data is Map && data['lines'] is List
+        ? _asMapList(data['lines'])
+        : null;
+  }
+
+  static StockRow _serverLine(StockRow line, bool received) {
+    final other = received ? _field(line, ['received_batch_number']) : null;
+    return {
+      'id': line['id'],
+      'product_id': line['product_id'],
+      'variant_id': line['variant_id'],
+      'product_name': line['product_name'],
+      'lot_number': other ?? line['batch_number'] ?? '',
+      'expiration_date': line['expiration_date'],
+      'quantity': received ? line['received'] : line['sent'],
+    };
+  }
+
   String get identity => jsonEncode([id, source, target, number]);
   String get shipmentRevision {
     final lineKeys =
@@ -163,32 +188,46 @@ extension _TransferAudit on _BranchMove {
   // FIFO can draw a single order line from multiple lots. The lot reader
   // saves parts only for an unambiguous match with the full ordered quantity.
   List<StockRow> get sentLines => [
-    for (final item in items)
-      if (item['issued_parts'] is List)
-        for (final part in _asMapList(item['issued_parts'])) {...item, ...part}
-      else
-        item,
+    if (serverLines case final lines?)
+      for (final line in lines) _serverLine(line, false)
+    else
+      for (final item in items)
+        if (item['issued_parts'] is List)
+          for (final part in _asMapList(item['issued_parts']))
+            {...item, ...part}
+        else
+          item,
   ];
   bool get dispatchMismatch =>
       items.any((i) => i['issued_parts'] != null) &&
       _compareTransfer(items, sentLines)?.any((c) => c.mismatch) == true;
   List<_TransferComparison>? get posting {
+    if (serverLines case final lines?) {
+      return inTransit
+          ? null
+          : _compareTransfer(sentLines, [
+              for (final line in lines) _serverLine(line, true),
+            ]);
+    }
     final data = header['receipt'];
     return data is Map && data['items'] is List
         ? _compareTransfer(sentLines, _asMapList(data['items']))
         : null;
   }
 
-  List<_TransferComparison>? get comparison => physical == null
+  List<_TransferComparison>? get comparison =>
+      physical == null || state.isNotEmpty
       ? null
       : _compareTransfer(sentLines, _asMapList(physical?['items']));
   bool get hasIssue =>
+      state == 'DIFFERENT' ||
       comparison?.any((c) => c.issue) == true ||
       posting?.any((c) => c.issue) == true ||
       dispatchMismatch;
   bool get checked =>
+      state == 'RECEIVED' ||
       physical?['confirmed'] == true &&
-      comparison?.every((c) => !c.issue && !c.unlabelled) == true;
+          comparison?.every((c) => !c.issue && !c.unlabelled) == true;
   DateTime? get deadline {
     // due_date is the financial due date. Delivery has a separate deadline.
     final d = DateTime.tryParse(
@@ -221,9 +260,10 @@ extension _TransferAudit on _BranchMove {
     header['history'] = track;
     if (same &&
         previous.status == status &&
+        previous.state == state &&
         previous.header['updated_at'] == header['updated_at'] &&
         previous.shipmentRevision == shipmentRevision) {
-      for (final key in ['receipt', 'movements', 'checkedAt']) {
+      for (final key in ['receipt', 'transfer', 'movements', 'checkedAt']) {
         if (previous.header[key] != null) header[key] = previous.header[key];
       }
     }

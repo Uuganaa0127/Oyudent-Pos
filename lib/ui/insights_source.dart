@@ -361,7 +361,7 @@ extension _InsightsSource on _PosShellState {
           final ledger = r['payment_source'] == 'ledger';
           final recorded = journal != null && journal.records(r).isNotEmpty;
           final explicit = InvoicePayment.hasExplicitPayment(r);
-          if (explicit) {
+          if (explicit && !(recorded && !loan)) {
             payment = InvoicePayment.read(r);
           } else if (offline) {
             final cached = (loan && !canSeeLoans) || saved.isEmpty

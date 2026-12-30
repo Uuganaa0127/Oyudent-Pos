@@ -137,12 +137,13 @@ class _InvoicePayments {
       !InvoicePayment.hasEvidence(row);
 
   InvoicePayment payment(LoanRow row) {
+    // The register is newer than a list loaded before the last receipt.
+    final recorded = register?.payment(row, shared: shared);
+    if (recorded != null) return recorded;
     if (row['payment_source'] == 'ledger' &&
         InvoicePayment.hasExplicitPayment(row)) {
       return InvoicePayment.read(row);
     }
-    final recorded = register?.payment(row, shared: shared);
-    if (recorded != null) return recorded;
     if (notes.isNotEmpty && canNote(row)) {
       final note = notes[_key(row)];
       if (note is bool) {

@@ -884,6 +884,16 @@ Widget _paymentTile(
   );
 }
 
+String _loanRequestId() {
+  final random = math.Random.secure();
+  final bytes = List.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
 Future<bool> _editServerPayment(
   BuildContext context,
   LoanApi api,
@@ -902,7 +912,14 @@ Future<bool> _editServerPayment(
       : current?.received == 0
       ? 'UNPAID'
       : 'AMOUNT';
-  var amount = '${!order && existing ? first['paidAmount'] : first['amount']}';
+  final owed = order && !edit ? orderInstallmentDue(first) : null;
+  var amount = owed != null
+      ? '${owed ~/ 100}.${(owed % 100).toString().padLeft(2, '0')}'
+      : '${!order && existing ? first['paidAmount'] : first['amount']}';
+  // Kept for this dialog, so pressing Save again after a lost reply cannot
+  // record the same money twice.
+  var requestId = _loanRequestId();
+  String? sent;
   var date = loanDate(loanToday());
   if (edit) {
     date = _day(first['due_date']);
@@ -922,13 +939,13 @@ Future<bool> _editServerPayment(
       builder: (ctx, update) {
         final needsDate = action == 'PAID' || action == 'AMOUNT';
         final valid = loanMinorUnits(amount);
-        final max = loanMinorUnits('${first['amount']}');
+        final max = owed ?? loanMinorUnits('${first['amount']}');
         final invalidAmount =
             (order || action == 'AMOUNT') &&
             (valid == null ||
                 max == null ||
                 (order
-                    ? (valid <= 0 || (!edit && valid != max))
+                    ? (valid <= 0 || (!edit && valid > max))
                     : (valid <= 0 || valid > max)));
         final invalid = invalidAmount || (needsDate && date.isEmpty);
         Future<void> submit() async {
@@ -937,6 +954,11 @@ Future<bool> _editServerPayment(
             busy = true;
             error = null;
           });
+          // A changed entry is a different payment and needs its own ID.
+          final entry = '$action|$amount|$date';
+          if (sent != null && sent != entry) requestId = _loanRequestId();
+          sent = entry;
+          final request = requestId;
           try {
             if (order) {
               await api.saveOrderRow(
@@ -945,6 +967,7 @@ Future<bool> _editServerPayment(
                 date: date,
                 amount: amount,
                 note: note,
+                requestId: edit ? null : request,
               );
             } else {
               final expected = await api.mark(
@@ -953,6 +976,7 @@ Future<bool> _editServerPayment(
                 date,
                 note,
                 amount: amount,
+                requestId: request,
               );
               if (expected != null) onMarked?.call(expected);
             }
@@ -1004,10 +1028,12 @@ Future<bool> _editServerPayment(
                       decoration: InputDecoration(
                         labelText: edit
                             ? 'Хуваарийн дүн'
+                            : order
+                            ? 'Одоо төлж буй дүн (₮)'
                             : 'Төлсөн нийт дүн (₮)',
                         errorText: invalidAmount
                             ? order && !edit
-                                  ? 'Хуваарийн дүнтэй яг тэнцүү төлөлт оруулна уу.'
+                                  ? 'Үлдэгдэл ${_loanMoney(max ?? 0)}-өөс ихгүй дүн оруулна уу.'
                                   : 'Дүнг шалгана уу.'
                             : null,
                       ),
@@ -1173,7 +1199,7 @@ Future<LoanRow?> _openLoanDetail(
                           next: next,
                           actions: r['is_paid'] == true
                               ? null
-                              : !canChangeOrderInstallment(r)
+                              : orderInstallmentDue(r) == null
                               ? const Tooltip(
                                   message: 'Бүртгэлтэй төлөлтийг серверээс шалгана уу.',
                                   child: Icon(
@@ -1183,11 +1209,12 @@ Future<LoanRow?> _openLoanDetail(
                                 )
                               : Wrap(
                                   children: [
-                                    IconButton(
-                                      tooltip: 'Хуваарь засах',
-                                      onPressed: () => change(r, edit: true),
-                                      icon: const Icon(Icons.edit_outlined),
-                                    ),
+                                    if (canChangeOrderInstallment(r))
+                                      IconButton(
+                                        tooltip: 'Хуваарь засах',
+                                        onPressed: () => change(r, edit: true),
+                                        icon: const Icon(Icons.edit_outlined),
+                                      ),
                                     TextButton(
                                       onPressed: () => change(r),
                                       child: const Text('Төлөлт бүртгэх'),

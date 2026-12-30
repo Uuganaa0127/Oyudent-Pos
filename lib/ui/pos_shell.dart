@@ -796,6 +796,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         'variantId': stock['variant_id'],
         'warehouseId': stock['warehouse_id'],
         'inInvoiceId': _orderInvoiceId(stock),
+        'stockId': ?_orderStockId(stock),
         'netUnitPrice': netPrice,
         'grossUnitPrice': double.parse(
           (includeVat && !product.vatExempt ? netPrice * 1.1 : netPrice)

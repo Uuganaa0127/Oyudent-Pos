@@ -353,7 +353,8 @@ void main() {
             return;
           }
           // Import is local. The four contracts have different numbers but
-          // identical borrowers and schedules. Only one can enter the ledger.
+          // identical borrowers and schedules, so each one is a contract. The
+          // renamed copy of the last file is not a fifth one.
           await waitFor(() => key('loan-check-results').evaluate().isNotEmpty);
           const expected = [
             'Clinic №A-041',
@@ -365,11 +366,13 @@ void main() {
           final saved = LoanBook.restore(
             File('${dir.path}/loan-tracker/$account.json').readAsStringSync(),
           );
-          expect(saved.loans.single.name, expected.first);
-          _verifyRows(saved.loans.single);
+          expect(saved.loans.map((l) => l.name), unorderedEquals(expected));
+          saved.loans.forEach(_verifyRows);
           expect(saved.heldCount, 1);
-          expect(saved.originals, hasLength(2));
-          final original = saved.originalFor(saved.loans.single)!;
+          expect(saved.originals, hasLength(5));
+          final original = saved.originalFor(
+            saved.loans.firstWhere((l) => l.name == expected.first),
+          )!;
           final held = saved.originalForHeld(saved.excluded.first.first)!;
           expect(
             LoanOriginalStore(settings).read(held),

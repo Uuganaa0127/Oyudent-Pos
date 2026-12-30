@@ -231,6 +231,7 @@ List<_BranchMove> _matchingTransfers(
       'invoice_number':
           _field(order, const ['invoice_number', 'invoiceNumber']) ?? id,
       'status_code': _field(order, const ['status_code', 'statusCode']) ?? '',
+      'transfer_state': _field(order, const ['transfer_state']) ?? '',
       'status_name': _field(order, const ['status_name', 'statusName']) ?? '',
       'updated_at': _field(order, const ['updated_at', 'updatedAt']),
       'invoice_date': _field(order, const ['invoice_date', 'created_at']) ?? '',

@@ -89,13 +89,18 @@ void main() {
     final book = appendLoanReport(LoanBook([]), preview);
     expect(book.loans.single.recordedBalance, 9000);
     expect(previewLoanReport(book, entries, directory).first.duplicate, isTrue);
-    final renamed = LoanBook([
-      Loan('Another company № 17', book.loans.single.rows),
-    ]);
-    expect(
-      previewLoanReport(renamed, entries, directory).first.duplicate,
-      isTrue,
-    );
+    for (final (name, duplicate) in [
+      ('“Sample” ХХК № 17', true),
+      ('Another company № 17', false),
+      ('Sample № 18', false),
+    ]) {
+      final other = LoanBook([Loan(name, book.loans.single.rows)]);
+      expect(
+        previewLoanReport(other, entries, directory).first.duplicate,
+        duplicate,
+        reason: name,
+      );
+    }
   });
   test('Tracker reads literal amounts, ignores formulas in totals and isolates held rows', () {
     final book = readLoanTracker(

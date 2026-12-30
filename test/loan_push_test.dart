@@ -154,15 +154,15 @@ class _Tracker {
 }
 
 void main() {
-  test('Preflight flags duplicated numbers and renamed agreements before network access', () {
+  test('Preflight identifies a contract by its buyer and number', () {
     final a = _loan('A');
-    final sameNumber = Loan('New name № A', a.rows)..serverId = 'server';
+    final renamed = Loan('“Clinic-A” ХХК № a', a.rows)..serverId = 'server';
+    final otherBuyer = Loan('New name № A', a.rows)..serverId = 'other';
     final b = _loan('B');
-    final renamed = Loan('“Clinic-B” ХХК № C', b.rows);
-    final c = _loan('D');
-    final book = LoanBook([a, sameNumber, b, renamed, c]);
-    final result = loanSyncConflicts(book, [a, b, renamed, c]);
-    expect(result.keys, unorderedEquals([a, b, renamed]));
+    final secondNumber = Loan('Clinic B № C', b.rows);
+    final book = LoanBook([a, renamed, otherBuyer, b, secondNumber]);
+    final result = loanSyncConflicts(book, [a, b, secondNumber]);
+    expect(result.keys, [a]);
     expect(result.values.every((s) => s.contains('ижил гэрээ')), isTrue);
   });
   test('Push only selected contracts, verify readback, retain local drafts and queued payments', () async {
@@ -208,7 +208,7 @@ void main() {
   test('No write for unknown, unselected, duplicate or normalized pre-existing identities', () async {
     final tracker = _Tracker()
       ..add({
-        'name': 'Renamed № a-001',
+        'name': '“Clinic A-001” ХХК № a-001',
         'companyId': null,
         'schedules': [
           <String, dynamic>{

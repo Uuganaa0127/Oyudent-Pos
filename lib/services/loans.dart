@@ -269,6 +269,34 @@ class LoanProduct {
 
 /// A local agreement is kept out of payment totals until the cashier accepts it.
 /// All currency values use hundredths of a tugrik, including imported amounts.
+String _cleanContract(String text) => text
+    .toLowerCase()
+    .replaceAll(RegExp(r'[\u200B-\u200D\u2060\uFEFF]'), '')
+    .replaceAll(RegExp(r'[\s_]+'), ' ')
+    .trim()
+    .replaceFirst(RegExp(r'\.docx$'), '')
+    .trim();
+
+/// The buyer's name without quotes, legal form, spacing or contract wording.
+String loanBuyerKey(String name) => name
+    .replaceAll(RegExp(r'["“”«»]'), '')
+    .replaceFirst(RegExp(r'^зээлийн гэрээ\s+'), '')
+    .replaceFirst(RegExp(r'\s+зээлийн гэрээ$'), '')
+    .replaceFirst(RegExp(r'[\s,]+(ххк|l\.?l\.?c)\.?$'), '')
+    .replaceAll(RegExp(r'[\s\-‐‑–—]+'), '');
+
+/// A contract is its buyer plus its number, on the server as well. Returns
+/// null without a number, which alone cannot identify a contract.
+String? loanContractKey(String name, [String? number]) {
+  final clean = _cleanContract(name);
+  final mark = clean.lastIndexOf('№');
+  var digits = _cleanContract(number ?? '').replaceFirst(RegExp(r'^№ *'), '');
+  if (digits.isEmpty && mark >= 0) digits = clean.substring(mark + 1).trim();
+  if (digits.isEmpty) return null;
+  final base = mark > 0 ? clean.substring(0, mark).trim() : clean;
+  return '${loanBuyerKey(base)}\n$digits';
+}
+
 class LoanDraft {
   const LoanDraft({
     required this.id,
@@ -718,21 +746,35 @@ class LoanBook {
     draft.validate();
     String key(String s) =>
         s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-    final number = key(draft.contractNumber);
+    final contract = loanContractKey(draft.borrower, draft.contractNumber);
+    bool same(String name, String? number, String? company) =>
+        contract != null &&
+        (company != null && draft.companyId != null
+            ? company == draft.companyId &&
+                  loanContractKey(draft.borrower, number) == contract
+            : loanContractKey(name, number) == contract);
     if (drafts.any(
-          (d) => d.id != draft.id && key(d.contractNumber) == number,
+          (d) =>
+              d.id != draft.id &&
+              same(d.borrower, d.contractNumber, d.companyId),
         ) ||
         loans.any(
           (l) =>
               l.agreement?.id == draft.id ||
               key(l.source) == key(draft.source) ||
-              key(l.agreement?.contractNumber ?? '') == number,
+              same(
+                l.agreement?.borrower ?? l.source,
+                l.agreement?.contractNumber ??
+                    l.serverNumber ??
+                    (l.source.contains('№') ? l.source.split('№').last : null),
+                l.companyId ?? l.agreement?.companyId,
+              ),
         ) ||
         review.any(
-          (r) => r.length > 1 && key(r[1]?.toString() ?? '') == number,
+          (r) => r.length > 1 && same('${r[0] ?? ''}', r[1]?.toString(), null),
         )) {
       throw const FormatException(
-        'Энэ дугаартай гэрээ эсвэл ноорог бүртгэлтэй байна.',
+        'Энэ худалдан авагчийн ижил дугаартай гэрээ эсвэл ноорог бүртгэлтэй байна.',
       );
     }
   }

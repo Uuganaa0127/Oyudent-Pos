@@ -27,13 +27,17 @@ class _Preflight {
     }
     for (final draft in book.drafts) {
       addId(draft.id);
-      draftNumbers.add(_key(draft.contractNumber));
+      draftKeys.add(_draftKey(draft));
     }
   }
+
+  static String? _draftKey(LoanDraft draft) =>
+      loanContractKey(draft.borrower, draft.contractNumber);
+
   final LoanSnapshot snapshot;
   final counts = <Loan, int>{};
   final ids = <String, int>{};
-  final draftNumbers = <String>{};
+  final draftKeys = <String?>{};
 
   void addId(String value) {
     final key = _key(value);
@@ -55,7 +59,8 @@ class _Preflight {
     }
     if (snapshot.matches(loan).length != 1 ||
         (draft != null && ids[_key(draft.id)] != 1) ||
-        draftNumbers.contains(number)) {
+        draftKeys.contains(loanContractKey(loan.name)) ||
+        (draft != null && draftKeys.contains(_draftKey(draft)))) {
       return 'Энэ компьютерт ижил гэрээ эсвэл ноорог байна.';
     }
     if (draft != null) {

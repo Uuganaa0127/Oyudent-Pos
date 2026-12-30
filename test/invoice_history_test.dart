@@ -22,6 +22,18 @@ class _Session extends OyudentApi {
   _Session() : super('fixture');
   final orders = <Uri>[];
   final cursors = <String?>[];
+  final posts = <(String, _Row)>[];
+  bool canOverride = false;
+
+  @override
+  Future<_Row> post(String path, _Row payload) async {
+    posts.add((path, payload));
+    if (path.endsWith('/ship'))
+      throw OyudentApiException(409, 'Resin: үлдэгдэл 2, шаардлагатай 3', {
+        'can_override': canOverride,
+      });
+    return {'data': 'INV-A'};
+  }
 
   @override
   Future<_Row> get(
@@ -115,6 +127,43 @@ void main() {
       expect(find.text('INV-A'), findsNothing);
     },
   );
+
+  for (final allowed in [false, true]) {
+    testWidgets('A short sale ${allowed ? 'needs a reason' : 'is refused'}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1300, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      session.canOverride = allowed;
+      final name = base64Url.encode(utf8.encode(jsonEncode(['INV-A'])));
+      final marker = File('${dir.path}/shipment-check/$name.json');
+      await tester.pumpWidget(page('a', history: Future.value(null)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Зарлагын баримт үүсгэх'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Хүргэлт бүртгэх'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('үлдэгдэл 2, шаардлагатай 3'), findsOneWidget);
+      if (allowed) {
+        final confirm = find.byKey(const ValueKey('shortage-confirm'));
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        await tester.enterText(
+          find.byKey(const ValueKey('shortage-reason')),
+          'Бараа өгсөн',
+        );
+        await tester.pump();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(session.posts.last.$1, '/order/INV-A/ship/negative');
+        expect(session.posts.last.$2['reason'], 'Бараа өгсөн');
+      }
+      expect(session.posts, hasLength(allowed ? 2 : 1));
+      expect(marker.existsSync(), isFalse);
+    });
+  }
 
   testWidgets(
     'Missing initial history uses branch fallback and blocks uncertain shipments',

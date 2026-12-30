@@ -173,7 +173,7 @@ void main() {
   });
 
   test(
-    'Order schedule edits and full payments have different payloads',
+    'Order schedule edits, partial and full payments have different payloads',
     () async {
       final writes = <String, dynamic>{};
       await http.runWithClient(
@@ -184,27 +184,29 @@ void main() {
             date: '2025-03-01',
             amount: '200.10',
             note: '',
+            requestId: editing ? null : 'request',
           );
           await expectLater(submit({'id': 1}, false), throwsFormatException);
           await expectLater(
-            submit({...row, 'amount': 201}, false),
+            submit({...row, 'amount': 300, 'paid_amount': '99.91'}, false),
             throwsFormatException,
           );
           await expectLater(
             submit({...row, 'amount': 200}, false),
             throwsFormatException,
           );
-          for (final paid in [1, '0.01', 'unknown']) {
-            for (final editing in [true, false]) {
-              await expectLater(
-                submit({
-                  ...row,
-                  'is_paid': false,
-                  'paid_amount': paid,
-                }, editing),
-                throwsFormatException,
-              );
-            }
+          for (final (paid, editing) in [
+            (1, true),
+            ('0.01', true),
+            ('unknown', true),
+            ('unknown', false),
+            // The row owes 200.10, so nothing may already be received.
+            ('0.01', false),
+          ]) {
+            await expectLater(
+              submit({...row, 'is_paid': false, 'paid_amount': paid}, editing),
+              throwsFormatException,
+            );
           }
           await expectLater(
             submit({...row, 'is_paid': true}, true),
@@ -215,13 +217,15 @@ void main() {
           await submit({
             ...row,
             'is_paid': false,
-            'paid_amount': '0.00',
+            'amount': 300,
+            'paid_amount': '99.90',
           }, false);
           expect(writes, {
             '/order-loan/pay': {
               'scheduleId': 1,
               'paidDate': '2025-03-01',
               'paidAmount': 200.1,
+              'requestId': 'request',
               'note': '',
             },
             '/order-loan/schedule/edit': {

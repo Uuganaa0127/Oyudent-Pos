@@ -48,9 +48,13 @@ class InvoicePayment {
     final total = invoiceTotal(row);
     final paid = loanMinorUnits("${row['paid_amount']}");
     final balance = loanMinorUnits("${row['balance']}");
+    if ('${row['payment_status']}'.toUpperCase() == 'REVIEW') return unknown;
+    // An edited loan schedule can differ from the invoice total.
+    final financed = !loan && row['is_loan'] == true;
     if ((row['paid_amount'] != null && paid == null) ||
         (row['balance'] != null && balance == null) ||
-        (paid != null &&
+        (!financed &&
+            paid != null &&
             balance != null &&
             total != null &&
             paid + balance != total)) {
@@ -70,7 +74,7 @@ class InvoicePayment {
     final partial = code == 'PARTIAL' || code == 'PARTIALLY_PAID';
     final due =
         balance ?? (paid != null && total != null ? total - paid : null);
-    if (due != null && (due < 0 || (total != null && due > total)))
+    if (due != null && (due < 0 || (!financed && total != null && due > total)))
       return unknown;
     if (settled || (due == 0 && ((total ?? 0) > 0 || (paid ?? 0) > 0))) {
       if (outstanding || partial || (due ?? 0) > 0) return unknown;
@@ -81,7 +85,7 @@ class InvoicePayment {
         (due != null &&
             due > 0 &&
             ((paid ?? 0) > 0 || (total != null && due < total)))) {
-      if (due == 0 || paid == 0 || (due != null && due == total))
+      if (due == 0 || paid == 0 || (!financed && due != null && due == total))
         return unknown;
       return InvoicePayment(PaymentState.partial, remaining: due);
     }

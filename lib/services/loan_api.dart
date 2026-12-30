@@ -149,6 +149,20 @@ final _timeSeparator = RegExp('[T ]');
 
 // The order endpoint adds the entire submitted amount to the loan's paid
 // total. It cannot settle the remainder of a partially recorded installment.
+/// What is still owed on an unsettled order installment, or null when the
+/// server's figures cannot be trusted.
+int? orderInstallmentDue(LoanRow row) {
+  if (row['id'] == null ||
+      (row['is_paid'] != null && row['is_paid'] != false)) {
+    return null;
+  }
+  final amount = loanMinorUnits('${row['amount']}');
+  final raw = row['paid_amount'] ?? row['paidAmount'];
+  final paid = raw == null ? 0 : loanMinorUnits('$raw');
+  if (amount == null || paid == null || paid < 0 || paid >= amount) return null;
+  return amount - paid;
+}
+
 bool canChangeOrderInstallment(LoanRow row) {
   if (row['id'] == null ||
       (row['is_paid'] != null && row['is_paid'] != false)) {
@@ -320,7 +334,7 @@ class LoanApi {
         '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
     for (var start = 0; start < loans.length; start += 100) {
       try {
-        await _map(
+        final saved = await _map(
           api.post('$root/contracts', {
             'contracts': [
               for (final loan in loans.skip(start).take(100))
@@ -358,6 +372,15 @@ class LoanApi {
             ],
           }),
         );
+        // Older servers do not report a contract that needs review.
+        final results = saved['results'];
+        final review = [
+          if (results is List)
+            for (final row in results)
+              if (row is LoanRow && row['status'] == 'conflict')
+                '${row['reason']}',
+        ];
+        if (review.isNotEmpty) throw FormatException(review.join('\n'));
       } on OyudentApiException catch (e) {
         throw _explain(e);
       }
@@ -446,12 +469,20 @@ class LoanApi {
     final id = loan.serverId;
     final key = _name(loan.name);
     if (key.isEmpty) throw _mismatch;
-    final matches = contracts
+    var matches = contracts
         .where(
           (r) =>
               id != null ? r['id'].toString() == id : _name(r['name']) == key,
         )
         .toList();
+    // One buyer can have several numbered contracts under the same name.
+    if (id == null && matches.length > 1) {
+      matches = matches.where((r) => _compatibleNumber(loan, r)).toList();
+      final exact = matches
+          .where((r) => _name(r['contractNumber']).isNotEmpty)
+          .toList();
+      if (exact.length == 1) matches = exact;
+    }
     if (matches.isEmpty && expectedServerId == null) return null;
     if (matches.length != 1) throw _mismatch;
     final contract = matches.single;
@@ -814,6 +845,7 @@ class LoanApi {
     String date,
     String note, {
     String? amount,
+    String? requestId,
   }) async {
     if (rows.isEmpty ||
         rows.any(
@@ -841,6 +873,7 @@ class LoanApi {
         'rows': [
           for (final r in rows) {'id': r['id'], 'version': r['version']},
         ],
+        'requestId': ?requestId,
         'action': action,
         'paidDate': date,
         'note': note.trim(),
@@ -900,20 +933,20 @@ class LoanApi {
     required String date,
     required String amount,
     required String note,
+    String? requestId,
   }) async {
     final cents = loanMinorUnits(amount);
-    if (!canChangeOrderInstallment(row)) {
+    if (editing
+        ? !canChangeOrderInstallment(row)
+        : orderInstallmentDue(row) == null) {
       throw const FormatException('Бүртгэлтэй төлөлтийг серверээс шалгана уу.');
     }
     if (cents == null || cents <= 0 || parseLoanDate(date) == null)
       throw const FormatException('Огноо болон дүнг шалгана уу.');
     if (!editing) {
       _validatePaymentDate(date);
-      final due = loanMinorUnits('${row['amount']}');
-      if (due == null || cents != due)
-        throw const FormatException(
-          'Хуваарийн дүнтэй яг тэнцүү төлөлт оруулна уу.',
-        );
+      if (cents > orderInstallmentDue(row)!)
+        throw const FormatException('Төлөлт үлдэгдлээс их байна.');
     }
     await _data(
       api.post(editing ? '/order-loan/schedule/edit' : '/order-loan/pay', {
@@ -924,6 +957,7 @@ class LoanApi {
         } else ...{
           'paidDate': date,
           'paidAmount': cents / 100,
+          'requestId': ?requestId,
         },
         'note': note.trim(),
       }),

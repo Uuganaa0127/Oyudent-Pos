@@ -444,7 +444,34 @@ String _stockLineKey(Map<String, dynamic> stock) => jsonEncode([
   _orderInvoiceId(stock)?.toString() ?? '',
   if ((_orderInvoiceId(stock)?.toString() ?? '').isEmpty)
     (stock['lot_number'] ?? stock['lot_no'] ?? '').toString(),
+  if (stock['lot_key'] is String) stock['lot_key'],
 ]);
+
+/// One receipt can hold several lots of the same variant. Only those rows get
+/// the lot in their key, so drafts and queued sales keep the keys they stored.
+void _markReceiptLots(List<StockRow> rows) {
+  final groups = <String, List<StockRow>>{};
+  for (final row in rows) {
+    if (row.containsKey('lot_key')) row.remove('lot_key');
+    if ((_orderInvoiceId(row)?.toString() ?? '').isNotEmpty)
+      (groups[_stockLineKey(row)] ??= []).add(row);
+  }
+  for (final group in groups.values) {
+    final lots = group.map(_productLot).toSet();
+    if (group.length < 2 || lots.length != group.length || lots.contains(''))
+      continue;
+    for (final row in group) {
+      row['lot_key'] = _productLot(row);
+    }
+  }
+}
+
+/// The exact stock row to issue from. Rows without a receipt are virtual:
+/// their ID is not a stock ID on the server.
+String? _orderStockId(StockRow stock) =>
+    (_orderInvoiceId(stock)?.toString() ?? '').isEmpty
+    ? null
+    : _SaleStockCheck.rowId(stock);
 
 Map<String, String> _categoryDirectory(Iterable<StockRow> categories) {
   final byCode = <String, String>{};

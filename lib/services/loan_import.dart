@@ -182,28 +182,32 @@ String _key(String text) => text
 
 /// Reject aliases of the same document even after a rename or format change.
 class _LoanIds {
-  final source = <String>{}, numbers = <String>{}, ids = <String>{};
+  final source = <String>{}, contracts = <String?>{}, ids = <String>{};
   _LoanIds(LoanBook book) {
     for (final loan in book.loans) {
       add(loan);
     }
     for (final d in book.drafts) {
       ids.add(d.id);
-      numbers.add(_key(d.contractNumber));
+      contracts.add(loanContractKey(d.borrower, d.contractNumber));
       source.add(_key(d.source));
     }
     for (final row in book.review) {
       if (row.length > 1 && row[1] != null)
-        numbers.add(_key(row[1].toString()));
+        contracts.add(loanContractKey('${row[0] ?? ''}', row[1].toString()));
     }
+    contracts.remove(null);
   }
   bool contains(Loan loan) {
     final d = loan.agreement;
     final name = _key(loan.source);
     return source.contains(name) ||
-        (name.contains('№') && numbers.contains(name.split('№').last)) ||
+        contracts.contains(loanContractKey(loan.source) ?? '') ||
         (d != null &&
-            (numbers.contains(_key(d.contractNumber)) || ids.contains(d.id)));
+            (contracts.contains(
+                  loanContractKey(d.borrower, d.contractNumber) ?? '',
+                ) ||
+                ids.contains(d.id)));
   }
 
   void add(Loan loan) {
@@ -214,14 +218,14 @@ class _LoanIds {
     ].whereType<String>()) {
       final name = _key(raw);
       source.add(name);
-      if (name.contains('№')) numbers.add(name.split('№').last);
+      contracts.add(loanContractKey(raw, loan.serverNumber));
     }
-    if (loan.serverNumber != null) numbers.add(_key(loan.serverNumber!));
     final d = loan.agreement;
     if (d != null) {
       ids.add(d.id);
-      numbers.add(_key(d.contractNumber));
+      contracts.add(loanContractKey(d.borrower, d.contractNumber));
     }
+    contracts.remove(null);
   }
 }
 

@@ -31,6 +31,90 @@ extension _TransferActions on _BranchTransfersPageState {
     repaint();
   }
 
+  void keepTransfer(_BranchMove doc, Object? data) {
+    if (data is! StockRow ||
+        data['to_branch_id'] != doc.target ||
+        data['state'] is! String ||
+        _asMapList(data['lines'], requiredList: true).isEmpty)
+      throw const FormatException();
+    doc.header['transfer'] = data;
+    doc.header['transfer_state'] = data['state'];
+    doc.header['sender'] = _field(data, ['shipped_by_name']);
+    doc.header['receiver'] = _field(data, ['receiver', 'received_by_name']);
+    doc.header['confirmer'] = _field(data, ['received_by_name']);
+    for (final key in ['shipped_at', 'received_at']) {
+      doc.header[key] = data[key];
+    }
+  }
+
+  // The server posts the receipt while it holds the order, so a repeat after a
+  // lost reply is answered without adding stock again.
+  Future<void> receive(
+    _BranchMove doc,
+    String receiver,
+    List<StockRow> rows,
+  ) async {
+    final api = widget.api;
+    if (api == null || busy) return;
+    final scope = revision;
+    busy = true;
+    repaint();
+    String? notice;
+    var failed = true;
+    try {
+      final reply = await api.post(
+        '/order/${Uri.encodeComponent(doc.id)}/receive',
+        {
+          'requestId': receiptIds[doc.id] ??= _loanRequestId(),
+          'receiver': receiver,
+          'lines': [
+            for (final row in rows)
+              {
+                'id': row['id'],
+                'quantity': '${row['quantity']}',
+                'batchNumber': row['lot_number'],
+              },
+          ],
+        },
+      );
+      if (!mounted || scope != revision) return;
+      keepTransfer(doc, reply['data']);
+      if (doc.inTransit) throw const FormatException();
+      receiptIds.remove(doc.id);
+      failed = false;
+      notice = doc.hasIssue
+          ? t(
+              'Хүлээн авсан тоо үлдэгдэлд орлоо. Зөрүү бүртгэгдлээ.',
+              'Received units added to stock. The difference is recorded.',
+            )
+          : t(
+              'Хүлээн авлаа. Бараа үлдэгдэлд орлоо.',
+              'Received. Stock updated.',
+            );
+    } on OyudentApiException catch (e) {
+      notice = e.status == 403
+          ? t(
+              'Шилжүүлэг хүлээн авах эрхгүй байна.',
+              'You cannot receive transfers.',
+            )
+          : e.message;
+    } catch (_) {
+      notice = t(
+        'Үр дүн тодорхойгүй. Төлөвийг шинэчилж шалгана уу. Дахин илгээхэд орлого давхардахгүй.',
+        'Result unconfirmed. Refresh the status. Sending again cannot add stock twice.',
+      );
+    } finally {
+      if (mounted) {
+        busy = false;
+        repaint();
+        if (scope == revision) {
+          if (notice != null) _notice(context, notice, failed: failed);
+          await reload();
+        }
+      }
+    }
+  }
+
   bool canChange(_BranchMove d) =>
       d.mutable &&
       widget.api != null &&
@@ -199,8 +283,8 @@ extension _TransferActions on _BranchTransfersPageState {
             ),
           if (ship)
             t(
-              'Агуулахаас FIFO дарааллаар хасаж, нөгөө салбарт автоматаар орлого үүсгэнэ. Илгээсний дараа засах боломжгүй.',
-              'Stock leaves in FIFO order. A destination receipt is created automatically. The transfer then locks.',
+              '${before['transfer_lots_supported'] == true ? 'Сонгосон лотоос хасна. Лот сонгоогүй мөрийг эхэлж орсноос нь хасна.' : 'Агуулахаас FIFO дарааллаар хасна.'} ${before['transfer_receive_supported'] == true ? 'Нөгөө салбар тоолж хүлээн авах хүртэл замд яваа төлөвтэй байна.' : 'Нөгөө салбарт автоматаар орлого үүсгэнэ.'} Илгээсний дараа засах боломжгүй.',
+              '${before['transfer_lots_supported'] == true ? 'Stock leaves the chosen lots. Lines without a lot use FIFO.' : 'Stock leaves in FIFO order.'} ${before['transfer_receive_supported'] == true ? 'Goods stay in transit until the destination counts them.' : 'A destination receipt is created automatically.'} The transfer then locks.',
             ),
         ].join('\n');
         if (!await confirmChange(question, message) ||
@@ -248,7 +332,14 @@ extension _TransferActions on _BranchTransfersPageState {
             'from': doc.status,
           });
           return true;
-        } catch (_) {
+        } catch (e) {
+          if (e is OyudentApiException && e.refused) {
+            // Nothing moved, so the uncertain-shipment guard must not stay.
+            if (ship) _writeLocal(marker, null);
+            if (mounted && scope == revision)
+              _notice(context, e.message, failed: true);
+            return !edit; // Keep the editor open to choose another lot.
+          }
           // The network may have failed after the server committed. Close the
           // editor and fetch the current state instead of blindly retrying.
           if (mounted && scope == revision)
@@ -330,6 +421,7 @@ extension _TransferActions on _BranchTransfersPageState {
   Future<void> count(_BranchMove d) async {
     final form = GlobalKey<FormState>();
     final sent = d.sentLines;
+    final server = d.inTransit;
     final rows = [
       for (final item in sent)
         {...item, 'quantity': '', 'lot_number': ''}..remove('issued_parts'),
@@ -350,10 +442,15 @@ extension _TransferActions on _BranchTransfersPageState {
                 children: [
                   Text('${d.number} · ${d.route}'),
                   Text(
-                    t(
-                      'Бодитоор авсан нийт тоог оруулна уу. Дутуу бараанд 0 гэж бичнэ. Зөвхөн энэ компьютерт хадгалагдана.',
-                      'Enter cumulative physical quantities. Enter 0 for missing products. Saved only on this PC.',
-                    ),
+                    server
+                        ? t(
+                            'Бодитоор авсан тоог оруулна уу. Ирээгүй бараанд 0 гэж бичнэ. Энэ тоо үлдэгдэлд орно. Өөр лот ирсэн бол дугаарыг нь бичнэ үү.',
+                            'Enter the units that arrived. Enter 0 for missing products. These units are added to stock. Enter a lot only if another one arrived.',
+                          )
+                        : t(
+                            'Бодитоор авсан нийт тоог оруулна уу. Дутуу бараанд 0 гэж бичнэ. Зөвхөн энэ компьютерт хадгалагдана.',
+                            'Enter cumulative physical quantities. Enter 0 for missing products. Saved only on this PC.',
+                          ),
                     style: const TextStyle(color: warningInk),
                   ),
                   TextFormField(
@@ -380,9 +477,18 @@ extension _TransferActions on _BranchTransfersPageState {
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            validator: (v) => _amount1000(v) == null
-                                ? t('Тоо оруулна уу.', 'Enter a quantity.')
-                                : null,
+                            validator: (v) {
+                              final n = _amount1000(v);
+                              if (n == null)
+                                return t(
+                                  'Тоо оруулна уу.',
+                                  'Enter a quantity.',
+                                );
+                              return server &&
+                                      n > (_amount1000(item['quantity']) ?? 0)
+                                  ? t('Илгээснээс их.', 'More than sent.')
+                                  : null;
+                            },
                             onChanged: (v) =>
                                 rows[index]['quantity'] = v.trim(),
                           ),
@@ -423,6 +529,50 @@ extension _TransferActions on _BranchTransfersPageState {
       ),
     );
     if (ok != true || !mounted || !docs.contains(d)) return;
+    if (server) {
+      final counted = [
+        for (final (i, row) in rows.indexed)
+          {
+            ...row,
+            if ('${row['lot_number']}'.isEmpty)
+              'lot_number': sent[i]['lot_number'],
+          },
+      ];
+      final short = (_compareTransfer(sent, counted) ?? []).where(
+        (c) => c.issue,
+      );
+      if (rows.every((r) => _amount1000(r['quantity']) == 0)) {
+        _notice(
+          context,
+          t(
+            'Нэг ч бараа ирээгүй бол хүлээн авахгүй. Замд яваа хэвээр үлдэнэ.',
+            'Nothing arrived, so the transfer stays in transit.',
+          ),
+          failed: true,
+        );
+        return;
+      }
+      if (!await confirmChange(
+            t('Хүлээн авах уу?', 'Receive transfer?'),
+            [
+              '${d.number} · $receiver',
+              if (short.isEmpty)
+                t('Бүгд таарсан.', 'Everything matches.')
+              else
+                for (final c in short)
+                  '${c.name} · ${t("Илгээсэн", "Sent")} ${_moveQty(c.sent)} → ${t("Авсан", "Received")} ${_moveQty(c.received)}${c.mismatch ? " · ${t("Лот зөрсөн", "Lot mismatch")}" : ""}',
+              t(
+                'Авсан тоо үлдэгдэлд орно. Дараа нь засах боломжгүй.',
+                'Received units are added to stock. This cannot be edited later.',
+              ),
+            ].join('\n'),
+          ) ||
+          !mounted ||
+          !docs.contains(d))
+        return;
+      await receive(d, receiver, rows);
+      return;
+    }
     final results = _compareTransfer(sent, rows);
     final exact =
         results != null && results.every((c) => !c.issue && !c.unlabelled);
@@ -457,6 +607,11 @@ extension _TransferPanel on _BranchTransfersPageState {
     final pending = doc.status == 'ORDER_STATUS_PENDING';
     final receive =
         doc.target == widget.branchId &&
+        (doc.state.isEmpty ||
+            doc.inTransit &&
+                doc.serverLines != null &&
+                widget.api != null &&
+                !saved) &&
         const {
           'ORDER_STATUS_SHIPPING',
           'ORDER_STATUS_DELIVERED',
@@ -537,7 +692,11 @@ extension _TransferPanel on _BranchTransfersPageState {
                 key: const ValueKey('transfer-count'),
                 onPressed: busy || loading ? null : () => count(doc),
                 icon: const Icon(Icons.fact_check_outlined),
-                label: Text(t('Хүлээн авалт шалгах', 'Check delivery')),
+                label: Text(
+                  doc.inTransit
+                      ? t('Тоолж хүлээн авах', 'Count and receive')
+                      : t('Хүлээн авалт шалгах', 'Check delivery'),
+                ),
               ),
             if (open &&
                 !doc.checked &&
@@ -614,20 +773,35 @@ extension _TransferPanel on _BranchTransfersPageState {
             ),
             for (final c in comparison) quantities(c),
           ],
-          Text(
-            '${t("Автомат орлого", "Automatic posting")} · ${_displayApiDate(h["checkedAt"])}',
-            style: section,
-          ),
-          Text(
-            t(
-              'Автомат орлого нь барааг биечлэн хүлээн авсныг батлахгүй.',
-              'Automatic posting does not confirm physical delivery.',
+          if (doc.inTransit)
+            Text(
+              t(
+                'Замд яваа · Хүлээн авах салбар тоолж баталгаажуулсны дараа үлдэгдэлд орно.',
+                'In transit · Stock is added after the destination counts it.',
+              ),
+              style: section,
+            )
+          else if (doc.state.isNotEmpty)
+            Text(
+              '${t("Хүлээн авсан", "Received")} · ${_displayApiDate(h["received_at"])}',
+              style: section,
+            )
+          else ...[
+            Text(
+              '${t("Автомат орлого", "Automatic posting")} · ${_displayApiDate(h["checkedAt"])}',
+              style: section,
             ),
-            style: caption,
-          ),
+            Text(
+              t(
+                'Автомат орлого нь барааг биечлэн хүлээн авсныг батлахгүй.',
+                'Automatic posting does not confirm physical delivery.',
+              ),
+              style: caption,
+            ),
+          ],
           if (posting != null)
             for (final c in posting) quantities(c)
-          else
+          else if (!doc.inTransit)
             Text(
               t(
                 'Орлогын анхны тоо тодорхойгүй.',

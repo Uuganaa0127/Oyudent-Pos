@@ -215,7 +215,7 @@ void main() {
       await show(t);
       expect(find.text('Oyudent → Centech'), findsOneWidget);
       expect(find.text('Centech → Oyudent'), findsOneWidget);
-      expect(find.text('Хүргэлтэд гарсан'), findsOneWidget);
+      expect(find.text('Замд яваа'), findsOneWidget);
       expect(find.text('Хүргэгдсэн'), findsOneWidget);
       expect(find.text('Composite'), findsOneWidget);
       expect(find.text('Scan tips'), findsOneWidget);

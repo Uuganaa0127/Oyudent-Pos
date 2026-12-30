@@ -14,6 +14,7 @@ Future<List<StockRow>> _saleStock(
         (r) => r['branch_id'] == null || r['branch_id'].toString() == branch,
       )
       .toList();
+  _markReceiptLots(rows);
   if (location == null) return rows;
   return location.select(branch, rows, () async {
     try {

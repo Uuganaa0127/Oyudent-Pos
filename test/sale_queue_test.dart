@@ -44,7 +44,7 @@ class _Backend extends OyudentApi {
   final writes = <_Row>[];
   final reads = <String>[];
   final orders = <String, _Row>{};
-  String? fault;
+  String? fault, refusedNumber;
   Completer<void>? block;
   bool active = true;
 
@@ -60,6 +60,8 @@ class _Backend extends OyudentApi {
   Future<_Row> post(String path, _Row payload) async {
     writes.add({'path': path, 'body': payload});
     await block?.future;
+    if (refusedNumber == payload['invoiceNumber'])
+      throw const OyudentApiException(409, 'Сонгосон лот өөрчлөгдсөн');
     if (fault == 'reject') throw const OyudentApiException(422, 'invalid');
     if (fault == 'offline') throw const SocketException('offline');
     final row = _detail(payload);
@@ -408,6 +410,23 @@ void main() {
       expect(api.writes, hasLength(1));
     },
   );
+
+  test('A refused lot is held for review and later sales still sync', () async {
+    queue().enqueue(_sale(), receipt);
+    queue().enqueue(_sale(2), receipt);
+    api.refusedNumber = _sale()['invoiceNumber'];
+    await sync();
+    var rows = queue().read();
+    expect(rows.first['sent'], isFalse);
+    expect(rows.first['attempted'], isFalse);
+    expect(rows.first['issue'], contains('Сонгосон лот өөрчлөгдсөн'));
+    expect(rows.last['sent'], isTrue);
+    api.refusedNumber = null;
+    await sync();
+    rows = queue().read();
+    expect(rows.every((r) => r['sent'] == true), isTrue);
+    expect(api.writes, hasLength(3));
+  });
 
   test(
     'Rejected order remains visible, corrected server data can be retried',

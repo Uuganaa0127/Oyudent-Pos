@@ -58,7 +58,9 @@ void main() {
           'lot_number': lot,
           'expiration_date': '2028-05-01',
           'quantity': 1,
-          'in_invoice_id': 'receipt-$lot',
+          'id': 'stock-$lot',
+          'batch_number': lot,
+          'in_invoice_id': 'receipt-AB',
         });
       }
       Future<http.Response> respond(http.Request r) async {
@@ -293,7 +295,10 @@ void main() {
         expect(items.last['note'], '');
         expect(items[1], containsPair('variantId', 'variant-0'));
         expect(items[1], containsPair('warehouseId', 'w-annex'));
-        expect(items[1], containsPair('inInvoiceId', 'receipt-B'));
+        expect(items[1], containsPair('inInvoiceId', 'receipt-AB'));
+        // One receipt holds both lots, so only the stock ID tells them apart.
+        expect(items[1], containsPair('stockId', 'stock-B'));
+        expect(items.first, isNot(contains('stockId')));
         expect(items.first, containsPair('productId', 'p'));
         expect(items.first, containsPair('variantId', 'variant-0'));
         expect(items.first, containsPair('warehouseId', 'w-0'));

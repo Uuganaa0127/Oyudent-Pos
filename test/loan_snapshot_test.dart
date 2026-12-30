@@ -344,7 +344,7 @@ void main() {
     },
   );
 
-  test('duplicate guard reports all matching server IDs without merging different numbers', () async {
+  test('a contract is its buyer and number, so another number or buyer is separate', () async {
     final snapshot = await LoanSnapshot.fetch(
       _Pages()
         ..add('a', name: _name)
@@ -352,20 +352,31 @@ void main() {
         ..add('c', name: 'Бусад №99'),
     );
     final record = _review(number: '19', name: 'Туршилт Эмч ХХК');
-    expect(snapshot.matchesReview(record).map((l) => l.serverId), ['a', 'b']);
+    expect(snapshot.matchesReview(record), isEmpty);
+    expect(snapshot.matchesReview(_review(number: '99')), isEmpty);
+    expect(snapshot.duplicateReasonForReview(record), isNull);
+    expect(snapshot.warnings, isEmpty);
     expect(
-      snapshot.matchesReview(_review(number: '99')).map((l) => l.serverId),
-      ['a', 'b', 'c'],
+      snapshot
+          .matchesReview(_review(number: '18', name: 'Туршилт Эмч ХХК'))
+          .map((l) => l.serverId),
+      ['b'],
     );
-    expect(snapshot.duplicateReasonForReview(record), contains('дугаар өөр'));
-    expect(snapshot.warnings, isNotEmpty);
+    final linked = LoanSnapshot.cached(
+      LoanBook([_loan(_name)..companyId = 'one']),
+    );
+    expect(linked.duplicateReason(_loan(_name)..companyId = 'two'), isNull);
+    expect(
+      linked.duplicateReason(_loan('Шинэ нэр №17')..companyId = 'one'),
+      isNotNull,
+    );
     expect(snapshot.duplicateReason(_loan('Unrelated №20')), isNull);
     expect(
       LoanSnapshot.cachedDuplicateReason(snapshot.book, _loan('_$_name.docx')),
       isNotNull,
     );
     final merged = snapshot.merge(LoanBook([_loan(_name)]));
-    expect(merged.loans, hasLength(4));
+    expect(merged.loans.map((l) => l.serverId), ['a', 'b', 'c']);
   });
 
   test('held foreign records use original file aliases even when dates cannot be parsed', () async {

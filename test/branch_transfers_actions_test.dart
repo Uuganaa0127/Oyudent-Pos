@@ -20,8 +20,37 @@ const line = {
 class _TransferApi extends OyudentApi {
   _TransferApi() : super('test-token');
   String status = 'ORDER_STATUS_SHIPPING';
-  bool stale = false, timeout = false, foreign = false, split = false;
+  bool refused = false,
+      stale = false,
+      timeout = false,
+      foreign = false,
+      split = false;
   String? deadline = '2020-04-03';
+  // Set for servers that keep goods in transit until they are counted.
+  String state = '';
+  String? received, receivedLot;
+  bool loseReply = false;
+  Row get transfer => {
+    'state': state,
+    'to_branch_id': 'c',
+    'shipped_by_name': 'Sam',
+    'shipped_at': '2020-04-02T10:00:00Z',
+    'received_at': received == null ? null : '2020-04-03T10:00:00Z',
+    'received_by_name': received == null ? '' : 'Bat',
+    'receiver': received == null ? '' : 'Ari',
+    'lines': [
+      {
+        'id': 'lot-line',
+        'product_id': 'p',
+        'variant_id': 'v',
+        'product_name': 'Filler',
+        'batch_number': 'ABC',
+        'sent': '3',
+        'received': received,
+        'received_batch_number': receivedLot ?? '',
+      },
+    ],
+  };
   final writes = <(String, Row)>[];
   Row get doc => {
     'id': 'order-1',
@@ -38,6 +67,7 @@ class _TransferApi extends OyudentApi {
     'total': 300,
     'delivery_due_date': deadline,
     if (status == 'ORDER_STATUS_SHIPPING') 'shipped_by_name': 'Sam',
+    if (state.isNotEmpty) 'transfer_state': state,
     'items': [line],
   };
   @override
@@ -54,7 +84,11 @@ class _TransferApi extends OyudentApi {
         };
       case '/order/detail/order-1':
         return {
-          'data': {...doc, if (stale) 'note': 'changed'},
+          'data': {
+            ...doc,
+            if (stale) 'note': 'changed',
+            if (state.isNotEmpty) 'transfer': transfer,
+          },
         };
       case '/in-invoice/list':
         return {
@@ -110,12 +144,30 @@ class _TransferApi extends OyudentApi {
   @override
   Future<Row> post(String path, Row payload) async {
     writes.add((path, payload));
+    if (refused && path.endsWith('/ship'))
+      throw const OyudentApiException(409, 'Resin: үлдэгдэл 2, шаардлагатай 3');
     if (timeout) throw const SocketException('no response');
     switch (path) {
       case '/order/change-status':
         status = payload['statusCode'];
       case '/order/order-1/ship':
         status = 'ORDER_STATUS_SHIPPING';
+      case '/order/order-1/receive':
+        if (received == null) {
+          final row = (payload['lines'] as List).single as Map;
+          received = '${row['quantity']}';
+          if (row['batchNumber'] != 'ABC' && row['batchNumber'] != '')
+            receivedLot = row['batchNumber'];
+          state = received == '3' && receivedLot == null
+              ? 'RECEIVED'
+              : 'DIFFERENT';
+          status = 'ORDER_STATUS_DELIVERED';
+        }
+        if (loseReply) {
+          loseReply = false;
+          throw const SocketException('lost');
+        }
+        return {'data': transfer};
       case '/order/':
         status = 'ORDER_STATUS_PENDING';
       default:
@@ -279,6 +331,74 @@ void main() {
     },
   );
 
+  testWidgets('A short transfer is received on the server once', (t) async {
+    api.state = 'IN_TRANSIT';
+    await show(t);
+    expect(find.textContaining('In transit · Stock is added'), findsOneWidget);
+    expect(find.textContaining('Automatic posting'), findsNothing);
+    await tap(t, 'count');
+    await t.enterText(key('receiver'), 'Ari');
+    await t.enterText(key('count-0'), '4');
+    await tap(t, 'save-count');
+    expect(find.text('More than sent.'), findsOneWidget);
+    await t.enterText(key('count-0'), '2');
+    await tap(t, 'save-count');
+    expect(find.textContaining('Sent 3 → Received 2'), findsOneWidget);
+    expect(api.writes, isEmpty);
+    await tap(t, 'confirm');
+    final (path, body) = api.writes.single;
+    expect(path, '/order/order-1/receive');
+    expect(body['requestId'], matches(RegExp(r'^[0-9a-f-]{36}$')));
+    expect(body['receiver'], 'Ari');
+    expect(body['lines'], [
+      {'id': 'lot-line', 'quantity': '2', 'batchNumber': ''},
+    ]);
+    await tap(t, 'order-1');
+    expect(find.textContaining('Short 1'), findsOneWidget);
+    expect(find.text('Discrepancy'), findsOneWidget);
+    expect(find.textContaining('Received by · Ari'), findsOneWidget);
+    expect(find.textContaining('Confirmed by · Bat'), findsOneWidget);
+    expect(key('count'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('A lost receive reply shows the saved result, not a retry', (
+    t,
+  ) async {
+    api.state = 'IN_TRANSIT';
+    api.loseReply = true;
+    await show(t);
+    await count(t, '3', '');
+    expect(find.textContaining('Result unconfirmed'), findsOneWidget);
+    expect(api.writes, hasLength(1));
+    await tap(t, 'order-1');
+    expect(find.text('Received in full'), findsOneWidget);
+    expect(key('count'), findsNothing);
+  });
+
+  testWidgets('Nothing arrived, so nothing is received', (t) async {
+    api.state = 'IN_TRANSIT';
+    await show(t);
+    await tap(t, 'count');
+    await t.enterText(key('receiver'), 'Ari');
+    await t.enterText(key('count-0'), '0');
+    await tap(t, 'save-count');
+    expect(find.textContaining('stays in transit'), findsOneWidget);
+    expect(api.writes, isEmpty);
+  });
+
+  testWidgets('The sender and an offline till cannot receive', (t) async {
+    api.state = 'IN_TRANSIT';
+    await show(t, branch: 'o');
+    expect(key('count'), findsNothing);
+    await t.pumpWidget(const SizedBox.shrink());
+    await show(t);
+    await t.pumpWidget(const SizedBox.shrink());
+    await show(t, offline: true);
+    expect(key('count'), findsNothing);
+    expect(find.textContaining('In transit · Stock is added'), findsOneWidget);
+  });
+
   testWidgets(
     'FIFO splits are counted per issued lot even if dispatch printed a single label',
     (t) async {
@@ -311,6 +431,21 @@ void main() {
     await tap(t, 'confirm');
     expect(api.writes, isEmpty);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('A refused ship shows the balance and leaves no guard', (
+    t,
+  ) async {
+    api.status = 'ORDER_STATUS_PROCESSING';
+    api.refused = true;
+    await show(t, branch: 'o');
+    await tap(t, 'advance');
+    await tap(t, 'confirm');
+    expect(find.textContaining('үлдэгдэл 2, шаардлагатай 3'), findsOneWidget);
+    await tap(t, 'order-1');
+    expect(key('recheck'), findsNothing);
+    expect(key('advance'), findsOneWidget);
+    expect(api.writes, hasLength(1));
   });
 
   testWidgets('Uncertain ship is never silently retried', (t) async {

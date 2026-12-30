@@ -456,7 +456,12 @@ void main() {
               return _ok(true);
             }
             if (path.endsWith('/payments/mark')) {
-              expect(jsonDecode(r.body), {
+              final body = jsonDecode(r.body) as Map;
+              expect(
+                body.remove('requestId'),
+                matches(RegExp(r'^[0-9a-f-]{36}$')),
+              );
+              expect(body, {
                 'action': 'PAID',
                 'paidDate': loanDate(loanToday()),
                 'note': '',

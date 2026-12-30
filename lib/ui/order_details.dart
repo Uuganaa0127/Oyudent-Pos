@@ -369,6 +369,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
             _ReturnLine(
               {
                 ...stock,
+                'stock_id': ?_orderStockId(stock),
                 'product_name': Product.fromApi(stock).name,
                 'lot_no': stock['lot_no'] ?? stock['lot_number'],
                 'variant_code': stock['barcode'] ?? stock['variant_code'],
@@ -426,6 +427,7 @@ class _OrderDetailsState extends State<_OrderDetails> {
           'variantId': line['variant_id'],
           'warehouseId': line['warehouse_id'],
           'inInvoiceId': _orderInvoiceId(line),
+          'stockId': ?line['stock_id'],
           'quantity': qty,
           'grossUnitPrice': gross,
           'netUnitPrice': gross - newTax / qty,

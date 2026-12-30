@@ -789,6 +789,51 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     }
   }
 
+  Future<String?> _shortageReason(String message) async {
+    var reason = '';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Үлдэгдэл хүрэхгүй байна'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(message),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const ValueKey('shortage-reason'),
+                  autofocus: true,
+                  maxLength: 200,
+                  decoration: const InputDecoration(
+                    labelText: 'Сөрөг үлдэгдлээр гаргах шалтгаан',
+                  ),
+                  onChanged: (v) => update(() => reason = v.trim()),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Болих'),
+            ),
+            FilledButton(
+              key: const ValueKey('shortage-confirm'),
+              onPressed: reason.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, reason),
+              child: const Text('Сөрөг зарлага гаргах'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _shipOrder(Map<String, dynamic> order) async {
     if (readOnly || _isMove(order)) return;
     final id = order['id']?.toString();
@@ -830,7 +875,36 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
       }
       _writeLocal(marker(id), {'pending': true});
       pending.add(id);
-      await api.post('/order/$id/ship', {'invoiceDate': _isoDateTime(date)});
+      final body = {'invoiceDate': _isoDateTime(date)};
+      try {
+        await api.post('/order/$id/ship', body);
+      } on OyudentApiException catch (e) {
+        if (!e.refused) rethrow;
+        // Nothing was issued. Staff with the permission may record goods that
+        // already left; everyone else picks another lot on the order.
+        final data = e.data;
+        final reason = mounted && data is Map && data['can_override'] == true
+            ? await _shortageReason(e.message)
+            : null;
+        if (reason == null) {
+          _writeLocal(marker(id), null);
+          pending.remove(id);
+          if (mounted) _notice(context, e.message, failed: true);
+          return;
+        }
+        try {
+          await api.post('/order/$id/ship/negative', {
+            ...body,
+            'reason': reason,
+          });
+        } on OyudentApiException catch (e) {
+          if (!e.refused && e.status != 403) rethrow;
+          _writeLocal(marker(id), null);
+          pending.remove(id);
+          if (mounted) _notice(context, e.message, failed: true);
+          return;
+        }
+      }
       _writeLocal(marker(id), null);
       pending.remove(id);
       if (mounted) _notice(context, 'Зарлагын баримт үүслээ.');

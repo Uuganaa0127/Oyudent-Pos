@@ -8,10 +8,15 @@ import 'timed_http.dart';
 import 'package:http/http.dart' as http;
 
 class OyudentApiException implements Exception {
-  const OyudentApiException(this.status, this.message);
+  const OyudentApiException(this.status, this.message, [this.data]);
 
   final int status;
   final String message;
+  final Object? data;
+
+  /// The server verified that nothing was written: the lot, balance or
+  /// receiving warehouse no longer matches the request.
+  bool get refused => status == 409;
 
   @override
   String toString() => 'Exception: $message';
@@ -170,7 +175,7 @@ class OyudentApi {
                     body['error'] ??
                     'Системийн хүсэлт амжилтгүй ($status)')
                 .toString();
-      throw OyudentApiException(status, message);
+      throw OyudentApiException(status, message, body['data']);
     }
     return body;
   }

@@ -204,7 +204,7 @@ void main() {
         {...first, 'filename': 'renamed.docx'},
       ]),
       ..._review([_agreement('a', 'OTHER', 'New Name')]),
-      ..._review([_agreement('b', '  l-10  ', 'New Name')]),
+      ..._review([_agreement('b', '  l-10  ', '“Alpha” ХХК')]),
       ..._read(saved.toJson()),
     ], directory);
     expect(
@@ -215,12 +215,12 @@ void main() {
     expect(jsonEncode(saved), snapshot);
   });
 
-  test('local signed, drafted, reviewed and duplicate batch numbers are protected even with another borrower', () {
+  test('local signed, drafted, reviewed and duplicate batch contracts are protected by buyer and number', () {
     final existing =
         LoanBook(
               [],
               review: [
-                ['Archived', 'L-1'],
+                ['Alpha', 'L-1'],
               ],
             )
             .saveDraft(_local('L-2'))
@@ -229,15 +229,23 @@ void main() {
     final preview = previewLoanReport(
       existing,
       _review([
-        _agreement('a', 'L-1', 'Another'),
-        _agreement('b', 'L-2', 'Another'),
-        _agreement('c', 'L-3', 'Another'),
+        _agreement('a', 'L-1', 'Alpha ХХК'),
+        _agreement('b', 'L-2', 'Alpha'),
+        _agreement('c', 'L-3', 'alpha'),
         _agreement('d', 'L-4', 'Alpha'),
-        _agreement('e', 'l-4', 'Another'),
+        _agreement('f', 'L-2', 'Another'),
+        _agreement('e', 'l-4', '“Alpha” ХХК'),
       ]),
       directory,
     );
-    expect(preview.map((c) => c.duplicate), [true, true, true, false, true]);
+    expect(preview.map((c) => c.duplicate), [
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+    ]);
     preview.last.selected = true;
     expect(() => appendLoanReport(existing, preview), throwsFormatException);
     expect(existing.loans, hasLength(1));

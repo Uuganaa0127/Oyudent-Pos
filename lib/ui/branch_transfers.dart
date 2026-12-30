@@ -28,6 +28,8 @@ class _BranchTransfersPageState extends State<BranchTransfersPage> {
   final search = TextEditingController();
   List<_BranchMove> docs = [];
   final pending = <String>{}, failed = <String>{};
+  // Reused when the same receipt is sent again after a lost reply.
+  final receiptIds = <String, String>{};
   int revision = 0;
   bool loading = false, saved = false, denied = false;
   bool busy = false;
@@ -38,7 +40,9 @@ class _BranchTransfersPageState extends State<BranchTransfersPage> {
 
   String t(String mn, String en) => widget.mongolian ? mn : en;
   String label(String code) => widget.mongolian
-      ? _ZarlagaInvoicePageState.labels[code] ?? 'Тодорхойгүй'
+      ? code == 'ORDER_STATUS_SHIPPING'
+            ? 'Замд яваа'
+            : _ZarlagaInvoicePageState.labels[code] ?? 'Тодорхойгүй'
       : const {
               'ORDER_STATUS_PENDING': 'Pending',
               'ORDER_STATUS_PROCESSING': 'Preparing',
@@ -236,20 +240,24 @@ class _BranchTransfersPageState extends State<BranchTransfersPage> {
     failed.remove(doc.id);
     try {
       var items = doc.items;
-      if (items.isEmpty) {
+      if (items.isEmpty || doc.state.isNotEmpty) {
         final details = await api.orderDetails(doc.id);
         if (!mounted || scope != revision) return;
         if ('${details['id']}' != doc.id ||
             '${details['branch_id']}' != doc.source) {
           throw const FormatException();
         }
-        items = _asMapList(
-          details['items'],
-          requiredList: true,
-        ).map(_transferLine).toList();
+        if (items.isEmpty)
+          items = _asMapList(
+            details['items'],
+            requiredList: true,
+          ).map(_transferLine).toList();
+        if (doc.state.isNotEmpty) keepTransfer(doc, details['transfer']);
       }
       if (doc.shipped && items.any((i) => _issuedKey(i) != null)) {
-        final posted = _postedTransfer(api, doc);
+        final posted = doc.state.isEmpty
+            ? _postedTransfer(api, doc)
+            : Future<StockRow?>.value();
         items = await _loadIssuedLots(
           api,
           orderId: doc.id,
@@ -505,7 +513,12 @@ class _BranchTransfersPageState extends State<BranchTransfersPage> {
           ),
         if (doc.checked)
           Text(
-            t('Хүлээн авсан · Энэ компьютер', 'Receipt confirmed · This PC'),
+            doc.state.isEmpty
+                ? t(
+                    'Хүлээн авсан · Энэ компьютер',
+                    'Receipt confirmed · This PC',
+                  )
+                : t('Бүрэн хүлээн авсан', 'Received in full'),
             style: const TextStyle(color: _checkoutGreen, fontSize: 13),
           ),
       ],

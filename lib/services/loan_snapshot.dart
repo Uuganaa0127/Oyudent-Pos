@@ -231,7 +231,9 @@ class LoanSnapshot {
       LoanBook(loans, lastSyncedAt: started),
     );
     for (final group in snapshot._byGuard.values) {
+      final first = snapshot._identities[group.first]!;
       for (final loan in group.skip(1)) {
+        if (!first.compatible(snapshot._identities[loan]!)) continue;
         snapshot._warnings.add(
           '${group.first.name} · ${loan.name} · Серверт давхардсан байж болзошгүй хоёр гэрээ байна.',
         );
@@ -248,7 +250,9 @@ class LoanSnapshot {
 
   List<Loan> _matches(_Identity candidate) {
     final hits = <Loan>{
-      for (final key in candidate.guardKeys) ...?_byGuard[key],
+      for (final key in candidate.guardKeys)
+        for (final loan in _byGuard[key] ?? const <Loan>[])
+          if (candidate.compatible(_identities[loan]!)) loan,
     };
     if (candidate.heldFilename == null && hits.length <= 1)
       return hits.toList();
@@ -295,11 +299,20 @@ class LoanSnapshot {
   String? _reason(_Identity candidate) {
     final hits = _matches(candidate);
     if (hits.isEmpty) {
-      bool known(Object? source, [Object? number]) =>
+      bool known(Object? source, [Object? number, bool byNumber = false]) =>
           candidate.labels.contains(_clean(source?.toString() ?? '')) ||
-          candidate.numbers.contains(_number(number?.toString()));
-      if (book.drafts.any((d) => known(d.source, d.contractNumber)) ||
-          book.review.any((r) => r.length >= 2 && known(r[0], r[1])) ||
+          (candidate.numbers.contains(_number(number?.toString())) &&
+              (byNumber ||
+                  candidate.guardKeys.contains(
+                    'number:${loanContractKey('$source', '$number')?.replaceFirst('\n', ':')}',
+                  )));
+      // Held foreign rows keep a file name, not a buyer, so their number alone
+      // still needs review.
+      bool held(List<Object?> r) =>
+          r.length > 3 && const {'USD', 'EUR'}.contains(r[3]);
+      if (book.drafts.any((d) => known(d.borrower, d.contractNumber)) ||
+          book.drafts.any((d) => known(d.source)) ||
+          book.review.any((r) => r.length >= 2 && known(r[0], r[1], held(r))) ||
           book.excluded.any((r) => r.isNotEmpty && known(r.first))) {
         return 'Энэ нэр эсвэл дугаартай гэрээ, ноорог бүртгэлтэй байна.';
       }
@@ -443,6 +456,7 @@ class LoanSnapshot {
 class _Identity {
   final aliases = <String>{}, numbers = <String>{}, labels = <String>{};
   final List<String> rows = [];
+  String? company;
   String? heldFilename;
   final List<int> amounts = [];
 
@@ -463,6 +477,7 @@ class _Identity {
   }
 
   _Identity.loan(Loan loan, {String? filename}) {
+    company = _text(loan.companyId)?.toLowerCase();
     _name(loan.serverSource ?? loan.source);
     _name(loan.serverFile);
     _name(filename);
@@ -514,20 +529,27 @@ class _Identity {
         aliases.map(_borrower).any(other.aliases.map(_borrower).contains);
   }
 
+  // A contract is its buyer plus its number, as on the server. One buyer can
+  // have several numbers, and two buyers can share a number.
+  bool compatible(_Identity other) =>
+      (company == null || other.company == null || company == other.company) &&
+      (numbers.isEmpty ||
+          other.numbers.isEmpty ||
+          numbers.any(other.numbers.contains));
+
   // Broader keys are only for duplicate warnings. A similar borrower or a
   // reused schedule never supplies the server ID used for a payment.
   late final guardKeys = {
-    for (final number in numbers) 'number:$number',
+    for (final number in numbers) ...{
+      if (aliases.isEmpty) 'number:$number',
+      for (final name in aliases) 'number:${_borrower(name)}:$number',
+      if (company != null) 'company:$company:$number',
+    },
     for (final name in aliases)
       if (rows.isNotEmpty) 'schedule:${_borrower(name)}:${rows.join('|')}',
   };
 
-  static String _borrower(String name) => name
-      .replaceAll(RegExp(r'["“”«»]'), '')
-      .replaceFirst(RegExp(r'^зээлийн гэрээ\s+'), '')
-      .replaceFirst(RegExp(r'\s+зээлийн гэрээ$'), '')
-      .replaceFirst(RegExp(r'[\s,]+(ххк|l\.?l\.?c)\.?$'), '')
-      .replaceAll(RegExp(r'[\s\-‐‑–—]+'), '');
+  static String _borrower(String name) => loanBuyerKey(name);
 
   bool exact(_Identity other) =>
       numbers.length == 1 &&

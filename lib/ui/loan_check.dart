@@ -53,7 +53,10 @@ class _CheckedWordBatchState extends State<_CheckedWordBatch> {
       final review = item.review;
       if (review != null && review.number.isNotEmpty) {
         versions
-            .putIfAbsent(review.number.toLowerCase(), () => {})
+            .putIfAbsent(
+              loanContractKey(review.borrower, review.number) ?? review.number,
+              () => {},
+            )
             .add(review.id);
       }
     }
@@ -71,7 +74,10 @@ class _CheckedWordBatchState extends State<_CheckedWordBatch> {
             status: _CheckStatus.failed,
             message: item.problem ?? 'Гэрээний мэдээлэл дутуу байна.',
           );
-        } else if ((versions[record.number.toLowerCase()]?.length ?? 0) > 1) {
+        } else if ((versions[loanContractKey(record.borrower, record.number)]
+                    ?.length ??
+                0) >
+            1) {
           result = (
             status: _CheckStatus.failed,
             message:
