@@ -1,120 +1,221 @@
 part of '../main.dart';
 
-typedef _PosRelease = ({String installed, String latest, Uri? installer});
-
-Future<_PosRelease> _checkPosRelease() async {
+Future<PosRelease> _checkPosRelease() async {
   final manifest = await rootBundle.loadString('pubspec.yaml');
-  final installed = RegExp(
-    r'^version:\s*(\d+\.\d+\.\d+)',
+  final version = RegExp(
+    r'^version:\s*(\S+)',
     multiLine: true,
-  ).firstMatch(manifest)!.group(1)!;
-  const repo = 'Uuganaa0127/Oyudent-Pos';
-  final response = await timedHttp(
-    'Шинэчлэлт шалгах',
-    const Duration(seconds: 10),
-    (client) => client.get(
-      Uri.https('api.github.com', '/repos/$repo/releases/latest'),
-      headers: {
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'Oyudent-POS',
-      },
-    ),
-  );
-  if (response.statusCode == 404)
-    throw const FormatException('Нийтэд нээлттэй хувилбар олдсонгүй.');
-  if (response.statusCode != 200)
-    throw HttpException('GitHub HTTP ${response.statusCode}');
-  final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
-  final tag = data['tag_name'].toString();
-  final match = RegExp(r'^v?(\d+\.\d+\.\d+)$').firstMatch(tag);
-  if (match == null)
-    throw const FormatException('Хувилбарын дугаар танигдсангүй.');
-  final latest = match.group(1)!;
-  final a = latest.split('.').map(int.parse).toList(),
-      b = installed.split('.').map(int.parse).toList();
-  final difference =
-      [for (var i = 0; i < 3; i++) a[i] - b[i]]
-          .where((d) => d != 0)
-          .firstOrNull ??
-      0;
-  Uri? link;
-  if (difference > 0) {
-    final filename = Platform.isMacOS
-        ? 'Oyudent-POS-$latest.pkg'
-        : 'Oyudent-POS-$latest-windows-x64.exe';
-    final asset = _asMapList(data['assets'])
-        .where((r) => r['name'] == filename && r['state'] == 'uploaded')
-        .firstOrNull;
-    if (asset != null && (Platform.isMacOS || Platform.isWindows)) {
-      final expected = Uri.https(
-        'github.com',
-        '/$repo/releases/download/$tag/$filename',
-      );
-      if (asset['browser_download_url'] == expected.toString()) link = expected;
-    }
-    if (link == null)
-      throw FormatException('$latest хувилбарын суулгагч нийтлэгдээгүй байна.');
-  }
-  return (installed: installed, latest: latest, installer: link);
+  ).firstMatch(manifest)?.group(1);
+  if (version == null)
+    throw const FormatException('Хувилбарын дугаар олдсонгүй.');
+  return checkPosRelease(version, windows: Platform.isWindows);
 }
 
-Future<void> _showPosUpdate(
-  BuildContext context, {
-  _PosRelease? release,
-}) async {
-  final future = release == null ? _checkPosRelease() : Future.value(release);
-  await showDialog<void>(
+extension _UpdateActions on _PosShellState {
+  String? _updateBlocker() {
+    if (!mounted || _offline) return 'Онлайн горимд шилжинэ үү.';
+    if (page != _PosPage.sales) {
+      return 'Ажлаа хадгалаад Борлуулалт хэсгээс шинэчилнэ үү.';
+    }
+    if (cart.isNotEmpty || printedOrder != null || checkoutBusy) {
+      return 'Эхлээд одоогийн борлуулалтаа дуусгана уу.';
+    }
+    if (apiBusy ||
+        synchronizing ||
+        _scanning ||
+        _openingChat ||
+        loanView.currentState?.busy == true ||
+        _daily?.busy == true) {
+      return 'Одоогийн үйлдэл дууссаны дараа дахин оролдоно уу.';
+    }
+    return null;
+  }
+
+  // Recheck the live release even if the startup badge is several days old.
+  Future<void> _showPosUpdate() => showDialog<void>(
     context: context,
-    builder: (ctx) => FutureBuilder<_PosRelease>(
-      future: future,
+    barrierDismissible: false,
+    builder: (_) => _UpdateDialog(blocker: _updateBlocker),
+  );
+}
+
+class _UpdateDialog extends StatefulWidget {
+  final String? Function() blocker;
+
+  const _UpdateDialog({required this.blocker});
+
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  late final _release = _checkPosRelease();
+  http.Client? _client;
+  double? _progress;
+  String? _error;
+  bool _launching = false;
+  bool _cancelled = false;
+
+  @override
+  void dispose() {
+    _cancelled = true;
+    _client?.close();
+    super.dispose();
+  }
+
+  Future<void> _update(PosRelease release) async {
+    if (_launching || _progress != null || _cancelled) return;
+    if (!Platform.isWindows) {
+      final link = release.installer.toString();
+      try {
+        final result = await Process.run('/usr/bin/open', [link]);
+        if (result.exitCode != 0) throw StateError('Browser unavailable');
+        if (mounted) Navigator.pop(context);
+      } catch (_) {
+        if (mounted) setState(() => _error = 'Хөтчөөр татах холбоос\n$link');
+      }
+      return;
+    }
+    final reason = widget.blocker();
+    if (reason != null) {
+      setState(() => _error = reason);
+      return;
+    }
+    final client = _client = http.Client();
+    setState(() {
+      _progress = 0;
+      _error = null;
+    });
+    File? file;
+    var started = false;
+    try {
+      file = await downloadPosInstaller(
+        release,
+        client: client,
+        tempRoot: Directory.systemTemp,
+        progress: (value) {
+          if (mounted && !_cancelled) setState(() => _progress = value);
+        },
+      );
+      if (!mounted || _cancelled) return;
+      // A scheduled report or sync may have started while downloading.
+      final blocked = widget.blocker();
+      if (blocked != null) throw FormatException(blocked);
+      setState(() => _launching = true);
+      await launchPosInstaller(file);
+      started = true;
+      // Inno waits for this process and restarts the installed copy on success.
+      await WidgetsBinding.instance.exitApplication(ui.AppExitType.required);
+    } catch (e) {
+      if (mounted && !_cancelled) {
+        _error = e is FormatException ? e.message : 'Шинэчлэлтийг эхлүүлж чадсангүй. Холболт болон дискний зайг шалгаад дахин оролдоно уу.';
+      }
+    } finally {
+      client.close();
+      _client = null;
+      if (started) {
+        // An engine that cannot close automatically must not start a second installer.
+        if (mounted)
+          setState(
+            () => _error = 'Суулгагч ажиллаж байна. POS цонхыг хаана уу.',
+          );
+      } else {
+        if (file != null) {
+          try {
+            await file.parent.delete(recursive: true);
+          } on FileSystemException {
+            /* in use */
+          }
+        }
+        if (mounted && !_cancelled) {
+          setState(() {
+            _progress = null;
+            _launching = false;
+          });
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: _progress == null,
+    child: FutureBuilder<PosRelease>(
+      future: _release,
       builder: (ctx, state) {
-        final info = state.data, link = info?.installer;
+        final info = state.data;
+        final windows = Platform.isWindows;
+        final progress = _progress;
+        final error = state.error;
+        final offered = info?.installer != null;
         return AlertDialog(
           title: const Text('Oyudent POS · Шинэчлэлт'),
-          content: Text(
-            state.hasError
-                ? 'Шалгаж чадсангүй. ${state.error}'
-                : info == null
-                ? 'Шалгаж байна…'
-                : link == null
-                ? 'Суулгасан хувилбар ${info.installed}. Шинэчлэлт шаардлагагүй.'
-                : '${info.installed} → ${info.latest}',
+          content: SizedBox(
+            width: 390,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (error != null)
+                  Text(
+                    error is FormatException ? error.message : 'Хувилбар шалгаж чадсангүй. Холболтоо шалгаад дахин оролдоно уу.',
+                  )
+                else if (info == null)
+                  const LinearProgressIndicator()
+                else if (!offered)
+                  Text(
+                    'Суулгасан хувилбар ${info.installed}. Шинэчлэлт шаардлагагүй.',
+                  )
+                else ...[
+                  Text(
+                    '${info.installed} → ${info.latest}',
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  if (windows && progress == null)
+                    Text(
+                      '${(info.size / 1048576).toStringAsFixed(1)} МБ татаж шалгасны дараа POS хаагдаж, шинэчлэгдээд дахин нээгдэнэ.',
+                    )
+                  else if (progress != null) ...[
+                    LinearProgressIndicator(
+                      value: progress >= 1 ? null : progress,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _launching
+                          ? 'Суулгагчийг эхлүүлж байна…'
+                          : progress >= 1
+                          ? 'Файлыг шалгаж байна…'
+                          : 'Татаж байна · ${(progress * 100).floor()}%',
+                    ),
+                  ],
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    _error!,
+                    style: const TextStyle(color: warningInk),
+                  ),
+                ],
+              ],
+            ),
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Хаах'),
-            ),
-            if (link != null)
+            if (!_launching)
+              TextButton(
+                onPressed: () {
+                  if (_launching) return;
+                  _cancelled = true;
+                  _client?.close();
+                  Navigator.pop(ctx);
+                },
+                child: Text(progress == null ? 'Хаах' : 'Болих'),
+              ),
+            if (info != null && offered && progress == null)
               FilledButton.icon(
                 icon: const Icon(Icons.download),
-                label: const Text('Суулгагч татах'),
-                onPressed: () async {
-                  try {
-                    final proc = await Process.run(
-                      Platform.isMacOS ? '/usr/bin/open' : 'explorer.exe',
-                      [link.toString()],
-                    );
-                    if (Platform.isMacOS && proc.exitCode != 0)
-                      throw StateError('Browser unavailable');
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  } catch (_) {
-                    if (ctx.mounted)
-                      await showDialog<void>(
-                        context: ctx,
-                        builder: (c) => AlertDialog(
-                          title: const Text('Хөтчөөр татах холбоос'),
-                          content: SelectableText(link.toString()),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c),
-                              child: const Text('Хаах'),
-                            ),
-                          ],
-                        ),
-                      );
-                  }
-                },
+                label: Text(windows ? 'Шинэчлэх' : 'Суулгагч татах'),
+                onPressed: () => _update(info),
               ),
           ],
         );

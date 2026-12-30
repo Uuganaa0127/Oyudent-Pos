@@ -122,6 +122,14 @@ powershell -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
 
 The setup EXE in `build/installers` includes the app, Flutter assets, plugins, and the x64 Visual C++ runtime. It installs for the current user and adds a Start menu shortcut. The build tools are needed only on the build PC.
 
+### Windows updates
+
+While online, choose **Шинэчлэлт шалгах** in the profile menu. Through 1.1.22, choose **Суулгагч татах**, finish any sale, close POS and open the downloaded EXE once. From 1.1.23, return to **Борлуулалт** with an empty basket, finish syncing and choose **Шинэчлэх**. POS verifies the downloaded installer's size and SHA-256 before closing. Setup reuses the installed location and reopens POS after a successful update. A failed download leaves POS running. Local data stays in `%LOCALAPPDATA%\Oyudent POS`.
+
+To ship a Windows update, increment the three-part version and build counter in `pubspec.yaml` and push to `main`. The Windows workflow runs the tests and checks installation, startup, in-place upgrade, relaunch, and draft retention. On success the release job publishes a higher version as a stable GitHub Release. A manual workflow run only produces a test artifact. Changing just the build counter will not replace an existing release.
+
+Keep the tag `vX.Y.Z` and the exact filename `Oyudent-POS-X.Y.Z-windows-x64.exe` for older installations. If verification fails, inspect the draft before retrying. macOS uses the separately packaged `Oyudent-POS-X.Y.Z.pkg` browser download when available.
+
 ## Loan contracts
 
 Use **Төлбөр → Шинэ гэрээ** to create an agreement. Select a customer and check the imported buyer details. In **Word загвар** select Oyudent or Centech, enter the lender's director in Mongolian, check the bank and account and choose **Word загвар хадгалах** to reuse the details on this PC. Review the schedule and choose **Word хадгалах**. Unconfirmed exports are marked as drafts. To export a saved agreement again, expand its entry in **Зээл**. The editable Word form includes the director's name in both the approval and signature areas. Review any optional clauses on this computer before including them. Fill in missing bank, address and unit price information before printing. Saving a Word file does not send a payment or sync a loan.

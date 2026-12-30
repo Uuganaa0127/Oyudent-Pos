@@ -283,8 +283,8 @@ extension _RegisterView on _PosShellState {
         if (availableUpdate != null && width > 720)
           IconButton(
             icon: const Icon(Icons.download),
-            tooltip: 'Шинэ хувилбар татах',
-            onPressed: () => _showPosUpdate(context, release: availableUpdate),
+            tooltip: 'Шинэчлэх · ${availableUpdate!.latest}',
+            onPressed: _showPosUpdate,
           ),
         if (compact && width > 470) ...[
           const SizedBox(width: 12),

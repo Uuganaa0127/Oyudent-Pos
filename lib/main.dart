@@ -26,6 +26,7 @@ import 'services/invoice_sequence.dart';
 import 'services/invoice_cache.dart';
 import 'services/sale_queue.dart';
 import 'services/pos_backup.dart';
+import 'services/pos_update.dart';
 import 'services/sales_insights.dart';
 import 'services/invoice_payment.dart';
 import 'services/payment_register.dart';
@@ -72,7 +73,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 
 import 'services/oyudent_api.dart';
-import 'services/timed_http.dart';
 part 'ui/sale_stock_picker.dart';
 part 'ui/warehouse_compare.dart';
 part 'ui/stock_insights.dart';

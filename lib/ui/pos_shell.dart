@@ -106,7 +106,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
     setState(() => searchQuery = '');
   }
 
-  _PosRelease? availableUpdate;
+  PosRelease? availableUpdate;
   _PosPage page = _PosPage.sales;
   _FinanceTab financeTab = _FinanceTab.receipts;
   void _sellTo(String buyer) {
@@ -520,7 +520,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       if (value == 'sign_out') _signOut();
       if (value == 'offline') _useSavedCatalog();
       if (value == 'online') _downloadSales();
-      if (value == 'update') _showPosUpdate(context);
+      if (value == 'update') _showPosUpdate();
     },
     itemBuilder: (context) => [
       PopupMenuItem<String>(

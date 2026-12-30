@@ -7,12 +7,22 @@ permissions:
   contents: read
 jobs:
   installer:
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read POS version
+        id: version
+        shell: pwsh
+        run: |
+          if ((Get-Content pubspec.yaml -Raw) -notmatch '(?m)^version:\s*(\d+\.\d+\.\d+)\+\d+\s*$') {
+            throw 'Expected a version like 1.1.23+40 in pubspec.yaml.'
+          }
+          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
       - name: Set up Flutter
         shell: pwsh
         run: |
@@ -49,8 +59,61 @@ jobs:
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
           }
+      - name: Test in-place update, restart and data retention
+        shell: pwsh
+        run: ./packaging/test-upgrade.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: Oyudent-POS-1.1.22-Windows-x64
-          path: build/installers/*-windows-x64.exe
+          name: Oyudent-POS-${{ steps.version.outputs.version }}-Windows-x64
+          path: build/installers/Oyudent-POS-${{ steps.version.outputs.version }}-windows-x64.exe
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Uuganaa0127/Oyudent-Pos'
+    needs: installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: pos-windows-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Oyudent-POS-${{ needs.installer.outputs.version }}-Windows-x64
+      - name: Publish only a new, verified Windows version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.installer.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          exe="Oyudent-POS-$VERSION-windows-x64.exe"
+          test -s "$exe"
+          sha=$(sha256sum "$exe" | cut -d' ' -f1)
+          api="repos/$GH_REPO"
+          versions=$(gh api "$api/releases" --paginate --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+            sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | sort -V)
+          highest=$(printf '%s\n' "$versions" | tail -1)
+          if [[ -n "$highest" ]] && [[ "$(printf '%s\n' "$highest" "$VERSION" | sort -V | tail -1)" == "$highest" ]]; then
+            echo "::notice::Already published $highest. Bump x.y.z in pubspec.yaml for a new update."
+            exit 0
+          fi
+          refs=$(gh api "$api/git/matching-refs/tags/$tag")
+          jq -e --arg ref "refs/tags/$tag" --arg sha "$GITHUB_SHA" \
+            'all(.[]; .ref != $ref or .object.sha == $sha)' <<< "$refs" >/dev/null
+          gh release create "$tag" "$exe" --draft --target "$GITHUB_SHA" \
+            --title "Oyudent POS $VERSION" \
+            --notes "Windows x64. Өмнөх хувилбарт Шинэчлэлт шалгах → Суулгагч татах сонгоод татсан файлаа нээнэ үү. 1.1.23-аас эхлэн Шинэчлэх товчийг ашиглана уу.
+
+          SHA-256  $sha"
+          draft=$(gh api "$api/releases" --paginate |
+            jq -r --arg tag "$tag" '.[] | select(.draft and .tag_name == $tag) | .id')
+          [[ "$draft" =~ ^[0-9]+$ ]]
+          gh api "$api/releases/$draft" | jq -e --arg exe "$exe" --arg hash "sha256:$sha" --arg commit "$GITHUB_SHA" \
+            '.draft and .target_commitish == $commit and any(.assets[]; .name == $exe and .state == "uploaded" and .digest == $hash)' >/dev/null
+          gh release edit "$tag" --draft=false --latest
+          gh api "$api/releases/latest" | jq -e --arg tag "$tag" --arg exe "$exe" \
+            '.tag_name == $tag and any(.assets[]; .name == $exe and .state == "uploaded")' >/dev/null
