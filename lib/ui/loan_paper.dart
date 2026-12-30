@@ -374,6 +374,7 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
   await paragraph(
     '${clauses.isEmpty ? "" : "3.1 "}Нийт үнэ  ${_loanMoney(d.total)}    Урьдчилгаа  ${_loanMoney(d.downPayment)}    Үлдэгдэл  ${_loanMoney(d.principal)}',
   );
+  if (d.regularPaymentText case final terms?) await paragraph(terms);
   if (d.lenderBank.isNotEmpty || d.lenderAccount.isNotEmpty)
     await paragraph(
       'Төлбөр төлөх данс     ${d.lenderBank}  ${d.lenderAccount}',

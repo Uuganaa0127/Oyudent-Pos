@@ -409,6 +409,8 @@ class _LoanDraftEditor extends StatefulWidget {
   State<_LoanDraftEditor> createState() => _LoanDraftEditorState();
 }
 
+enum _LoanPlan { equal, regular, custom }
+
 class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   late final String id =
       widget.draft?.id ?? 'local-${DateTime.now().microsecondsSinceEpoch}';
@@ -428,7 +430,10 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       description = TextEditingController(),
       total = TextEditingController(),
       downPayment = TextEditingController(),
-      months = TextEditingController();
+      months = TextEditingController(),
+      monthly = TextEditingController();
+  _LoanPlan plan = _LoanPlan.equal;
+  bool get manual => plan == _LoanPlan.custom;
   late DateTime signed, first;
   List<Installment>? custom;
   late final List<LoanProduct> items = [...?widget.draft?.products];
@@ -639,7 +644,13 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     total.text = d == null || d.total == 0 ? '' : loanAmountText(d.total);
     downPayment.text = loanAmountText(d?.downPayment ?? 0);
     months.text = (d?.months ?? 6).toString();
-    custom = d?.customRows == null ? null : d!.rows;
+    if (d?.editableMonthly case final amount?) {
+      monthly.text = loanAmountText(amount);
+      plan = _LoanPlan.regular;
+    } else if (d?.customRows != null) {
+      custom = d!.rows;
+      plan = _LoanPlan.custom;
+    }
     signed = d?.agreementDate ?? loanToday();
     first = d?.firstDue ?? LoanDraft.monthAfter(signed, 1);
   }
@@ -661,10 +672,27 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       total,
       downPayment,
       months,
+      monthly,
     ]) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  List<Installment> regularRows() {
+    final price = loanMinorUnits(total.text);
+    final advance = downPayment.text.trim().isEmpty
+        ? 0
+        : loanMinorUnits(downPayment.text);
+    if (price == null || advance == null) {
+      throw const FormatException('Нийт үнэ, урьдчилгааны дүнг шалгана уу.');
+    }
+    return LoanDraft.regularSchedule(
+      principal: price - advance,
+      months: int.tryParse(months.text.trim()) ?? 0,
+      monthly: loanMinorUnits(monthly.text) ?? 0,
+      firstDue: first,
+    );
   }
 
   LoanDraft read() {
@@ -710,7 +738,12 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       downPayment: down,
       months: int.tryParse(months.text.trim()) ?? 0,
       firstDue: first,
-      customRows: custom,
+      regularPlan: plan == _LoanPlan.regular,
+      customRows: switch (plan) {
+        _LoanPlan.equal => null,
+        _LoanPlan.regular => regularRows(),
+        _LoanPlan.custom => custom,
+      },
     );
     d.validate();
     return d;
@@ -755,6 +788,11 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     key: ValueKey(label),
     controller: c,
     readOnly: locked,
+    onChanged: numeric
+        ? (_) {
+            if (error != null) setState(() => error = null);
+          }
+        : null,
     maxLines: long ? 4 : 1,
     minLines: 1,
     keyboardType: numeric
@@ -786,15 +824,14 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     return OutlinedButton.icon(
       icon: const Icon(Icons.event_outlined, size: 18),
       label: Text('${agreement ? "Гэрээний огноо" : "Эхний төлөлт"}  $value'),
-      onPressed: !agreement && custom != null
+      onPressed: !agreement && manual
           ? null
           : () async {
               final picked = await _chooseLoanDate(context, value);
               if (!mounted || picked == null) return;
               setState(() {
                 if (agreement) {
-                  if (custom == null &&
-                      first == LoanDraft.monthAfter(signed, 1)) {
+                  if (!manual && first == LoanDraft.monthAfter(signed, 1)) {
                     first = LoanDraft.monthAfter(parseLoanDate(picked)!, 1);
                   }
                   signed = parseLoanDate(picked)!;
@@ -942,6 +979,117 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     ),
   );
 
+  void selectPlan(_LoanPlan next) {
+    if (plan == next) return;
+    setState(() {
+      // Retain a manually edited schedule until another one is saved.
+      final previous = custom;
+      if (previous != null && previous.isNotEmpty) {
+        if (next == _LoanPlan.regular && monthly.text.isEmpty) {
+          monthly.text = loanAmountText(previous.first.amount);
+        }
+        if (next == _LoanPlan.custom) {
+          months.text = previous.length.toString();
+          first = previous.first.due;
+        }
+      }
+      plan = next;
+      error = null;
+    });
+  }
+
+  Widget planPicker() {
+    final recorded =
+        custom?.any(
+          (row) =>
+              row.received != null ||
+              row.paidDate != null ||
+              row.note.isNotEmpty,
+        ) ??
+        false;
+    if (recorded) {
+      return const Text(
+        'Төлөлт эсвэл тэмдэглэлтэй хуваарийн мөр бүрийг тусад нь засна уу.',
+        style: TextStyle(color: muted),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        const Text(
+          'Төлөлтийн хэлбэр',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final (mode, label) in [
+              (_LoanPlan.equal, 'Тэнцүү төлөлт'),
+              (_LoanPlan.regular, 'Сарын дүнг тохируулах'),
+              if (custom != null) (_LoanPlan.custom, 'Гараар зассан хуваарь'),
+            ])
+              ChoiceChip(
+                key: ValueKey('loan-mode-${mode.name}'),
+                label: Text(label),
+                selected: plan == mode,
+                onSelected: (_) => selectPlan(mode),
+              ),
+          ],
+        ),
+        if (custom != null && !manual)
+          const Text(
+            'Хадгалбал гараар зассан хуваарийг шинэ хуваариар солино.',
+            style: TextStyle(color: warningInk),
+          ),
+      ],
+    );
+  }
+
+  Widget regularPanel() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: activeSurface,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: pair(
+      field(monthly, 'Сар бүр төлөх дүн (₮)', numeric: true),
+      ListenableBuilder(
+        listenable: Listenable.merge([total, downPayment, months, monthly]),
+        builder: (context, _) {
+          if (monthly.text.trim().isEmpty) {
+            return const Text(
+              'Сүүлийн сард үлдэгдлийг автоматаар тооцно.',
+              style: TextStyle(color: muted),
+            );
+          }
+          try {
+            final rows = regularRows();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                Text(
+                  '${rows.length - 1} сар × ${_loanMoney(rows.first.amount)}',
+                ),
+                Text(
+                  '${rows.length}-р сар · ${_loanMoney(rows.last.amount)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: green,
+                  ),
+                ),
+              ],
+            );
+          } on FormatException catch (e) {
+            return Text(e.message, style: const TextStyle(color: errorInk));
+          }
+        },
+      ),
+    ),
+  );
+
   Widget form() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 14,
@@ -985,18 +1133,14 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         field(total, 'Нийт үнэ (₮)', numeric: true),
         field(downPayment, 'Урьдчилгаа (₮)', numeric: true),
       ),
+      planPicker(),
       pair(dateField(true), dateField(false)),
       pair(
-        field(
-          months,
-          'Хугацаа (1–60 сар)',
-          numeric: true,
-          locked: custom != null,
-        ),
-        custom != null
-            ? OutlinedButton(
-                onPressed: () => setState(() => custom = null),
-                child: const Text('Тэнцүү хуваарьт шилжих'),
+        field(months, 'Хугацаа (1–60 сар)', numeric: true, locked: manual),
+        manual
+            ? const Text(
+                'Огноо, дүнг доорх мөр бүрд засна уу.',
+                style: TextStyle(color: muted),
               )
             : Wrap(
                 alignment: WrapAlignment.end,
@@ -1005,18 +1149,18 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                   for (final n in [4, 6, 12])
                     ActionChip(
                       label: Text('$n сар'),
-                      onPressed: () => months.text = '$n',
+                      onPressed: () => setState(() {
+                        months.text = '$n';
+                        error = null;
+                      }),
                     ),
                 ],
               ),
       ),
+      if (plan == _LoanPlan.regular) regularPanel(),
       field(description, 'Нэмэлт тайлбар', long: true),
-      if (custom case final rows?) ...[
-        const Text(
-          'Гэрээний хуваарийг хадгална. Тэнцүү хуваарьт шилжвэл анхны хуваарь өөрчлөгдөнө.',
-          style: TextStyle(color: warningInk),
-        ),
-        for (final (index, row) in rows.indexed)
+      if (manual && custom != null) ...[
+        for (final (index, row) in custom!.indexed)
           pair(
             OutlinedButton.icon(
               icon: const Icon(Icons.event_outlined, size: 18),
@@ -1029,8 +1173,8 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                 if (!mounted || picked == null) return;
                 final due = parseLoanDate(picked)!;
                 setState(() {
-                  final old = rows[index];
-                  rows[index] = Installment(
+                  final old = custom![index];
+                  custom![index] = Installment(
                     due,
                     old.amount,
                     note: old.note,
@@ -1051,7 +1195,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                 decimal: true,
               ),
               onChanged: (value) {
-                rows[index] = Installment(
+                custom![index] = Installment(
                   row.due,
                   loanMinorUnits(value) ?? 0,
                   note: row.note,
@@ -1130,6 +1274,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                 ? null
                 : () => setState(() {
                     custom = draft.rows;
+                    plan = _LoanPlan.custom;
                     review = null;
                     error = null;
                   }),

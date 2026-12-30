@@ -320,6 +320,7 @@ class LoanDraft {
     required this.months,
     required this.firstDue,
     this.customRows,
+    this.regularPlan = false,
   });
 
   final String id, contractNumber, borrower, phone, seller, description;
@@ -331,6 +332,76 @@ class LoanDraft {
   final DateTime agreementDate, firstDue;
   final int total, downPayment, months;
   final List<Installment>? customRows;
+  // Editor preference only. All consumers use the explicit dated installments,
+  // including older POS versions which do not know about this preference.
+  final bool regularPlan;
+
+  static List<Installment> regularSchedule({
+    required int principal,
+    required int months,
+    required int monthly,
+    required DateTime firstDue,
+  }) {
+    if (months < 2 || months > 60) {
+      throw const FormatException(
+        'Энэ хуваарьт 2–60 сарын хугацаа сонгоно уу.',
+      );
+    }
+    if (principal <= 0 || principal >= 100000000000000) {
+      throw const FormatException(
+        'Нийт үнэ урьдчилгаа төлбөрөөс их байх ёстой.',
+      );
+    }
+    if (monthly <= 0) {
+      throw const FormatException('Сар бүр төлөх дүнг оруулна уу.');
+    }
+    if (monthly > (principal - 1) ~/ (months - 1)) {
+      throw const FormatException(
+        'Сүүлийн сард төлөх үлдэгдэлгүй байна. Сарын дүнг багасгана уу.',
+      );
+    }
+    final last = principal - (months - 1) * monthly;
+    return [
+      for (var i = 0; i < months; i++)
+        Installment(monthAfter(firstDue, i), i == months - 1 ? last : monthly),
+    ];
+  }
+
+  // Reopen in monthly mode only when recalculating would preserve every row.
+  int? get editableMonthly {
+    final saved = customRows;
+    if (!regularPlan ||
+        saved == null ||
+        saved.length != months ||
+        months < 2 ||
+        months > 60) {
+      return null;
+    }
+    final monthly = saved.first.amount;
+    for (final (i, row) in saved.indexed) {
+      if (row.due != monthAfter(firstDue, i) ||
+          row.amount != (i == months - 1 ? principal - monthly * i : monthly) ||
+          row.received != null ||
+          row.paidDate != null ||
+          row.note.isNotEmpty ||
+          row.serverId != null ||
+          row.version != null) {
+        return null;
+      }
+    }
+    return monthly;
+  }
+
+  String? get regularPaymentText {
+    final amount = editableMonthly;
+    if (amount == null) return null;
+    final start = months == 2
+        ? 'Эхний сард'
+        : 'Эхний ${months - 1} сард тус бүр';
+    return '$start ${loanAmountText(amount)} төгрөг, '
+        'сүүлийн сард ${loanAmountText(customRows!.last.amount)} төгрөг төлнө.';
+  }
+
   int get principal => total - downPayment;
   // Keep the legal borrower separate from the tracker source filename.
   final String? trackerSource;
@@ -358,6 +429,7 @@ class LoanDraft {
     months: months,
     firstDue: firstDue,
     customRows: customRows,
+    regularPlan: regularPlan,
   );
 
   /// Clip only the short month. Jan 31, Feb 28 and Mar 31 stay anchored
@@ -478,6 +550,7 @@ class LoanDraft {
     'downPayment': downPayment,
     'months': months,
     'firstDue': loanDate(firstDue),
+    if (includeWordDetails && regularPlan) 'regularPlan': true,
     if (customRows != null)
       'customRows': [for (final r in customRows!) r.toRow()],
   };
@@ -506,6 +579,7 @@ class LoanDraft {
     downPayment: data['downPayment'] ?? 0,
     months: data['months'],
     firstDue: parseLoanDate(data['firstDue'])!,
+    regularPlan: data['regularPlan'] == true,
     customRows: data['customRows'] == null
         ? null
         : [for (final r in data['customRows']) Installment.fromRow(r)],

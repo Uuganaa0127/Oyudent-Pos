@@ -95,7 +95,11 @@ Uint8List exportLoanWord(
         'Үлдэгдэл ${loanAmountText(draft.principal)} төгрөг.',
         indent: true,
       ),
-    )
+    );
+  if (draft.regularPaymentText case final terms?) {
+    body.write(_p(terms, indent: true));
+  }
+  body
     ..write(
       _p('Төлбөр төлөх данс: ${bank.isEmpty ? _signature : bank}', keep: true),
     )

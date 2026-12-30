@@ -173,6 +173,43 @@ void main() {
       );
     }
   });
+  test(
+    'Word lists the regular payments and final balance and reimports all rows',
+    () {
+      final first = DateTime.utc(2027, 1, 31);
+      final plan = LoanDraft(
+        id: 'local-123',
+        contractNumber: '123',
+        borrower: 'Test',
+        seller: 'Centech',
+        agreementDate: DateTime.utc(2027, 1, 1),
+        firstDue: first,
+        total: 135000000,
+        downPayment: 10000000,
+        months: 12,
+        regularPlan: true,
+        customRows: LoanDraft.regularSchedule(
+          principal: 125000000,
+          months: 12,
+          monthly: 10000000,
+          firstDue: first,
+        ),
+      );
+      final bytes = exportLoanWord(plan, lenderDirector: director);
+      expect(
+        _read(bytes).rootElement.innerText,
+        contains(
+          'Эхний 11 сард тус бүр 100,000 төгрөг, сүүлийн сард 150,000 төгрөг төлнө.',
+        ),
+      );
+      final parsed = parseLoanDocx(bytes, 'test.docx').draft('');
+      expect(
+        parsed.rows.map((r) => r.toRow()),
+        plan.rows.map((r) => r.toRow()),
+      );
+    },
+  );
+
   test('Explicitly reviewed reusable clauses stay separate from draft-specific terms', () {
     final bytes = exportLoanWord(
       _draft(),

@@ -11,6 +11,7 @@ LoanDraft draft({
   int down = 10000,
   int months = 3,
   List<Installment>? rows,
+  bool regularPlan = false,
 }) => LoanDraft(
   id: id,
   contractNumber: number,
@@ -25,6 +26,7 @@ LoanDraft draft({
   downPayment: down,
   months: months,
   customRows: rows,
+  regularPlan: regularPlan,
 );
 
 void main() {
@@ -162,6 +164,85 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('Set monthly amount leaves the exact balance for the final month', () {
+    for (final (amount, monthly, last) in [
+      (1250000, 10000, 1140000),
+      (1250000, 100000, 150000),
+      (12500000, 1000000, 1500000),
+      (1610000, 10000, 1500000),
+    ]) {
+      final rows = LoanDraft.regularSchedule(
+        principal: amount * 100,
+        months: 12,
+        monthly: monthly * 100,
+        firstDue: first,
+      );
+      expect(rows.length, 12);
+      expect(rows.take(11).every((r) => r.amount == monthly * 100), isTrue);
+      expect(rows.last.amount, last * 100);
+      expect(rows[1].due, DateTime.utc(2027, 2, 28));
+      expect(rows[2].due, DateTime.utc(2027, 3, 31));
+      expect(rows.last.due, DateTime.utc(2027, 12, 31));
+      final plan = draft(
+        total: (amount + 100000) * 100,
+        down: 100000 * 100,
+        months: 12,
+        rows: rows,
+        regularPlan: true,
+      ).withCompany('clinic');
+      final book = LoanBook.restore(jsonEncode(LoanBook([]).saveDraft(plan)));
+      expect(book.drafts.single.editableMonthly, monthly * 100);
+      final original = book.confirmDraft(plan.id).loans.single;
+      expect(original.rows.last.amount, last * 100);
+      expect(
+        original.rows.fold<int>(0, (s, r) => s + r.amount),
+        plan.principal,
+      );
+      final payload = plan.toJson(includeWordDetails: false);
+      expect(payload.containsKey('regularPlan'), isFalse);
+      final legacy = LoanDraft.fromJson(payload);
+      expect(legacy.rows.map((r) => r.toRow()), rows.map((r) => r.toRow()));
+      expect(legacy.editableMonthly, isNull);
+    }
+  });
+
+  test(
+    'Keep cents and manual or paid rows, reject nonpositive final balances',
+    () {
+      List<Installment> payments(int count, int amount) =>
+          LoanDraft.regularSchedule(
+            principal: 100001,
+            months: count,
+            monthly: amount,
+            firstDue: first,
+          );
+      expect(payments(3, 33334).map((r) => r.amount), [33334, 33334, 33333]);
+      expect(payments(2, 100000).last.amount, 1);
+      expect(payments(60, 1).last.amount, 99942);
+      for (final (count, amount) in [
+        (1, 500),
+        (61, 500),
+        (3, 0),
+        (3, -1),
+        (2, 100001),
+        (3, 50001),
+      ]) {
+        expect(() => payments(count, amount), throwsFormatException);
+      }
+      final saved = payments(3, 33334);
+      final plan = draft(total: 110001, rows: saved, regularPlan: true);
+      expect(plan.editableMonthly, 33334);
+      saved.first.received = 100;
+      expect(plan.editableMonthly, isNull);
+      saved.first = Installment(first, 33334, note: 'Manual');
+      expect(plan.editableMonthly, isNull);
+      saved.first = Installment(first, 33333);
+      saved.last = Installment(saved.last.due, 33334);
+      plan.validate();
+      expect(plan.editableMonthly, isNull);
+    },
+  );
 
   test('Agreed irregular installments survive draft edits and approval', () {
     final custom = draft(
