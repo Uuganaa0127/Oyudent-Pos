@@ -1242,6 +1242,15 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
           ].where((v) => v.isNotEmpty).join(' · '),
         ),
       if (draft.description.isNotEmpty) Text(draft.description),
+      const Text(
+        LoanTerms.heading,
+        style: TextStyle(fontWeight: FontWeight.w700),
+      ),
+      Text(LoanTerms(draft).repayment),
+      const Text(
+        'Гэрээнд хугацаа сунгасан үеийн хүү, хоцролтын алданги болон бусад нийтлэг заалт орно.',
+        style: TextStyle(color: muted, fontSize: 13),
+      ),
       Container(
         decoration: BoxDecoration(
           color: activeSurface,
@@ -1266,7 +1275,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            'Төлөх хуваарь  ·  ${draft.months} сар',
+            'Төлөх хуваарь  ·  ${draft.months} төлөлт',
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
           TextButton.icon(

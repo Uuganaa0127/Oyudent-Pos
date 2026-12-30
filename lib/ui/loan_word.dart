@@ -86,7 +86,7 @@ class _WordExportDialogState extends State<_WordExportDialog> {
   );
   late final Future<List<String>> clauses = _readLoanClauses();
   String? problem;
-  bool working = false, includeTerms = false;
+  bool working = false, useLocal = false;
   @override
   void dispose() {
     director.dispose();
@@ -109,7 +109,7 @@ class _WordExportDialogState extends State<_WordExportDialog> {
       final bytes = exportLoanWord(
         d,
         lenderDirector: name,
-        clauses: includeTerms ? terms : const [],
+        clauses: useLocal ? terms : standardLoanClauses,
         isDraft: widget.isDraft,
       );
       final filename = LoanOriginalStore.filename(
@@ -145,6 +145,7 @@ class _WordExportDialogState extends State<_WordExportDialog> {
     future: clauses,
     builder: (context, snapshot) {
       final terms = snapshot.data ?? const <String>[];
+      final summary = LoanTerms(widget.draft);
       return AlertDialog(
         title: Text(
           widget.isDraft ? 'Зээлийн ноорог · Word' : 'Зээлийн гэрээ · Word',
@@ -174,31 +175,52 @@ class _WordExportDialogState extends State<_WordExportDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (terms.isNotEmpty) ...[
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text('Эх гэрээний нийтлэг заалтуудыг унших'),
-                  children: [
-                    SelectableText(
-                      terms.join('\n\n'),
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ],
-                ),
+              const Text(
+                LoanTerms.heading,
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text(summary.price),
+              Text(summary.repayment),
+              Text(summary.dates),
+              const SizedBox(height: 12),
+              if (terms.isNotEmpty)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  value: includeTerms,
-                  title: const Text('Нягталсан заалтуудыг оруулах'),
+                  value: useLocal,
+                  title: const Text(
+                    'Стандарт заалтыг энэ компьютерийн заалтаар солих',
+                  ),
                   onChanged: working
                       ? null
-                      : (v) => setState(() => includeTerms = v == true),
+                      : (v) => setState(() => useLocal = v == true),
                 ),
-              ],
-              if (!includeTerms)
-                const Text(
-                  'Гэрээний талууд, бараа, төлөлтийн хуваарь болон гарын үсгийн хэсгийг оруулна. Нэмэлт заалтууд орохгүй.',
-                  style: TextStyle(color: muted, fontSize: 13),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  useLocal
+                      ? 'Энэ компьютерийн заалтууд'
+                      : 'Гэрээнд орох стандарт заалтууд',
                 ),
+                subtitle: useLocal
+                    ? null
+                    : const Text(
+                        '3.2  Сунгасан хугацааны хүү сард 2%\n3.3  Хугацаа хэтэрсэн хоног тутмын алданги 0.5%',
+                      ),
+                children: [
+                  SelectableText(
+                    loanAgreementParagraphs(
+                      widget.draft,
+                      useLocal ? terms : standardLoanClauses,
+                    ).map((item) => item.text).join('\n\n'),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+              const Text(
+                'Хүү, алданги нь гэрээний заалт бөгөөд POS үлдэгдэлд автоматаар нэмэгдэхгүй.',
+                style: TextStyle(color: muted, fontSize: 13),
+              ),
               if (problem != null)
                 Text(problem!, style: const TextStyle(color: errorInk)),
             ],

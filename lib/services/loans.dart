@@ -392,16 +392,6 @@ class LoanDraft {
     return monthly;
   }
 
-  String? get regularPaymentText {
-    final amount = editableMonthly;
-    if (amount == null) return null;
-    final start = months == 2
-        ? 'Эхний сард'
-        : 'Эхний ${months - 1} сард тус бүр';
-    return '$start ${loanAmountText(amount)} төгрөг, '
-        'сүүлийн сард ${loanAmountText(customRows!.last.amount)} төгрөг төлнө.';
-  }
-
   int get principal => total - downPayment;
   // Keep the legal borrower separate from the tracker source filename.
   final String? trackerSource;

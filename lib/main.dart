@@ -41,6 +41,8 @@ import 'services/loan_company_match.dart';
 import 'services/loan_import.dart';
 import 'services/loan_original.dart';
 import 'services/loan_docx.dart';
+import 'services/loan_standard_clauses.dart';
+import 'services/loan_terms.dart';
 import 'services/loan_word_export.dart';
 import 'services/loan_transfer.dart';
 import 'services/loan_snapshot.dart';

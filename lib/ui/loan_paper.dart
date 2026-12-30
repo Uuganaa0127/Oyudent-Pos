@@ -1,14 +1,12 @@
 part of '../main.dart';
 
-/// Source clauses remain on the owner's computer. Always preview them before
+/// Optional local overrides stay on this PC. Always preview them before
 /// printing; they are never used to accrue fees or change a customer's balance.
 Future<List<String>> _readLoanClauses() async {
   try {
     final file = _loanSidecar('loan-clauses.txt');
     if (await file.exists() && await file.length() < 32000) {
-      return (await file.readAsLines())
-          .where((s) => s.trim().isNotEmpty)
-          .toList();
+      return localLoanClauses(await file.readAsLines());
     }
   } on FileSystemException {
     // The optional terms file is local to this installation.
@@ -37,8 +35,11 @@ class _LoanPrintPreview extends StatefulWidget {
 }
 
 class _LoanPrintPreviewState extends State<_LoanPrintPreview> {
-  bool printing = false, terms = false;
-  late Future<List<_ReceiptPage>> pages = _loanPages(widget.draft, const []);
+  bool printing = false, useLocal = false;
+  late Future<List<_ReceiptPage>> pages = _loanPages(
+    widget.draft,
+    standardLoanClauses,
+  );
   String message = '';
   Future<void> output(bool print) async {
     if (printing) return;
@@ -96,22 +97,22 @@ class _LoanPrintPreviewState extends State<_LoanPrintPreview> {
           if (widget.clauses.isNotEmpty)
             CheckboxListTile(
               title: const Text(
-                'Эх гэрээнүүдийн нийтлэг заалтыг оруулах',
+                'Стандарт заалтыг энэ компьютерийн заалтаар солих',
                 style: TextStyle(fontSize: 14),
               ),
               subtitle: const Text(
                 'Хүү, алданги, хугацааны заалтыг хэвлэхийн өмнө нягтална уу.',
                 style: TextStyle(fontSize: 12),
               ),
-              value: terms,
+              value: useLocal,
               controlAffinity: ListTileControlAffinity.leading,
               onChanged: printing
                   ? null
                   : (v) => setState(() {
-                      terms = v == true;
+                      useLocal = v == true;
                       pages = _loanPages(
                         widget.draft,
-                        terms ? widget.clauses : const [],
+                        useLocal ? widget.clauses : standardLoanClauses,
                       );
                       message = '';
                     }),
@@ -129,7 +130,7 @@ class _LoanPrintPreviewState extends State<_LoanPrintPreview> {
                   if (s.connectionState != ConnectionState.done)
                     return const Center(child: CircularProgressIndicator());
                   return ListView.builder(
-                    key: ValueKey(terms),
+                    key: ValueKey(useLocal),
                     padding: const EdgeInsets.all(16),
                     itemCount: s.data!.length,
                     itemBuilder: (_, i) => Padding(
@@ -348,6 +349,7 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
     await paragraph('Захиалагчийн РД     ${d.borrowerRegister}');
   if (d.borrowerAddress.isNotEmpty)
     await paragraph('Захиалагчийн хаяг     ${d.borrowerAddress}');
+  await paragraph(LoanTerms.agreement);
   if (d.products.isEmpty) {
     await paragraph(
       'Бараа, материал, тоо хэмжээ     ${d.description.isEmpty ? "________________________________" : d.description}',
@@ -360,42 +362,19 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
     if (d.description.isNotEmpty)
       await paragraph('Тайлбар     ${d.description}');
   }
-  Future<void> block(List<String> prefixes) async {
-    for (final p in clauses.where((p) => prefixes.any(p.startsWith))) {
-      await paragraph(p, title: !RegExp(r'^\d').hasMatch(p));
-    }
+  for (final item in loanAgreementParagraphs(d, clauses)) {
+    await paragraph(item.text, title: item.heading);
   }
-
-  if (clauses.isNotEmpty) await block(['Хоёр.', '2.']);
-  await paragraph(
-    clauses.isEmpty ? 'Үнэ, төлбөр тооцоо' : 'Гурав. Үнэ, төлбөр тооцоо',
-    title: true,
-  );
-  await paragraph(
-    '${clauses.isEmpty ? "" : "3.1 "}Нийт үнэ  ${_loanMoney(d.total)}    Урьдчилгаа  ${_loanMoney(d.downPayment)}    Үлдэгдэл  ${_loanMoney(d.principal)}',
-  );
-  if (d.regularPaymentText case final terms?) await paragraph(terms);
-  if (d.lenderBank.isNotEmpty || d.lenderAccount.isNotEmpty)
+  if (d.lenderBank.isNotEmpty || d.lenderAccount.isNotEmpty) {
     await paragraph(
       'Төлбөр төлөх данс     ${d.lenderBank}  ${d.lenderAccount}',
     );
-  await block(['3.']);
-  if (clauses.isNotEmpty) await paragraph('Дөрөв. Хугацаа', title: true);
-  await paragraph(
-    '${clauses.isEmpty ? "" : "4.1 "}Гэрээний огноо  ${loanDate(d.agreementDate)}      Сүүлийн төлөлт  ${loanDate(d.rows.last.due)}',
-  );
-  await block([
-    '4.',
-    'Тав.',
-    '5.',
-    'Зургаа.',
-    '6.',
-    'Долоо.',
-    '7.',
-    'Найм.',
-    '8.',
-  ]);
-  await space(76);
+  }
+  // Put the entire schedule and signatures on one page when they fit.
+  // On longer plans keep at least the final payment with the total.
+  final schedule = d.rows;
+  final tableHeight = 24.0 * schedule.length + 150;
+  await space(tableHeight <= bottom - 55 ? tableHeight : 76);
   await paragraph('Хавсралт  ·  Төлбөрийн хуваарь', title: true);
   void header() => columns([
     '№',
@@ -405,8 +384,9 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
     'Төлсөн дүн (₮)',
   ], heading: true);
   header();
-  for (final row in d.rows.indexed) {
-    if (y + 24 > bottom) {
+  for (final row in schedule.indexed) {
+    final needed = row.$1 == schedule.length - 1 ? 124 : 24;
+    if (y + needed > bottom) {
       await finish();
       start();
       header();
@@ -414,19 +394,13 @@ Future<List<_ReceiptPage>> _loanPages(LoanDraft d, List<String> clauses) async {
     columns([
       '${row.$1 + 1}',
       loanDate(row.$2.due),
-      _receiptMoney(row.$2.amount / 100),
+      loanAmountText(row.$2.amount),
       '',
       '',
     ]);
   }
   await space(100);
-  columns([
-    '',
-    'Нийт',
-    _receiptMoney(d.principal / 100),
-    '',
-    '',
-  ], heading: true);
+  columns(['', 'Нийт', loanAmountText(d.principal), '', ''], heading: true);
   y += 14;
   await paragraph('Гэрээг байгуулсан', title: true);
   text('Ханган нийлүүлэгч  ____________________', side, y + 8, 255);

@@ -143,7 +143,7 @@ void main() {
       'private-note',
       '4,501.23',
       '2026-01-01',
-      'алданги',
+      'loan-clauses.txt',
     ]) {
       expect(text, isNot(contains(s)));
     }
@@ -228,6 +228,7 @@ void main() {
     final text = _read(bytes).rootElement.innerText;
     expect(text, contains('ГЭРЭЭНИЙ НООРОГ'));
     expect(text, isNot(contains('Хуучин')));
+    expect(text, isNot(contains('сарын 2 /Хоёр/ хувийн хүү')));
     final sequence = [
       'Хоёр. Бүлэг',
       '2.1 Нөхцөл',

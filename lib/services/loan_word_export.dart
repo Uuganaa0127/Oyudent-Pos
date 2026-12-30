@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
+import 'loan_standard_clauses.dart';
+import 'loan_terms.dart';
 import 'loans.dart';
 
 const loanWordTitle =
@@ -14,7 +16,7 @@ const loanWordTitle =
 Uint8List exportLoanWord(
   LoanDraft draft, {
   required String lenderDirector,
-  List<String> clauses = const [],
+  List<String> clauses = standardLoanClauses,
   bool isDraft = false,
 }) {
   draft.validate();
@@ -64,70 +66,25 @@ Uint8List exportLoanWord(
   }
   body
     ..write(_p('Захиалагчийн утас: ${_orBlank(draft.phone)}', keep: true))
+    ..write(_p(LoanTerms.agreement, indent: true, keep: true))
     ..write(_goods(draft));
   if (draft.description.trim().isNotEmpty && draft.products.isNotEmpty) {
     body.write(_p(draft.description, before: 80));
   }
 
-  // Include only reviewed, reusable sections of the local sidecar. Contract
-  // amounts and dates (3.1 and 4.1) must always come from this draft.
-  void insertClauses(List<String> prefixes) {
-    for (final row in clauses) {
-      final s = row.trim();
-      if (!prefixes.any(s.startsWith)) continue;
-      body.write(
-        RegExp(r'^\d').hasMatch(s) ? _p(s, indent: true) : _heading(s),
-      );
-    }
-  }
-
-  insertClauses(['Хоёр.', '2.']);
-  body
-    ..write(
-      _heading(
-        clauses.isEmpty ? 'Үнэ, төлбөр тооцоо' : 'Гурав. Үнэ, төлбөр тооцоо',
-      ),
-    )
-    ..write(
-      _p(
-        '${clauses.isEmpty ? "" : "3.1 "}Нийт үнэ ${loanAmountText(draft.total)} төгрөг. '
-        'Урьдчилгаа төлбөр ${loanAmountText(draft.downPayment)} төгрөг. '
-        'Үлдэгдэл ${loanAmountText(draft.principal)} төгрөг.',
-        indent: true,
-      ),
+  for (final paragraph in loanAgreementParagraphs(draft, clauses)) {
+    body.write(
+      paragraph.heading
+          ? _heading(paragraph.text)
+          : _p(paragraph.text, indent: true),
     );
-  if (draft.regularPaymentText case final terms?) {
-    body.write(_p(terms, indent: true));
   }
   body
     ..write(
       _p('Төлбөр төлөх данс: ${bank.isEmpty ? _signature : bank}', keep: true),
     )
-    ..write(_schedule(draft));
-  insertClauses(['3.2', '3.3', '3.4']);
-  final rows = draft.rows;
-  body
-    ..write(_heading(clauses.isEmpty ? 'Хугацаа' : 'Дөрөв. Хугацаа'))
-    ..write(
-      _p(
-        '${clauses.isEmpty ? "" : "4.1 "}Эхний төлөлт ${_date(rows.first.due)}. '
-        'Сүүлийн төлөлт ${_date(rows.last.due)}.',
-        indent: true,
-      ),
-    );
-  insertClauses([
-    '4.2',
-    '4.3',
-    'Тав.',
-    '5.',
-    'Зургаа.',
-    '6.',
-    'Долоо.',
-    '7.',
-    'Найм.',
-    '8.',
-  ]);
-  body
+    ..write(_heading('Төлбөрийн хуваарь'))
+    ..write(_schedule(draft))
     ..write(
       _p('Гэрээг байгуулсан', bold: true, before: 240, after: 160, keep: true),
     )
