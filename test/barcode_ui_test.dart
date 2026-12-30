@@ -282,6 +282,73 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Sales search accepts scanner keyboard suffixes without a dialog',
+    (tester) async {
+      _configure(
+        tester,
+        (call) async => throw StateError('Unexpected camera call'),
+      );
+      await withCashier(tester, () async {
+        final search = find.widgetWithText(
+          TextField,
+          'Барааны нэр, код эсвэл баркод',
+        );
+        for (final (i, key) in [
+          LogicalKeyboardKey.enter,
+          LogicalKeyboardKey.numpadEnter,
+          LogicalKeyboardKey.tab,
+        ].indexed) {
+          await tester.enterText(search, '10001001');
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+          expect(find.text('${i + 1} ш'), findsWidgets);
+          expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    },
+  );
+
+  for (final key in [
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+  ]) {
+    testWidgets(
+      'Switch from reader to camera and back, then submit once with ${key.keyLabel}',
+      (tester) async {
+        final methods = <String>[];
+        _configure(tester, (call) async {
+          methods.add(call.method);
+          if (call.method == 'devices') {
+            return {
+              'cameras': [_camera],
+              'readers': ['USB Barcode Reader'],
+            };
+          }
+          return null;
+        });
+        await withCashier(tester, () async {
+          await _open(tester, 'scan-sale');
+          expect(methods, ['devices']);
+          await _open(tester, 'scan-use-camera');
+          expect(find.text('USB camera'), findsOneWidget);
+          await tester.enterText(_key('scan-input'), '10001001');
+          await _open(tester, 'scan-stop-camera');
+          final field = tester.widget<TextField>(_key('scan-input'));
+          expect(field.focusNode!.hasFocus, isTrue);
+          expect(field.controller!.text, '10001001');
+          expect(methods.where((m) => m == 'stop'), hasLength(1));
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+          expect(_key('scan-input'), findsNothing);
+          expect(find.text('1 ш'), findsWidgets);
+          expect(tester.takeException(), isNull);
+        });
+      },
+    );
+  }
+
   testWidgets('Scanner button prioritizes a USB reader and accepts Tab', (
     tester,
   ) async {

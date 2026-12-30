@@ -192,17 +192,112 @@ class _SocialRepliesState extends State<_SocialReplies> {
 
   void _stopDraft() => setState(_stop);
 
-  void _setPhotoReply(SocialMatch reply) {
+  Future<void> _scanProduct() async {
+    final load = widget.loadStock;
+    if (busy || inbox || demo || load == null) return;
+    final branch = widget.branchId, location = widget.location;
+    final revision = generation, previous = draft.text;
+    bool current() =>
+        mounted &&
+        generation == revision &&
+        widget.branchId == branch &&
+        widget.location == location &&
+        widget.loadStock != null &&
+        draft.text == previous;
+
+    final code = await _readBarcode(context, mn: widget.mn);
+    if (code == null || !current()) return;
+    if (_previewScan(code)) {
+      await _showScanText(context, code, mn: widget.mn);
+      return;
+    }
+
+    // Keep the code local. Only the existing customer message informs the draft.
+    Future<List<SocialItem>> matches() async {
+      final items = socialStock(await load(), DateTime.now());
+      return items
+          .where((item) => item.stock > 0 && item.scanLabels.contains(code))
+          .toList();
+    }
+
+    setState(() => busy = true);
+    try {
+      final choices = await matches();
+      if (!current()) return;
+      setState(() => busy = false);
+      if (choices.isEmpty) {
+        _notice(
+          context,
+          t(
+            'Энэ кодтой барааны үлдэгдэл олдсонгүй.',
+            'No in-stock product matches this code here.',
+          ),
+        );
+        return;
+      }
+      final selected = await showDialog<SocialItem>(
+        context: context,
+        builder: (dialog) => SimpleDialog(
+          title: Text(
+            t(
+              'Ноорог бэлдэх бараагаа сонгоно уу',
+              'Choose a product to draft a reply',
+            ),
+          ),
+          children: [
+            for (final item in choices)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialog, item),
+                child: SizedBox(width: 420, child: _stockLine(item)),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(t('Цуцлах', 'Cancel')),
+            ),
+          ],
+        ),
+      );
+      if (selected == null || !current()) return;
+      setState(() => busy = true);
+      final fresh = await matches();
+      if (!current()) return;
+      final item = fresh.singleWhere((i) => i.photoKey == selected.photoKey);
+      if (item.label != selected.label ||
+          item.sku != selected.sku ||
+          item.stock != selected.stock ||
+          item.price != selected.price) {
+        throw const FormatException();
+      }
+      _setProductReply(
+        confirmedPhotoReply(item, input.text, english: !widget.mn),
+        t(
+          'Ажилтан баталгаажуулсан · QR / баркод',
+          'QR / barcode confirmed by staff',
+        ),
+      );
+    } catch (_) {
+      if (current()) {
+        _notice(
+          context,
+          t(
+            'Үлдэгдэл өөрчлөгдсөн эсвэл холболт тасарсан. Дахин уншуулна уу.',
+            'Stock changed or unavailable. Scan again.',
+          ),
+          failed: true,
+        );
+      }
+    } finally {
+      if (mounted && busy && generation == revision)
+        setState(() => busy = false);
+    }
+  }
+
+  void _setProductReply(SocialMatch reply, String source) {
     setState(() {
       _clear();
       result = reply;
       draft.text = reply.draft;
-      engine = reply.requested == null
-          ? t('Шошго тодруулах', 'Request a clearer label')
-          : t(
-              'Ажилтан баталгаажуулсан · Зургаар хайх',
-              'Photo match confirmed by staff',
-            );
+      engine = source;
     });
   }
 
@@ -619,13 +714,25 @@ class _SocialRepliesState extends State<_SocialReplies> {
       ),
     if (!demo) ...[
       const SizedBox(height: 10),
-      OutlinedButton.icon(
-        key: const ValueKey('photo-open-file'),
-        onPressed: busy || widget.loadStock == null || _photoStore == null
-            ? null
-            : _localPhoto,
-        icon: const Icon(Icons.image_search, size: 18),
-        label: Text(t('Зургаар хайх', 'Find by photo')),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            key: const ValueKey('social-scan'),
+            onPressed: busy || widget.loadStock == null ? null : _scanProduct,
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+            label: Text(t('QR / баркод уншуулах', 'Scan QR / barcode')),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('photo-open-file'),
+            onPressed: busy || widget.loadStock == null || _photoStore == null
+                ? null
+                : _localPhoto,
+            icon: const Icon(Icons.image_search, size: 18),
+            label: Text(t('Зургаар хайх', 'Find by photo')),
+          ),
+        ],
       ),
     ],
     const SizedBox(height: 14),

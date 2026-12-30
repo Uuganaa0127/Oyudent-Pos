@@ -48,23 +48,18 @@ List ReaderNames() {
   std::set<std::wstring> names;
   for (UINT i = 0; i < found; ++i) {
     const auto& raw = devices[i];
-    if (raw.dwType == RIM_TYPEMOUSE) continue;
-    RID_DEVICE_INFO info{};
-    UINT size = info.cbSize = sizeof(info);
-    const bool barcode =
-        raw.dwType == RIM_TYPEHID &&
-        GetRawInputDeviceInfoW(raw.hDevice, RIDI_DEVICEINFO, &info, &size) !=
-            UINT_MAX &&
-        info.hid.usUsagePage == 0x8c;
-    if (!barcode && raw.dwType != RIM_TYPEKEYBOARD) continue;
+    // Only devices that actually send keystrokes can fill the scan field.
+    // HID POS report-mode and serial devices need keyboard mode enabled.
+    if (raw.dwType != RIM_TYPEKEYBOARD) continue;
     std::wstring name;
-    size = 0;
+    UINT size = 0;
     if (GetRawInputDeviceInfoW(raw.hDevice, RIDI_DEVICENAME, nullptr, &size) ==
             0 &&
         size > 0 && size < 32768) {
       std::vector<wchar_t> path(size + 1);
       if (GetRawInputDeviceInfoW(raw.hDevice, RIDI_DEVICENAME, path.data(),
                                  &size) != UINT_MAX) {
+        // Query the OS device descriptor with no read/write access.
         const HANDLE device =
             CreateFileW(path.data(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
                         nullptr, OPEN_EXISTING, 0, nullptr);
@@ -79,10 +74,10 @@ List ReaderNames() {
     }
     std::wstring lower = name;
     for (auto& ch : lower) ch = static_cast<wchar_t>(std::towlower(ch));
-    if (barcode || lower.find(L"barcode") != std::wstring::npos ||
+    if (lower.find(L"barcode") != std::wstring::npos ||
         lower.find(L"bar code") != std::wstring::npos ||
         lower.find(L"scanner") != std::wstring::npos) {
-      names.insert(name.empty() ? L"HID barcode scanner" : name);
+      names.insert(name);
     }
   }
   List readers;

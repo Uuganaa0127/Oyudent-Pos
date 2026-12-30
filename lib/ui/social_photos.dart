@@ -63,7 +63,15 @@ extension _SocialPhotos on _SocialRepliesState {
       ),
     );
     if (reply == null || !valid() || !canReply) return;
-    _setPhotoReply(reply);
+    _setProductReply(
+      reply,
+      reply.requested == null
+          ? t('Шошго тодруулах', 'Request a clearer label')
+          : t(
+              'Ажилтан баталгаажуулсан · Зургаар хайх',
+              'Photo match confirmed by staff',
+            ),
+    );
   }
 }
 

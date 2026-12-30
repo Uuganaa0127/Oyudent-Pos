@@ -277,10 +277,15 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   late final scanFocus = FocusNode(
     onKeyEvent: (_, event) {
       // A Tab suffix should still navigate normally for ordinary text searches.
-      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
+      if (event is KeyDownEvent &&
+          (event.logicalKey == LogicalKeyboardKey.tab ||
+              event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
         final code = searchController.text.trim();
         if (code.isNotEmpty &&
-            (_saleIndex.matchBarcode(code) != null || _previewScan(code))) {
+            (event.logicalKey != LogicalKeyboardKey.tab ||
+                _saleIndex.matchBarcode(code) != null ||
+                _previewScan(code))) {
           _scanSale(code);
           return KeyEventResult.handled;
         }

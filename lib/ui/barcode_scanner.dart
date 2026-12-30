@@ -110,7 +110,9 @@ class _ScannerDialogState extends State<_ScannerDialog>
   late final _focus = FocusNode(
     onKeyEvent: (_, event) {
       if (event is KeyDownEvent &&
-          event.logicalKey == LogicalKeyboardKey.tab &&
+          (event.logicalKey == LogicalKeyboardKey.tab ||
+              event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
           _input.text.trim().isNotEmpty) {
         _submit(_input.text);
         return KeyEventResult.handled;
@@ -182,7 +184,7 @@ class _ScannerDialogState extends State<_ScannerDialog>
     super.dispose();
   }
 
-  Future<void> _discover() async {
+  Future<void> _discover({bool useCamera = false}) async {
     _stop();
     final generation = _generation;
     setState(() {
@@ -196,9 +198,9 @@ class _ScannerDialogState extends State<_ScannerDialog>
         _devices = devices;
         _checking = false;
       });
-      if ((_qrOnly || devices.readers.isEmpty) &&
-          devices.cameras.isNotEmpty &&
-          _input.text.isEmpty) {
+      if (devices.cameras.isNotEmpty &&
+          (useCamera ||
+              ((_qrOnly || devices.readers.isEmpty) && _input.text.isEmpty))) {
         _start(devices.cameras.keys.first);
       }
     } catch (error) {
@@ -413,7 +415,7 @@ class _ScannerDialogState extends State<_ScannerDialog>
                               'USB эсвэл Bluetooth уншигч',
                               'USB or Bluetooth reader',
                             )
-                          : t('Баркод уншигч', 'Barcode reader'),
+                          : t('QR / баркод уншигч', 'QR / barcode reader'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -432,23 +434,6 @@ class _ScannerDialogState extends State<_ScannerDialog>
                         _start(ids[(ids.indexOf(active) + 1) % ids.length]);
                       },
                     ),
-                  if (active == null && cameras.isNotEmpty)
-                    IconButton(
-                      key: const ValueKey('scan-use-camera'),
-                      tooltip: t('Камер ашиглах', 'Use camera'),
-                      icon: const Icon(Icons.videocam_outlined, color: green),
-                      onPressed: () => _start(cameras.keys.first),
-                    ),
-                  if (active != null)
-                    IconButton(
-                      key: const ValueKey('scan-stop-camera'),
-                      tooltip: t('Камер унтраах', 'Stop camera'),
-                      icon: const Icon(Icons.videocam_off_outlined),
-                      onPressed: () {
-                        setState(_stop);
-                        _focus.requestFocus();
-                      },
-                    ),
                   IconButton(
                     key: const ValueKey('scan-refresh'),
                     tooltip: t('Төхөөрөмж дахин шалгах', 'Check devices again'),
@@ -462,6 +447,43 @@ class _ScannerDialogState extends State<_ScannerDialog>
                   ),
                 ],
               ),
+              if (!_checking) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (active == null)
+                      OutlinedButton.icon(
+                        key: const ValueKey('scan-use-camera'),
+                        icon: const Icon(Icons.videocam_outlined, color: green),
+                        label: Text(t('Камер ашиглах', 'Use camera')),
+                        onPressed: () {
+                          _focus.requestFocus();
+                          if (cameras.isEmpty) {
+                            _discover(useCamera: true);
+                          } else {
+                            _start(cameras.keys.first);
+                          }
+                        },
+                      ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('scan-stop-camera'),
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: Text(
+                        t('USB / Bluetooth уншигч', 'USB / Bluetooth'),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _stop();
+                          _warning = null;
+                        });
+                        _focus.requestFocus();
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ],
               if (cameras.isNotEmpty && !_checking) ...[
                 SegmentedButton<bool>(
                   showSelectedIcon: false,
@@ -499,14 +521,14 @@ class _ScannerDialogState extends State<_ScannerDialog>
                                   'QR эсвэл баркодыг голд нь тогтоож барина уу.',
                                   'Hold the QR code or barcode still in the center.',
                                 )
-                        : cameras.isEmpty && readers.isEmpty
+                        : cameras.isEmpty
                         ? t(
                             'Камер олдсонгүй. Уншигчаар уншуулах эсвэл кодыг гараар оруулна уу.',
                             'No camera found. Scan with a reader or enter a code.',
                           )
                         : t(
-                            'QR кодыг камераар уншуулах бол QR товчийг дарна уу.',
-                            'Scan with your reader or press QR to use the camera.',
+                            'Уншигчаа гарын горимд тохируулаад Enter эсвэл Tab төгсгөл сонгоно уу.',
+                            'Use keyboard mode with an Enter or Tab suffix, or choose the camera.',
                           )),
                 style: TextStyle(
                   color: _warning == null ? muted : warningInk,
