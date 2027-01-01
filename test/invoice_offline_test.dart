@@ -186,6 +186,72 @@ void main() {
   );
 
   testWidgets(
+    'Category shows every matching shelf and filters within a queued invoice',
+    (t) async {
+      await http.runWithClient(() async {
+        await open(t);
+        requests.clear();
+        Row invoice(String number, String code, String branch) {
+          final row = localOrder(number, id: number, branch: branch);
+          final lines = [
+            for (final lot in ['01', '02', '03'])
+              {
+                'name': 'Composite',
+                'category_code': code,
+                'category_name': 'Resin',
+                'lot': lot,
+                if (lot != '02') 'shelf_label': 'A-$lot',
+              },
+            {'name': 'Needle', 'category_name': 'Tools', 'shelf_label': 'B-44'},
+          ];
+          row['receipt'] = {...row['receipt'] as Map, 'lines': lines};
+          return row;
+        }
+
+        await open(
+          t,
+          offline: true,
+          local: [
+            invoice('POS-400', 'A', 'a'),
+            invoice('POS-401', 'HIDDEN', 'other'),
+          ],
+        );
+        Future<void> press(String id) async {
+          await t.tap(find.byKey(ValueKey('invoice-$id')));
+          await t.pumpAndSettle();
+        }
+
+        await press('category');
+        expect(
+          find.byKey(const ValueKey('invoice-category-code:HIDDEN')),
+          findsNothing,
+        );
+        await press('category-code:A');
+        expect(find.textContaining('POS-400'), findsOneWidget);
+        expect(find.textContaining('POS-401'), findsNothing);
+        expect(find.textContaining('3/4 мөр'), findsOneWidget);
+        expect(find.textContaining('LOT 03'), findsOneWidget);
+        expect(find.textContaining('Тавиур A-01'), findsOneWidget);
+        expect(find.textContaining('Тавиур A-03'), findsOneWidget);
+        expect(find.text('Байршил тодорхойгүй'), findsOneWidget);
+        expect(find.textContaining('B-44'), findsNothing);
+        await t.enterText(find.byType(TextField), 'B-44');
+        await t.pumpAndSettle();
+        expect(find.textContaining('POS-400'), findsNothing);
+        await press('category');
+        await press('category-name:tools');
+        expect(find.textContaining('POS-400'), findsOneWidget);
+        expect(find.textContaining('Тавиур B-44'), findsOneWidget);
+        expect(find.textContaining('LOT 03'), findsNothing);
+        await press('reset');
+        expect(find.text('SERVER-101'), findsOneWidget);
+        expect(requests, isEmpty);
+        expect(t.takeException(), isNull);
+      }, client);
+    },
+  );
+
+  testWidgets(
     'queued and confirmed sales are searchable and reprintable without duplicate server cards',
     (t) async {
       await http.runWithClient(() async {

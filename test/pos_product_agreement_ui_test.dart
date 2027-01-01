@@ -125,7 +125,7 @@ void main() {
   );
 
   testWidgets(
-    'Outgoing status, payment and date filters combine with product search online and offline',
+    'Outgoing category, status, payment and date filters combine online and offline',
     (tester) async {
       desktop(tester);
       final dir = Directory.systemTemp.createTempSync('pos-category-');
@@ -185,7 +185,7 @@ void main() {
         expect(find.text('SALE-101'), findsOneWidget);
         expect(find.text('SALE-102'), findsOneWidget);
         expect(find.textContaining('LOT 07B'), findsOneWidget);
-        expect(find.byKey(const ValueKey('invoice-category')), findsNothing);
+        expect(find.byKey(const ValueKey('invoice-category')), findsOneWidget);
         expect(find.textContaining('PRIVATE'), findsNothing);
         Future<void> press(String id) async {
           await tester.tap(find.byKey(ValueKey('invoice-$id')));
@@ -196,6 +196,7 @@ void main() {
           ('dates', '1'),
           ('status', 'ORDER_STATUS_PENDING'),
           ('payment', 'unpaid'),
+          ('category', 'code:A'),
         ]) {
           await press(pair.$1);
           await press('${pair.$1}-${pair.$2}');
@@ -210,6 +211,12 @@ void main() {
         await press('dates-7');
         await press('payment');
         await press('payment-unpaid');
+        await press('category');
+        expect(find.text('PRIVATE'), findsNothing);
+        await press('category-code:B');
+        expect(find.text('Тохирох баримт олдсонгүй.'), findsOneWidget);
+        await press('category');
+        await press('category-code:A');
         expect(find.text('SALE-102'), findsNothing);
         expect(find.text('SALE-101'), findsOneWidget);
         for (final label in [

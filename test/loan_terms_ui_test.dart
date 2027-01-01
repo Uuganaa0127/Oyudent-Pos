@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:oyudent_pos/services/loan_docx.dart';
 import 'package:xml/xml.dart';
 
 import 'cashier_fixture.dart';
@@ -29,7 +30,67 @@ class _AgreementPicker extends FilePicker {
 
 void main() {
   testWidgets(
-    'Saved draft shows the same repayment terms in Word and print preview',
+    'Loans offers Word immediately and saves corrected numbers to both records',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 900);
+      addTearDown(tester.view.reset);
+      final picker = _AgreementPicker();
+      FilePicker.platform = picker;
+      Finder key(String value) => find.byKey(ValueKey(value));
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> type(String label, String value) async {
+        await tester.ensureVisible(key(label));
+        await tester.enterText(key(label), value);
+        await tester.pumpAndSettle();
+      }
+
+      await withCashier(tester, () async {
+        await tap(find.text('Зээл').first);
+        await tap(find.text('Шинэ зээл'));
+        await type('Гэрээний дугаар', 'TEST-10');
+        expect(key('agreement-date'), findsOneWidget);
+        await type('Зээлдэгчийн нэр', 'Туршилт');
+        await type('Зээлдүүлэгчийн захирлын нэр (монголоор)', 'Жишээ');
+        await type('Нийт үнэ (₮)', '300000');
+        await tap(find.text('Хуваарь хянах'));
+        await tap(find.text('Баталж бүртгэх'));
+        await tap(key('recent-agreement-word'));
+        expect(key('word-date'), findsOneWidget);
+        await type('word-number', '№ TEST-11');
+        final save = key('word-file-save');
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+        await tap(key('word-header-save'));
+        for (
+          var i = 0;
+          i < 80 && tester.widget<FilledButton>(save).onPressed == null;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tap(save);
+        final review = parseLoanDocx(picker.files['docx']!, 'test.docx');
+        expect(review.number, 'TEST-11');
+        expect(
+          find.textContaining('Гэрээ бүртгэгдлээ · Туршилт №TEST-11'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    },
+  );
+
+  testWidgets(
+    'Offline draft retains repayment terms and cannot be issued as final',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1280, 960);
@@ -52,6 +113,9 @@ void main() {
       }
 
       await withCashier(tester, () async {
+        await tester.tap(find.byTooltip('Хэрэглэгчийн мэдээлэл').first);
+        await tester.pumpAndSettle();
+        await tap('Офлайн ажиллах');
         await tap('Зээл');
         await tap('Шинэ зээл');
         await type('Гэрээний дугаар', 'TEST-01');
@@ -70,6 +134,14 @@ void main() {
         await tap('Жишээ эмнэлэг №TEST-01');
         await tap('Хуваарь хянах');
         expect(find.text('Зээлийн нөхцөл'), findsOneWidget);
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Баталж бүртгэх'),
+              )
+              .onPressed,
+          isNull,
+        );
         await tap('Word хадгалах');
         for (var i = 0; i < 100; i++) {
           await tester.runAsync(
@@ -99,6 +171,7 @@ void main() {
           utf8.decode(doc.findFile('word/document.xml')!.content),
         ).rootElement.innerText;
         expect(text, contains('Зээлийн нөхцөл'));
+        expect(text, contains('ГЭРЭЭНИЙ НООРОГ'));
         expect(text, contains('сүүлийн сард 150,000 төгрөг'));
         expect(text, contains('сарын 2 /Хоёр/ хувийн хүү'));
         expect(text, contains('хоног тутам 0,5 %-ийн алданги'));

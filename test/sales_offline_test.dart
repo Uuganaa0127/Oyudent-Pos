@@ -147,6 +147,16 @@ void main() {
       await http.runWithClient(() async {
         await open();
         await press(find.text('Disc'));
+        await press(find.text('НӨАТ-тай ₮110'));
+        await t.enterText(
+          find.widgetWithText(TextFormField, 'НӨАТ-тай нэгж үнэ (₮)'),
+          '1160',
+        );
+        await t.enterText(
+          find.widgetWithText(TextFormField, 'НӨАТ-гүй нэгж үнэ (₮)'),
+          '795.25',
+        );
+        await press(find.text('Хэрэглэх'));
         newStock = true;
         await press(find.byKey(const ValueKey('sales-download')));
         await t.pump(const Duration(seconds: 6));
@@ -162,6 +172,9 @@ void main() {
         await press(find.text('Ноорог сэргээх'));
         expect(find.text('Зээл'), findsNothing);
         expect(find.text('1 ш'), findsWidgets);
+        expect(find.text('НӨАТ-тай ₮1 160'), findsOneWidget);
+        await press(find.text('НӨАТ-гүй'));
+        expect(find.text('НӨАТ-гүй ₮795.25'), findsOneWidget);
         await t.tap(find.text('Баримт шалгах'));
         await t.pump();
         await t.pump(const Duration(milliseconds: 400));
@@ -174,6 +187,12 @@ void main() {
         }
         await t.pumpAndSettle();
         expect(queue.read().single['sent'], false);
+        final saved = queue.read().single['body'];
+        expect(saved['isVat'], isFalse);
+        expect(saved['tax'], 0);
+        expect(saved['total'], 795.25);
+        expect(saved['items'].single['grossUnitPrice'], 795.25);
+        expect(saved['items'].single['netUnitPrice'], 795.25);
         expect(
           queue.read().single['body']['items'].single['productId'],
           'Disc',
@@ -203,6 +222,7 @@ void main() {
         await sync();
         expect(queue.read(), isEmpty);
         expect(posts, hasLength(1));
+        expect(posts.single['total'], 795.25);
         expect(find.text('Үлдэгдэл: 3'), findsOneWidget);
         await sync();
         expect(posts, hasLength(1));

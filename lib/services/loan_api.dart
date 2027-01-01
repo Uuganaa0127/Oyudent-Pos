@@ -277,6 +277,34 @@ class LoanApi {
   Future<LoanBook> fetchBook() async =>
       _bookFrom((await _allRows(payments: true)).values);
 
+  /// The server's name search could omit another buyer's contract, so check
+  /// every page, including paid loans and contracts with no scheduled rows.
+  /// This check needs read access to contracts only and never updates them.
+  Future<void> checkNewNumber(String number) async {
+    final key = loanNumberKey(number);
+    if (key.isEmpty)
+      throw const FormatException('Гэрээний дугаар дутуу байна.');
+    final rows = await _allRows(payments: false);
+    for (final row in rows.values) {
+      final name = row['name'];
+      final file = row['sourceFile'] ?? row['source_file'];
+      final value = row['contractNumber'] ?? row['contract_number'];
+      if (name is! String ||
+          name.trim().isEmpty ||
+          (file != null && file is! String) ||
+          (value != null && value is! String && value is! int)) {
+        throw const FormatException(
+          'Серверийн гэрээний мэдээлэл дутуу байна. Дахин шалгана уу.',
+        );
+      }
+      if (key == loanNumberKey(value?.toString()) ||
+          key == loanLabelNumber(name) ||
+          key == loanLabelNumber(file?.toString())) {
+        throw const FormatException(loanNumberInUse);
+      }
+    }
+  }
+
   LoanBook _bookFrom(Iterable<LoanRow> payments) {
     final groups = <String, List<Installment>>{};
     final names = <String, String>{};
@@ -659,6 +687,11 @@ class LoanApi {
       throw _mismatch;
     var contract = await _findContract(loan);
     if (contract == null && id == null) {
+      if (allowUpload || uploadWord != null) {
+        for (final number in loan.numberKeys) {
+          await checkNewNumber(number);
+        }
+      }
       if (loan.agreement?.id.startsWith('docx-') == true) {
         if (uploadWord != null) {
           if (!await uploadWord()) return null;

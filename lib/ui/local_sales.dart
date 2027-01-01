@@ -68,7 +68,10 @@ extension _SalesRecovery on _PosShellState {
                       'stock': _stockLineKey(products[e.key].apiStock),
                       'quantity': e.value,
                       'catalogPrice': products[e.key].price,
-                      'price': salePrices[e.key],
+                      if (salePrices[e.key] case final prices?) ...{
+                        'priceWithVat': prices.withVat,
+                        'priceWithoutVat': prices.withoutVat,
+                      },
                       'note': lineNotes[e.key],
                       if (lineDispatchFields[e.key]?.expiry != null)
                         'expiry': lineDispatchFields[e.key]!.expiry,
@@ -157,8 +160,8 @@ extension _SalesRecovery on _PosShellState {
         if (available == 0) continue;
         cart[i] = available;
         if (line['catalogPrice'] == products[i].price) {
-          if (line['price'] is num)
-            salePrices[i] = (line['price'] as num).toDouble();
+          final saved = _SalePrices.fromDraft(line);
+          if (saved != null) salePrices[i] = saved;
         } else {
           changes.add('${products[i].name}: шинэ үнэ ${products[i].price} ₮');
         }

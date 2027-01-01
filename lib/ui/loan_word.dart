@@ -15,37 +15,46 @@ Future<void> _newPaymentAgreement(
     onSaved: (draft) => saved = draft,
   );
   if (!context.mounted || confirmed == null || saved == null) return;
-  final draft = saved!;
+  var draft = saved!;
   await showDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(confirmed ? 'Гэрээ бүртгэгдлээ' : 'Ноорог хадгалагдлаа'),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              draft.source,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              confirmed
-                  ? 'Зээл хэсэгт хадгаллаа. Синк хийх үед серверт илгээнэ.'
-                  : 'Зээл хэсгээс нооргоо нээж, засах боломжтой.',
-            ),
-          ],
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: Text(confirmed ? 'Гэрээ бүртгэгдлээ' : 'Ноорог хадгалагдлаа'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                draft.source,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                confirmed
+                    ? 'Зээл хэсэгт хадгаллаа. Синк хийх үед серверт илгээнэ.'
+                    : 'Зээл хэсгээс нооргоо нээж, засах боломжтой.',
+              ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Хаах'),
+          ),
+          _LoanWordButton(
+            draft,
+            isDraft: !confirmed,
+            source: confirmed ? source : null,
+            onChanged: (d) {
+              if (context.mounted) update(() => draft = d);
+            },
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Хаах'),
-        ),
-        _LoanWordButton(draft, isDraft: !confirmed),
-      ],
     ),
   );
 }
@@ -55,16 +64,24 @@ class _LoanWordButton extends StatelessWidget {
     this.draft, {
     this.isDraft = false,
     this.enabled = true,
+    this.recent = false,
+    this.source,
+    this.onChanged,
   });
   final LoanDraft draft;
-  final bool isDraft, enabled;
+  final bool isDraft, enabled, recent;
+  final _PosLoans? source;
+  final ValueChanged<LoanDraft>? onChanged;
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
-    key: ValueKey('agreement-word-${draft.id}'),
+    key: ValueKey(
+      recent ? 'recent-agreement-word' : 'agreement-word-${draft.id}',
+    ),
     onPressed: enabled
         ? () => showDialog<void>(
             context: context,
-            builder: (_) => _WordExportDialog(draft, isDraft),
+            builder: (_) =>
+                _WordExportDialog(draft, isDraft, source, onChanged),
           )
         : null,
     icon: const Icon(Icons.description_outlined, size: 18),
@@ -73,14 +90,36 @@ class _LoanWordButton extends StatelessWidget {
 }
 
 class _WordExportDialog extends StatefulWidget {
-  const _WordExportDialog(this.draft, this.isDraft);
+  const _WordExportDialog(
+    this.draft,
+    this.isDraft,
+    this.source,
+    this.onChanged,
+  );
   final LoanDraft draft;
   final bool isDraft;
+  final _PosLoans? source;
+  final ValueChanged<LoanDraft>? onChanged;
   @override
   State<_WordExportDialog> createState() => _WordExportDialogState();
 }
 
 class _WordExportDialogState extends State<_WordExportDialog> {
+  late LoanDraft draft = widget.draft;
+  late final number = TextEditingController(text: draft.contractNumber);
+  late DateTime signed = draft.agreementDate;
+  bool get changed =>
+      number.text.trim() != draft.contractNumber ||
+      signed != draft.agreementDate;
+  Loan? get entry => widget.source?.latestBook.loans
+      .where((l) => identical(l.agreement, draft))
+      .firstOrNull;
+  bool get draftOnly =>
+      widget.isDraft ||
+      (widget.source != null &&
+          widget.source!.numberServer == null &&
+          entry?.serverId == null &&
+          draft.id.startsWith('local-'));
   late final director = TextEditingController(
     text: widget.draft.lenderDirector,
   );
@@ -89,12 +128,86 @@ class _WordExportDialogState extends State<_WordExportDialog> {
   bool working = false, useLocal = false;
   @override
   void dispose() {
+    number.dispose();
     director.dispose();
     super.dispose();
   }
 
-  Future<void> save(List<String> terms) async {
+  Future<void> editHeader() async {
     if (working) return;
+    setState(() {
+      working = true;
+      problem = null;
+    });
+    try {
+      final source = widget.source!;
+      final book = source.latestBook;
+      final loan = entry;
+      if (loan == null) throw const FormatException('Гэрээг дахин нээнэ үү.');
+      final next = book.editHeader(loan, number.text, signed);
+      final revised = next.loans[book.loans.indexOf(loan)].agreement!;
+      await source.verifyNumber(revised.contractNumber, book);
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (!source.save(next)) {
+        throw const FormatException('Гэрээний өөрчлөлтийг хадгалж чадсангүй.');
+      }
+      draft = revised;
+      number.text = draft.contractNumber;
+      widget.onChanged?.call(draft);
+    } on FormatException catch (e) {
+      if (mounted) setState(() => problem = e.message);
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Widget headerEditor() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: 12),
+      TextField(
+        key: const ValueKey('word-number'),
+        controller: number,
+        enabled: !working,
+        onChanged: (_) => setState(() => problem = null),
+        decoration: const InputDecoration(
+          labelText: 'Гэрээний дугаар',
+          prefixText: '№ ',
+        ),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        key: const ValueKey('word-date'),
+        icon: const Icon(Icons.event_outlined, size: 18),
+        label: Text('Гэрээний огноо  ${loanDate(signed)}'),
+        onPressed: working
+            ? null
+            : () async {
+                final picked = await _chooseLoanDate(context, loanDate(signed));
+                if (mounted && picked != null) {
+                  setState(() {
+                    signed = parseLoanDate(picked)!;
+                    problem = null;
+                  });
+                }
+              },
+      ),
+      if (changed) ...[
+        const Text(
+          'Засвар нь дотоод гэрээ болон Word файлд орно. Төлөлтийн хуваарь хэвээр үлдэнэ.',
+          style: TextStyle(color: muted, fontSize: 13),
+        ),
+        FilledButton.tonal(
+          key: const ValueKey('word-header-save'),
+          onPressed: working ? null : editHeader,
+          child: const Text('Дугаар, огноо хадгалах'),
+        ),
+      ],
+    ],
+  );
+
+  Future<void> save(List<String> terms) async {
+    if (working || changed) return;
     final name = director.text.trim();
     if (name.isEmpty) {
       setState(() => problem = 'Зээлдүүлэгчийн захирлын нэрийг оруулна уу.');
@@ -105,15 +218,26 @@ class _WordExportDialogState extends State<_WordExportDialog> {
       problem = null;
     });
     try {
-      final d = widget.draft;
+      final d = draft;
+      final source = widget.source;
+      if (source != null) {
+        final loan = entry;
+        if (loan == null) throw const FormatException('Гэрээг дахин нээнэ үү.');
+        if (!draftOnly && source.latestBook.canEditHeader(loan)) {
+          final before = source.latestBook;
+          before.checkNewNumber(d.contractNumber, replacing: loan);
+          await source.verifyNumber(d.contractNumber, before);
+          if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+        }
+      }
       final bytes = exportLoanWord(
         d,
         lenderDirector: name,
         clauses: useLocal ? terms : standardLoanClauses,
-        isDraft: widget.isDraft,
+        isDraft: draftOnly,
       );
       final filename = LoanOriginalStore.filename(
-        '${widget.isDraft ? "Ноорог" : "Гэрээ"} №${d.contractNumber} - ${d.borrower}.docx'
+        '${draftOnly ? "Ноорог" : "Гэрээ"} №${d.contractNumber} - ${d.borrower}.docx'
             .replaceAll(RegExp(r'[/\\]'), '-'),
       );
       final path = await FilePicker.platform.saveFile(
@@ -145,10 +269,11 @@ class _WordExportDialogState extends State<_WordExportDialog> {
     future: clauses,
     builder: (context, snapshot) {
       final terms = snapshot.data ?? const <String>[];
-      final summary = LoanTerms(widget.draft);
+      final summary = LoanTerms(draft);
+      final loan = entry;
       return AlertDialog(
         title: Text(
-          widget.isDraft ? 'Зээлийн ноорог · Word' : 'Зээлийн гэрээ · Word',
+          draftOnly ? 'Зээлийн ноорог · Word' : 'Зээлийн гэрээ · Word',
         ),
         scrollable: true,
         content: SizedBox(
@@ -157,12 +282,16 @@ class _WordExportDialogState extends State<_WordExportDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                widget.draft.source,
+                draft.source,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               Text(
-                '${widget.draft.seller}  ·  ${loanDate(widget.draft.agreementDate)}  ·  ${_loanMoney(widget.draft.total)}',
+                '${draft.seller}  ·  ${loanDate(draft.agreementDate)}  ·  ${_loanMoney(draft.total)}',
               ),
+              if (!draftOnly &&
+                  loan != null &&
+                  widget.source!.latestBook.canEditHeader(loan))
+                headerEditor(),
               const SizedBox(height: 18),
               TextField(
                 key: const ValueKey('word-director'),
@@ -210,7 +339,7 @@ class _WordExportDialogState extends State<_WordExportDialog> {
                 children: [
                   SelectableText(
                     loanAgreementParagraphs(
-                      widget.draft,
+                      draft,
                       useLocal ? terms : standardLoanClauses,
                     ).map((item) => item.text).join('\n\n'),
                     style: const TextStyle(fontSize: 13),
@@ -234,7 +363,9 @@ class _WordExportDialogState extends State<_WordExportDialog> {
           FilledButton.icon(
             key: const ValueKey('word-file-save'),
             onPressed:
-                working || snapshot.connectionState != ConnectionState.done
+                working ||
+                    changed ||
+                    snapshot.connectionState != ConnectionState.done
                 ? null
                 : () => save(terms),
             icon: const Icon(Icons.save_alt_outlined),

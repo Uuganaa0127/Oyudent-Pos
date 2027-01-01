@@ -285,8 +285,8 @@ String loanBuyerKey(String name) => name
     .replaceFirst(RegExp(r'[\s,]+(ххк|l\.?l\.?c)\.?$'), '')
     .replaceAll(RegExp(r'[\s\-‐‑–—]+'), '');
 
-/// A contract is its buyer plus its number, on the server as well. Returns
-/// null without a number, which alone cannot identify a contract.
+/// Match existing records by buyer and number. A number alone must never
+/// identify a customer for payments, even when it blocks a new registration.
 String? loanContractKey(String name, [String? number]) {
   final clean = _cleanContract(name);
   final mark = clean.lastIndexOf('№');
@@ -296,6 +296,24 @@ String? loanContractKey(String name, [String? number]) {
   final base = mark > 0 ? clean.substring(0, mark).trim() : clean;
   return '${loanBuyerKey(base)}\n$digits';
 }
+
+// The visible number retains its casing and leading zeros. Keep the prefix
+// out of the stored field because both the tracker and Word add it back.
+String loanEntryNumber(String text) =>
+    text.trim().replaceFirst(RegExp(r'^[№#]\s*'), '').trim();
+
+String loanNumberKey(String? number) =>
+    loanEntryNumber(_cleanContract(number ?? ''))
+        .replaceAll(RegExp(r'\s+'), '')
+        .replaceAll(RegExp('[‐‑–—]'), '-');
+
+String loanLabelNumber(String? source) {
+  if (source == null || !source.contains('№')) return '';
+  return loanNumberKey(source.split('№').last);
+}
+
+const loanNumberInUse =
+    'Энэ дугаартай гэрээ аль хэдийн бүртгэлтэй байна. Өөр дугаар оруулна уу.';
 
 class LoanDraft {
   const LoanDraft({
@@ -397,12 +415,14 @@ class LoanDraft {
   final String? trackerSource;
   String get source => trackerSource ?? '$borrower №$contractNumber';
 
-  LoanDraft withCompany(String? id) => LoanDraft(
+  LoanDraft withCompany(String? id) => _copy(id, contractNumber, agreementDate);
+
+  LoanDraft _copy(String? company, String number, DateTime signed) => LoanDraft(
     id: this.id,
-    contractNumber: contractNumber,
+    contractNumber: number,
     borrower: borrower,
     trackerSource: trackerSource,
-    companyId: id,
+    companyId: company,
     phone: phone,
     seller: seller,
     lenderDirector: lenderDirector,
@@ -413,7 +433,7 @@ class LoanDraft {
     wordTitle: wordTitle,
     description: description,
     products: products,
-    agreementDate: agreementDate,
+    agreementDate: signed,
     total: total,
     downPayment: downPayment,
     months: months,
@@ -619,6 +639,13 @@ class Loan {
   String? serverId;
   String? serverSource, serverNumber, serverFile;
 
+  Set<String> get numberKeys => {
+    loanNumberKey(agreement?.contractNumber),
+    loanNumberKey(serverNumber),
+    loanLabelNumber(serverSource ?? source),
+    loanLabelNumber(serverFile),
+  }..remove('');
+
   Loan withRows(List<Installment> next) =>
       Loan(source, next, agreement: agreement)
         ..companyId = companyId
@@ -806,8 +833,59 @@ class LoanBook {
     return copyWith(drafts: next);
   }
 
+  // Historical tracker imports can share a number. Leave their payment
+  // links alone, but never assign that number to a newly issued agreement.
+  void checkNewNumber(String number, {Loan? replacing}) {
+    final key = loanNumberKey(number);
+    if (key.isEmpty || key.contains('№')) {
+      throw const FormatException('Гэрээний дугаарыг шалгана уу.');
+    }
+    if (loans.any((l) => l != replacing && l.numberKeys.contains(key)) ||
+        review.any(
+          (r) =>
+              r.length > 1 &&
+              (loanNumberKey(r[1]?.toString()) == key ||
+                  loanLabelNumber(r.first?.toString()) == key),
+        )) {
+      throw const FormatException(loanNumberInUse);
+    }
+  }
+
+  bool canEditHeader(Loan loan) =>
+      loan.serverId == null &&
+      loan.agreement?.id.startsWith('local-') == true &&
+      loan.agreement?.trackerSource == null &&
+      !originals.containsKey(loan.agreement?.id) &&
+      loan.rows.every((r) => r.serverId == null);
+
+  /// Correct only a POS-issued, unsent contract. The agreed payment dates,
+  /// receipts, product details and account linkage must survive the change.
+  LoanBook editHeader(Loan loan, String number, DateTime date) {
+    if (!loans.contains(loan) || !canEditHeader(loan)) {
+      throw const FormatException('Гэрээ өөрчлөгдсөн байна. Дахин нээнэ үү.');
+    }
+    final draft = loan.agreement!._copy(
+      loan.companyId,
+      loanEntryNumber(number),
+      date,
+    );
+    draft.validate();
+    checkNewNumber(draft.contractNumber, replacing: loan);
+    if (drafts.any(
+      (d) =>
+          loanNumberKey(d.contractNumber) ==
+          loanNumberKey(draft.contractNumber),
+    )) {
+      throw const FormatException('Энэ дугаартай ноорог байна.');
+    }
+    final edited = Loan(draft.source, loan.rows, agreement: draft)
+      ..companyId = loan.companyId;
+    return copyWith(loans: [for (final l in loans) l == loan ? edited : l]);
+  }
+
   void _checkDraft(LoanDraft draft) {
     draft.validate();
+    checkNewNumber(draft.contractNumber);
     String key(String s) =>
         s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
     final contract = loanContractKey(draft.borrower, draft.contractNumber);

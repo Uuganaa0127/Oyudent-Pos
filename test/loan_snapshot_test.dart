@@ -120,6 +120,26 @@ ReviewedAgreement _review({
 
 void main() {
   test(
+    'New registration checks every server page without reading payments',
+    () async {
+      final api = _Pages()
+        ..add('1', name: 'Other', number: ' № А-007 ')
+        ..add('2', name: 'Different buyer №b-12')
+        ..add('3', name: 'Legacy', file: 'Clinic №E-3.docx');
+      api.contracts.last['contract_number'] = 44;
+      for (final number in ['а–007', 'B - 12', '№ 44', 'E-3']) {
+        await expectLater(api.checkNewNumber(number), throwsFormatException);
+      }
+      await api.checkNewNumber('A-012');
+      expect(api.calls, [
+        for (var i = 0; i < 5; i++) ...['c1', 'c2', 'c3'],
+      ]);
+      api.contracts.last['id'] = '1';
+      await expectLater(api.checkNewNumber('A-012'), throwsFormatException);
+    },
+  );
+
+  test(
     '120 contracts and 360 payments take six reads, at most two in flight',
     () async {
       final api = _Pages()..pageCap = null;

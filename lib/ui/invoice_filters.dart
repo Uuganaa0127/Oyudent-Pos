@@ -52,6 +52,13 @@ extension _InvoiceFilters on _ZarlagaInvoicePageState {
 
   List<Widget> invoiceFilterControls() {
     final period = dateRange;
+    final categories = invoiceCategories.options;
+    final categoryTitle = switch (selectedCategory) {
+      final String id => categories[id] ?? 'Сонгосон ангилал',
+      _ when productIndex.busy => 'Ангилал татаж байна…',
+      _ when categories.length == 1 => 'Ангиллын мэдээлэл алга',
+      _ => 'Ангилал',
+    };
     final dates = period == null
         ? 'Огноо'
         : period.start == period.end
@@ -72,11 +79,12 @@ extension _InvoiceFilters on _ZarlagaInvoicePageState {
       value: switch (key) {
         'status' => selectedStatus ?? 'all',
         'payment' => filter?.name ?? 'all',
+        'category' => selectedCategory ?? 'all',
         _ => period == null ? 'all' : rangePreset,
       },
       optionKey: (v) => ValueKey('invoice-$key-$v'),
       highlight: selected,
-      onChanged: action,
+      onChanged: options.length > 1 || selected ? action : null,
     );
     const statuses = {
       'all': 'Бүх төлөв',
@@ -122,7 +130,22 @@ extension _InvoiceFilters on _ZarlagaInvoicePageState {
           ),
           selected: filter != null,
         ),
+      if (categories.length > 1 ||
+          selectedCategory != null ||
+          productIndex.busy ||
+          productIndex.partial)
+        menu(
+          'category',
+          Icons.category_outlined,
+          categoryTitle,
+          categories,
+          (v) => changeProducts(() {
+            selectedCategory = v == 'all' ? null : v;
+          }),
+          selected: selectedCategory != null,
+        ),
       if (selectedStatus != null ||
+          selectedCategory != null ||
           period != null ||
           filter != null ||
           search.isNotEmpty)
@@ -134,6 +157,7 @@ extension _InvoiceFilters on _ZarlagaInvoicePageState {
             dateRange = null;
             rangePreset = 'all';
             selectedStatus = null;
+            selectedCategory = null;
             filter = null;
             searchController.clear();
             search = '';

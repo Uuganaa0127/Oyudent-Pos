@@ -154,7 +154,14 @@ void main() {
         'buyer': 'Clinic',
         'phone': '99110000',
         'lines': [
-          {'name': 'Composite', 'lot': '00001', 'expiry': '2028-06'},
+          {
+            'name': 'Composite',
+            'lot': '00001',
+            'expiry': '2028-06',
+            'category_code': 'A',
+            'category_name': 'Resin',
+            'shelf_label': 'R-02',
+          },
         ],
       },
     };
@@ -185,6 +192,9 @@ void main() {
     expect(saved['items'], hasLength(1));
     final item = saved['items'].single;
     expect(item['lot_number'], '00001');
+    expect(item['category_code'], 'A');
+    expect(item['category_name'], 'Resin');
+    expect(item['shelf_label'], 'R-02');
     expect(item['unit_price'], 550);
     expect(item['net_unit_price'], 500);
     expect(item['quantity'], 2);

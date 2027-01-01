@@ -839,14 +839,54 @@ class _ProductImage extends StatelessWidget {
   }
 }
 
+// The two prices are alternative offers. Only the active offer contributes
+// to this invoice. Its tax breakdown never changes the other offer.
+class _SalePrices {
+  const _SalePrices({required this.withVat, required this.withoutVat});
+
+  final double withVat;
+  final double withoutVat;
+
+  factory _SalePrices.catalog(Product product) {
+    final base = product.price.toDouble();
+    return _SalePrices(
+      withVat: product.vatExempt
+          ? base
+          : double.parse((base * 1.1).toStringAsFixed(2)),
+      withoutVat: base,
+    );
+  }
+
+  static _SalePrices? fromDraft(Map line) {
+    double? valid(dynamic value) =>
+        value is num && value.isFinite && value >= 0 ? value.toDouble() : null;
+    final gross = valid(line['priceWithVat']);
+    final plain = valid(line['priceWithoutVat']);
+    if (gross != null && plain != null) {
+      return _SalePrices(withVat: gross, withoutVat: plain);
+    }
+    // Older drafts stored one net price, including fractional cents for
+    // a manually entered VAT-inclusive price. Keep both historic choices.
+    final old = valid(line['price']);
+    if (old == null) return null;
+    return _SalePrices(
+      withVat: double.parse((old * 1.1).toStringAsFixed(2)),
+      withoutVat: old,
+    );
+  }
+
+  double charged(bool taxable) => taxable ? withVat : withoutVat;
+  double net(bool taxable) => taxable ? withVat / 1.1 : withoutVat;
+}
+
 class _SalePriceDialog extends StatefulWidget {
   const _SalePriceDialog({
     required this.product,
-    required this.price,
+    required this.prices,
     required this.withVat,
   });
   final Product product;
-  final double price;
+  final _SalePrices prices;
   final bool withVat;
   @override
   State<_SalePriceDialog> createState() => _SalePriceDialogState();
@@ -854,10 +894,13 @@ class _SalePriceDialog extends StatefulWidget {
 
 class _SalePriceDialogState extends State<_SalePriceDialog> {
   final form = GlobalKey<FormState>();
-  late bool gross = widget.withVat;
-  late double net = widget.price;
-  late final input = TextEditingController(text: displayed());
-  String displayed() => (gross ? net * 1.1 : net).toStringAsFixed(2);
+  late final gross = TextEditingController(
+    text: widget.prices.withVat.toStringAsFixed(2),
+  );
+  late final plain = TextEditingController(
+    text: widget.prices.withoutVat.toStringAsFixed(2),
+  );
+
   String? validate(String? value) {
     final text = value?.trim() ?? '';
     final number = double.tryParse(text);
@@ -869,70 +912,75 @@ class _SalePriceDialogState extends State<_SalePriceDialog> {
   }
 
   void submit() {
-    if (form.currentState!.validate()) Navigator.pop(context, net);
+    if (!form.currentState!.validate()) return;
+    Navigator.pop(
+      context,
+      _SalePrices(
+        withVat: widget.product.vatExempt
+            ? widget.prices.withVat
+            : double.parse(gross.text.trim()),
+        withoutVat:
+            plain.text.trim() == widget.prices.withoutVat.toStringAsFixed(2)
+            ? widget.prices.withoutVat
+            : double.parse(plain.text.trim()),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    input.dispose();
+    gross.dispose();
+    plain.dispose();
     super.dispose();
+  }
+
+  Widget priceField(bool taxable) {
+    final active = taxable == widget.withVat;
+    return TextFormField(
+      controller: taxable ? gross : plain,
+      autofocus: active,
+      selectAllOnFocus: true,
+      decoration: InputDecoration(
+        labelText: taxable ? 'НӨАТ-тай нэгж үнэ (₮)' : 'НӨАТ-гүй нэгж үнэ (₮)',
+        suffixIcon: active
+            ? const Tooltip(
+                message: 'Энэ баримтад ашиглах үнэ',
+                child: Icon(Icons.check_circle_rounded, color: green, size: 20),
+              )
+            : null,
+      ),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      onFieldSubmitted: (_) => submit(),
+      validator: validate,
+    );
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Борлуулах үнэ засах'),
-    content: Form(
-      key: form,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(widget.product.name),
-          const SizedBox(height: 12),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: true, label: Text('НӨАТ-тай')),
-              ButtonSegment(value: false, label: Text('НӨАТ-гүй')),
-            ],
-            selected: {gross},
-            onSelectionChanged: (mode) {
-              if (!form.currentState!.validate()) return;
-              setState(() {
-                gross = mode.single;
-                input.text = displayed();
-                input.selection = TextSelection(
-                  baseOffset: 0,
-                  extentOffset: input.text.length,
-                );
-              });
-            },
-          ),
-          const SizedBox(height: 14),
-          TextFormField(
-            controller: input,
-            autofocus: true,
-            selectAllOnFocus: true,
-            decoration: InputDecoration(
-              labelText: gross
-                  ? 'НӨАТ-тай нэгж үнэ (₮)'
-                  : 'НӨАТ-гүй нэгж үнэ (₮)',
-            ),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (s) => setState(() {
-              if (validate(s) == null)
-                net = double.parse(s.trim()) / (gross ? 1.1 : 1);
-            }),
-            onFieldSubmitted: (_) => submit(),
-            validator: validate,
-          ),
-          const SizedBox(height: 8),
-          if (validate(input.text) == null)
+    scrollable: true,
+    content: SizedBox(
+      width: 390,
+      child: Form(
+        key: form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.product.name),
+            const SizedBox(height: 8),
             Text(
-              gross
-                  ? 'НӨАТ-гүй: ₮${_receiptMoney(net)}'
-                  : 'НӨАТ-тай: ₮${_receiptMoney(net * 1.1)}',
+              widget.product.vatExempt ? 'Энэ бараа НӨАТ-аас чөлөөлөгдсөн.' : 'Хоёр үнийг тусад нь оруулна уу. Зөв тэмдэгтэй үнэ энэ баримтад үйлчилнэ.',
+              style: const TextStyle(color: muted, fontSize: 13),
             ),
-        ],
+            if (!widget.product.vatExempt) ...[
+              const SizedBox(height: 18),
+              priceField(true),
+            ],
+            const SizedBox(height: 18),
+            priceField(false),
+          ],
+        ),
       ),
     ),
     actions: [
@@ -941,8 +989,11 @@ class _SalePriceDialogState extends State<_SalePriceDialog> {
         child: const Text('Болих'),
       ),
       TextButton(
-        onPressed: () =>
-            Navigator.pop(context, widget.product.price.toDouble()),
+        onPressed: () {
+          final initial = _SalePrices.catalog(widget.product);
+          gross.text = initial.withVat.toStringAsFixed(2);
+          plain.text = initial.withoutVat.toStringAsFixed(2);
+        },
         child: const Text('Үндсэн үнэ'),
       ),
       FilledButton(onPressed: submit, child: const Text('Хэрэглэх')),

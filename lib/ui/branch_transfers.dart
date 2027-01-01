@@ -324,6 +324,17 @@ class _BranchTransfersPageState extends State<BranchTransfersPage> {
                         ),
                       ),
                     ),
+                    if (canCreateTransfer)
+                      FilledButton.icon(
+                        key: const ValueKey('transfer-create'),
+                        onPressed: busy ? null : createTransfer,
+                        icon: const Icon(Icons.add, size: 19),
+                        label: Text(
+                          compact
+                              ? t('Шинэ', 'New')
+                              : t('Шинэ шилжүүлэг', 'New transfer'),
+                        ),
+                      ),
                     if (widget.api != null)
                       IconButton(
                         key: const ValueKey('transfers-refresh'),

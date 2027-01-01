@@ -154,6 +154,32 @@ class _Tracker {
 }
 
 void main() {
+  test(
+    'A number taken after local confirmation blocks manual and Word sync',
+    () async {
+      for (final word in [false, true]) {
+        final tracker = _Tracker()
+          ..add({
+            'name': 'Unrelated customer',
+            'contractNumber': '№ OY-071',
+            'schedules': [
+              <String, dynamic>{
+                'dueDate': '2026-08-03',
+                'amount': '20',
+                'paidAmount': null,
+              },
+            ],
+          });
+        final offline = _loan('oy-071', word: word, owner: _owner);
+        final result = await tracker.push(LoanBook([offline]), [offline]);
+        expect(result.issues.single, contains(loanNumberInUse));
+        expect(tracker.writes, isEmpty);
+        expect(offline.serverId, isNull);
+        expect(result.synced, 0);
+      }
+    },
+  );
+
   test('Preflight identifies a contract by its buyer and number', () {
     final a = _loan('A');
     final renamed = Loan('“Clinic-A” ХХК № a', a.rows)..serverId = 'server';

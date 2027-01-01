@@ -402,6 +402,7 @@ class _LoanDraftEditor extends StatefulWidget {
     required this.companies,
     required this.initialCompany,
     required this.chooseCompany,
+    required this.source,
     required this.save,
   });
 
@@ -413,7 +414,8 @@ class _LoanDraftEditor extends StatefulWidget {
   final String? initialCompany;
   final List<Map<String, dynamic>> companies;
   final Future<String?> Function(String?) chooseCompany;
-  final bool Function(LoanDraft, bool) save;
+  final _PosLoans source;
+  final Future<bool> Function(LoanDraft, bool) save;
 
   @override
   State<_LoanDraftEditor> createState() => _LoanDraftEditorState();
@@ -449,7 +451,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   late final List<LoanProduct> items = [...?widget.draft?.products];
   LoanDraft? review;
   String? error;
-  bool printing = false;
+  bool printing = false, saving = false;
   static const brands = ['Oyudent', 'Centech'];
   String? brand, templateStatus;
 
@@ -723,7 +725,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
       throw const FormatException('Нийт үнэ, урьдчилгааны дүнг шалгана уу.');
     final d = LoanDraft(
       id: id,
-      contractNumber: number.text.trim(),
+      contractNumber: loanEntryNumber(number.text),
       borrower: buyer.text.trim(),
       trackerSource:
           widget.draft?.contractNumber == number.text.trim() &&
@@ -759,21 +761,30 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     return d;
   }
 
-  void act({bool confirm = false, bool preview = false}) {
+  Future<void> act({bool confirm = false, bool preview = false}) async {
+    if (saving) return;
     try {
       final draft = read();
       if (preview) {
+        widget.source.latestBook.checkNewNumber(draft.contractNumber);
         setState(() {
           review = draft;
           error = null;
         });
-      } else if (widget.save(draft, confirm)) {
+        return;
+      }
+      setState(() => saving = true);
+      final saved = await widget.save(draft, confirm);
+      if (!mounted) return;
+      if (saved) {
         Navigator.of(context).pop(confirm);
       } else {
         setState(() => error = 'Хадгалж чадсангүй. Дахин оролдоно уу.');
       }
     } on FormatException catch (e) {
-      setState(() => error = e.message);
+      if (mounted) setState(() => error = e.message);
+    } finally {
+      if (mounted && saving) setState(() => saving = false);
     }
   }
 
@@ -798,7 +809,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     key: ValueKey(label),
     controller: c,
     readOnly: locked,
-    onChanged: numeric
+    onChanged: numeric || c == number
         ? (_) {
             if (error != null) setState(() => error = null);
           }
@@ -832,6 +843,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   Widget dateField(bool agreement) {
     final value = loanDate(agreement ? signed : first);
     return OutlinedButton.icon(
+      key: ValueKey(agreement ? 'agreement-date' : 'loan-first-due'),
       icon: const Icon(Icons.event_outlined, size: 18),
       label: Text('${agreement ? "Гэрээний огноо" : "Эхний төлөлт"}  $value'),
       onPressed: !agreement && manual
@@ -1104,11 +1116,11 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 14,
     children: [
+      pair(field(number, 'Гэрээний дугаар'), dateField(true)),
       pair(
-        field(number, 'Гэрээний дугаар'),
         field(seller, 'Салбар / худалдагч'),
+        field(director, 'Зээлдүүлэгчийн захирлын нэр (монголоор)'),
       ),
-      field(director, 'Зээлдүүлэгчийн захирлын нэр (монголоор)'),
       templateEditor(),
       pair(field(buyer, 'Зээлдэгчийн нэр'), field(phone, 'Холбоо барих утас')),
       pair(
@@ -1144,7 +1156,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         field(downPayment, 'Урьдчилгаа (₮)', numeric: true),
       ),
       planPicker(),
-      pair(dateField(true), dateField(false)),
+      dateField(false),
       pair(
         field(months, 'Хугацаа (1–60 сар)', numeric: true, locked: manual),
         manual
@@ -1334,7 +1346,8 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
   @override
   Widget build(BuildContext context) {
     final draft = review;
-    return Dialog(
+    final canVerify = widget.source.numberServer != null;
+    final dialog = Dialog(
       insetPadding: const EdgeInsets.all(16),
       child: SizedBox(
         width: 720,
@@ -1357,10 +1370,13 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Энэ компьютерт хадгална. Серверт илгээхгүй.',
-                style: TextStyle(color: muted),
+              Text(
+                !canVerify
+                    ? 'Зөвхөн ноорог хадгална. Батлахын тулд гэрээ харах эрхтэй бүртгэлээр онлайнаар нэвтэрнэ үү.'
+                    : 'Батлахдаа дугаарыг серверээс шалгаж, гэрээг энэ компьютерт хадгална.',
+                style: const TextStyle(color: muted),
               ),
+              if (saving) const LinearProgressIndicator(),
               const SizedBox(height: 12),
               Flexible(
                 child: SingleChildScrollView(
@@ -1417,7 +1433,7 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
                     child: const Text('Ноорог хадгалах'),
                   ),
                   FilledButton(
-                    onPressed: printing
+                    onPressed: printing || (draft != null && !canVerify)
                         ? null
                         : () => act(
                             confirm: draft != null,
@@ -1434,5 +1450,6 @@ class _LoanDraftEditorState extends State<_LoanDraftEditor> {
         ),
       ),
     );
+    return AbsorbPointer(absorbing: saving, child: dialog);
   }
 }

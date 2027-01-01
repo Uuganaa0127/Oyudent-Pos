@@ -332,6 +332,17 @@ class LoanSnapshot {
 
   String? duplicateReason(Loan candidate, {String? filename}) =>
       _reason(_Identity.loan(candidate, filename: filename));
+
+  /// Do not reuse an existing number even if the new borrower or the
+  /// schedule differs. This stricter rule applies only to new contracts.
+  String? registrationProblem(Loan candidate) {
+    final keys = candidate.numberKeys;
+    if (book.loans.any((loan) => loan.numberKeys.any(keys.contains))) {
+      return loanNumberInUse;
+    }
+    return duplicateReason(candidate);
+  }
+
   String? duplicateReasonForReview(ReviewedAgreement record) =>
       _reason(_Identity.review(record));
   static String? cachedDuplicateReason(

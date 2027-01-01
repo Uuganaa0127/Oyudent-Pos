@@ -130,6 +130,7 @@ part 'ui/insights_page.dart';
 part 'ui/offline_register.dart';
 part 'ui/transfer_review.dart';
 part 'ui/transfer_actions.dart';
+part 'ui/transfer_create.dart';
 part 'ui/transfer_history.dart';
 part 'ui/branch_transfers.dart';
 part 'ui/issued_lots.dart';

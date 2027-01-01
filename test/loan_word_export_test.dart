@@ -72,6 +72,63 @@ List<List<String>> _rows(XmlElement table) => [
 ];
 
 void main() {
+  test('Changing a local number and signing date survives Word re-import and restart', () {
+    final original = LoanDraft(
+      id: 'local-5',
+      borrower: 'Туршилт',
+      seller: 'Oyudent',
+      contractNumber: 'X-01',
+      lenderDirector: director,
+      total: 1800000,
+      months: 3,
+      agreementDate: DateTime.utc(2026, 12, 20),
+      firstDue: DateTime.utc(2027, 1, 25),
+    );
+    final existing = Loan('Другоо', original.rows)
+      ..serverId = 'server'
+      ..serverNumber = 'X-02';
+    final book = LoanBook([existing])
+        .saveDraft(original)
+        .confirmDraft(original.id);
+    final local = book.loans.last;
+    final signed = DateTime.utc(2027, 1, 4);
+    local.rows.first.received = 250;
+    expect(
+      () => book.saveDraft(original.withCompany('other')),
+      throwsFormatException,
+    );
+    expect(
+      () => book.editHeader(local, '№ x-02', signed),
+      throwsFormatException,
+    );
+    expect(
+      () => book.editHeader(local, 'X-03', DateTime.utc(2027, 2)),
+      throwsFormatException,
+    );
+    expect(
+      () => book.editHeader(existing, 'X-03', signed),
+      throwsFormatException,
+    );
+    final changed = book.editHeader(local, '№ X-03', signed);
+    final recovered = LoanBook.restore(jsonEncode(changed));
+    expect(recovered.loans.last.rows.first.received, 250);
+    expect(book.loans.last.name, 'Туршилт №X-01');
+    final revised = recovered.loans.last.agreement!;
+    expect(revised.source, 'Туршилт №X-03');
+    final bytes = exportLoanWord(
+      revised,
+      lenderDirector: revised.lenderDirector,
+    );
+    final parsed = parseLoanDocx(bytes, 'test.docx').draft('');
+    expect(parsed.agreementDate, signed);
+    expect(parsed.contractNumber, 'X-03');
+    expect(parsed.rows.map((r) => r.due), original.rows.map((r) => r.due));
+    expect(
+      parsed.rows.map((r) => r.amount),
+      original.rows.map((r) => r.amount),
+    );
+  });
+
   test('Word-only fields survive local save and linking, stay outside the sync payload', () {
     final local = LoanDraft.fromJson({
       ..._draft().toJson(),

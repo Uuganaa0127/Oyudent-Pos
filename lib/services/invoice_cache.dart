@@ -155,6 +155,7 @@ class InvoiceCache {
               for (final key in const [
                 'english_name',
                 'product_mn_name',
+                'category_code',
                 'category_name',
                 'warehouse_name',
                 'section_name',

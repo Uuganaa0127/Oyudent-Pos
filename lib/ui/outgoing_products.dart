@@ -5,13 +5,14 @@ part of '../main.dart';
 class _InvoiceProductIndex {
   final _lines = <String, List<StockRow>>{};
   final _products = <String, List<Product>>{};
+  _InvoiceCategories? categories;
   bool loaded = false;
   bool busy = false;
   bool partial = false;
 
   void reset() {
     _lines.clear();
-    _products.clear();
+    clearResolved();
     loaded = false;
     partial = false;
     busy = false;
@@ -21,36 +22,115 @@ class _InvoiceProductIndex {
     if (id.isEmpty || items.isEmpty) return;
     _lines[id] = items.toList();
     _products.remove(id);
+    categories = null;
   }
 
   List<Product> forOrder(StockRow row, ProductLookup? lookup) {
     final id = row['id']?.toString() ?? '';
     if (id.isEmpty) return const [];
+    final branch = _field(row, const ['branch_id', 'branchId']);
     return _products.putIfAbsent(
       id,
       () => [
         for (final item in _lines[id] ?? _asMapList(row['items']))
-          lookup?.resolve(item) ?? Product.fromApi(item),
+          if ((_field(item, const ['order_id', 'orderId']) ?? id) == id &&
+              _inBranch(item, branch))
+            lookup?.resolve(item, branchId: branch) ?? Product.fromApi(item),
       ],
     );
   }
 
+  bool _inBranch(StockRow item, String? branch) =>
+      branch == null ||
+      (_field(item, const ['branch_id', 'branchId']) ?? branch) == branch;
+
   List<Product> forLocal(StockRow entry, ProductLookup? lookup) {
     final receipt = entry['receipt'];
     if (receipt is! Map) return const [];
+    final branch = entry['body']?['branchId']?.toString();
     return [
       for (final item in _asMapList(receipt['lines']))
-        lookup?.resolve(item) ?? Product.fromApi(item),
+        if (_inBranch(item, branch))
+          lookup?.resolve(item, branchId: branch) ?? Product.fromApi(item),
     ];
   }
 
-  bool matches(List<Product> lines, String query) =>
-      lines.any((p) => (query.isEmpty || p.searchText.contains(query)));
+  void clearResolved() {
+    _products.clear();
+    categories = null;
+  }
+}
 
-  void clearResolved() => _products.clear();
+// A queued receipt can have just the category name. Match it to a code
+// only if that name identifies a single category in this branch's invoices.
+class _InvoiceCategories {
+  _InvoiceCategories(Iterable<Product> lines) {
+    final codes = <String, String>{};
+    final names = <String, String>{};
+    for (final p in lines) {
+      final name = p.categoryName.toLowerCase();
+      final code = p.categoryCode;
+      if (code.isEmpty) {
+        names[name] = p.categoryName.isEmpty ? 'Ангилалгүй' : p.categoryName;
+      } else {
+        if (name.isNotEmpty) {
+          _byName.update(
+            name,
+            (old) => old == code ? code : null,
+            ifAbsent: () => code,
+          );
+          codes[code] = p.categoryName;
+        } else {
+          codes.putIfAbsent(code, () => code);
+        }
+      }
+    }
+    final entries =
+        <String, String>{
+          for (final e in codes.entries)
+            'code:${e.key}':
+                _byName[e.value.toLowerCase()] == null && e.value != e.key
+                ? '${e.value} · ${e.key}'
+                : e.value,
+          for (final e in names.entries)
+            if (_byName[e.key] == null) 'name:${e.key}': e.value,
+        }.entries.toList()..sort(
+          (a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()),
+        );
+    options.addEntries(entries);
+  }
+
+  final _byName = <String, String?>{};
+  final options = <String, String>{'all': 'Бүх ангилал'};
+
+  String id(Product p) {
+    final name = p.categoryName.toLowerCase();
+    final code = p.categoryCode.isEmpty ? _byName[name] : p.categoryCode;
+    return code == null ? 'name:$name' : 'code:$code';
+  }
 }
 
 extension _OutgoingProducts on _ZarlagaInvoicePageState {
+  _InvoiceCategories get invoiceCategories =>
+      productIndex.categories ??= _InvoiceCategories(
+        orders
+            .expand((order) => productIndex.forOrder(order, widget.lookup))
+            .followedBy(
+              branchReceipts.expand(
+                (entry) => productIndex.forLocal(entry, widget.lookup),
+              ),
+            ),
+      );
+
+  bool _inCategory(Product p) =>
+      selectedCategory == null || invoiceCategories.id(p) == selectedCategory;
+
+  // When a search describes a product, it must match the same line as
+  // the category. A header match (customer, number) still covers the order.
+  bool matchesLines(List<Product> lines, String query) => lines.any(
+    (p) => _inCategory(p) && (query.isEmpty || p.searchText.contains(query)),
+  );
+
   File? get _indexFile {
     final owner = widget.accountId, branch = widget.branchId;
     if (owner == null || owner.isEmpty || branch == null || branch.isEmpty)
@@ -144,6 +224,58 @@ extension _OutgoingProducts on _ZarlagaInvoicePageState {
 
   Widget previewProducts(List<Product> items) {
     if (items.isEmpty) return const SizedBox.shrink();
+    if (selectedCategory != null) {
+      final selected = items.where(_inCategory).toList();
+      return Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: activeSurface,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${selected.length}/${items.length} мөр · Дүн нь бүтэн баримтынх',
+              style: const TextStyle(fontSize: 12, color: muted),
+            ),
+            for (final p in selected) ...[
+              const SizedBox(height: 6),
+              Text(
+                _productSummary([
+                  p.bothNames,
+                  _productValue(p.apiStock, const ['variant_name', 'variant']),
+                  if (p.lotNumber.isNotEmpty) 'LOT ${p.lotNumber}',
+                  if (p.quantity > 0) '× ${_stockText(p.quantity)}',
+                ]),
+                style: const TextStyle(
+                  color: ink,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.place_outlined, size: 16, color: green),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      p.location().isEmpty
+                          ? 'Байршил тодорхойгүй'
+                          : p.location(),
+                      style: const TextStyle(fontSize: 12, color: green),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(
@@ -181,23 +313,23 @@ StockRow _productFields(StockRow row) => {
     'product_display_name',
     'product_mn_name',
     'english_name',
-    'category_code',
-    'category_name',
     'variant_id',
     'product_variant_id',
     'variant_name',
     'variant_code',
     'barcode',
     'warehouse_id',
-    'warehouse_name',
     'in_invoice_id',
     'stock_id',
-    'section_name',
-    'shelf_label',
     'size_name',
     'color_name',
   ])
     if (row[k] is String || row[k] is num) k: row[k],
+  'category_code': _productCategoryCode(row),
+  'category_name': _productCategoryName(row),
+  'warehouse_name': _productValue(row, _warehouses),
+  'section_name': _productValue(row, _sectionNames),
+  'shelf_label': _productValue(row, _shelfLabels),
   'lot_number': _issuedLot(row),
 };
 

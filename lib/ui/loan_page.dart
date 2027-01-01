@@ -49,6 +49,7 @@ class _PosLoans extends StatefulWidget {
     required this.server,
     this.access,
     required this.book,
+    this.currentBook,
     required this.available,
     required this.readError,
     required this.companies,
@@ -57,6 +58,7 @@ class _PosLoans extends StatefulWidget {
     required this.save,
   });
   final LoanBook book;
+  final LoanBook Function()? currentBook;
   final String? accountId;
   final OyudentApi api;
   final String seller;
@@ -74,6 +76,7 @@ class _PosLoans extends StatefulWidget {
 }
 
 class _PosLoansState extends State<_PosLoans> {
+  String? recentAgreementId;
   bool busy = false;
   bool aiEnabled = false;
   String? syncStatus;
@@ -177,15 +180,18 @@ class _PosLoansState extends State<_PosLoans> {
 
   Future<void> editDraft([LoanDraft? draft, LoanImportItem? original]) async {
     if (!widget.available || widget.readError) return;
+    LoanDraft? saved;
     final confirmed = await _editLocalDraft(
       context,
       widget,
       draft,
       company,
       original: original,
+      onSaved: (d) => saved = d,
     );
     if (!mounted || confirmed == null) return;
     setState(() {
+      recentAgreementId = confirmed ? saved?.id : null;
       company = null;
       filter = null;
       query = '';
@@ -537,7 +543,7 @@ class _PosLoansState extends State<_PosLoans> {
                 '${loan.rows.where((r) => r.open == 0).length}/${loan.rows.length} төлөлт',
               ),
               if (loan.agreement case final agreement?)
-                _LoanWordButton(agreement, enabled: !busy),
+                _LoanWordButton(agreement, source: widget, enabled: !busy),
               if (loan.agreement case final agreement?)
                 OutlinedButton.icon(
                   onPressed: busy
@@ -586,6 +592,12 @@ class _PosLoansState extends State<_PosLoans> {
         ?.openOrderDues;
     final serverOnly = mode == _LoanTab.contracts;
     final localOnly = mode == _LoanTab.local && widget.server != null;
+    final recent = recentAgreementId == null
+        ? null
+        : book.loans
+              .where((loan) => loan.agreement?.id == recentAgreementId)
+              .firstOrNull
+              ?.agreement;
     final sources = {
       for (final row in book.review)
         if (row.isNotEmpty) row.first: row,
@@ -716,6 +728,37 @@ class _PosLoansState extends State<_PosLoans> {
             ),
           ],
         ),
+        if (recent != null)
+          Card(
+            color: activeSurface,
+            margin: const EdgeInsets.only(top: 12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  Text(
+                    'Гэрээ бүртгэгдлээ · ${recent.source} · ${loanDate(recent.agreementDate)}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  _LoanWordButton(
+                    recent,
+                    source: widget,
+                    enabled: !busy,
+                    recent: true,
+                  ),
+                  IconButton(
+                    tooltip: 'Хаах',
+                    onPressed: () => setState(() => recentAgreementId = null),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ),
         const SizedBox(height: 14),
         Wrap(
           spacing: 12,

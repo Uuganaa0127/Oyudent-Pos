@@ -84,6 +84,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   var payments = _InvoicePayments([], null, null);
   bool deliveredOnly = false;
   String? selectedStatus;
+  String? selectedCategory;
   DateTimeRange? dateRange;
   String rangePreset = 'all';
   PaymentState? filter;
@@ -128,6 +129,9 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   void didUpdateWidget(ZarlagaInvoicePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.lookup != widget.lookup) productIndex.clearResolved();
+    if (oldWidget.localOrders != widget.localOrders) {
+      productIndex.categories = null;
+    }
     if (oldWidget.accountId != widget.accountId ||
         oldWidget.branchId != widget.branchId ||
         oldWidget.directory?.path != widget.directory?.path ||
@@ -141,6 +145,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
   Future<void> _start({Future<List<StockRow>?>? initialHistory}) async {
     final scope = ++revision;
     productIndex.reset();
+    selectedCategory = null;
     _detailAvailability.clear();
     pending.clear();
     busyOrderIds.clear();
@@ -158,6 +163,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         error = null;
         final saved = await source.readResponsive();
         if (!mounted || scope != revision) return;
+        productIndex.clearResolved();
         orders = saved;
         cachedAt = source.updatedAt;
         payments = _InvoicePayments(
@@ -187,8 +193,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     }
     if (offline) {
       setState(() => loading = false);
-      if (orders.isNotEmpty && widget.lookup != null)
-        unawaited(loadInvoiceProducts());
+      if (orders.isNotEmpty) unawaited(loadInvoiceProducts());
     } else {
       await _loadOrders(initialHistory: initialHistory);
     }
@@ -205,6 +210,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     final source = deliveredOnly ? payments.rows : orders;
     if (query.isEmpty &&
         dateRange == null &&
+        selectedCategory == null &&
         selectedStatus == null &&
         (deliveredOnly || filter == null))
       return source;
@@ -226,10 +232,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           ].any(
             (value) => (value ?? '').toString().toLowerCase().contains(query),
           );
-      if (headerMatches) return true;
-      return productIndex.matches(
+      if (headerMatches && selectedCategory == null) return true;
+      return matchesLines(
         productIndex.forOrder(order, widget.lookup),
-        query,
+        headerMatches ? '' : query,
       );
     }).toList();
   }
@@ -315,6 +321,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
         if (!mounted || load != revision) return;
         setState(() {
           _detailAvailability.clear();
+          productIndex.clearResolved();
           orders = rows;
           payments = next;
           showingCache = false;
@@ -922,11 +929,8 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     }
   }
 
-  List<LoanRow> get _localMatches {
-    if (deliveredOnly ||
-        (filter != null && filter != PaymentState.unknown) ||
-        (selectedStatus != null && selectedStatus != 'LOCAL') ||
-        widget.localOrders.isEmpty ||
+  Iterable<LoanRow> get branchReceipts {
+    if (widget.localOrders.isEmpty ||
         widget.accountId?.isNotEmpty != true ||
         widget.branchId == null) {
       return const [];
@@ -934,7 +938,6 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
     final known = {
       for (final row in orders) row['id'].toString().toLowerCase(),
     };
-    final query = search.toLowerCase();
     return widget.localOrders.where((entry) {
       final body = entry['body'];
       final receipt = entry['receipt'];
@@ -942,11 +945,22 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           receipt is! Map ||
           body['branchId']?.toString() != widget.branchId)
         return false;
+      return entry['sent'] != true ||
+          !known.contains(body['requestId']?.toString().toLowerCase());
+    });
+  }
+
+  List<LoanRow> get _localMatches {
+    if (deliveredOnly ||
+        (filter != null && filter != PaymentState.unknown) ||
+        (selectedStatus != null && selectedStatus != 'LOCAL')) {
+      return const [];
+    }
+    final query = search.toLowerCase();
+    return branchReceipts.where((entry) {
+      final body = entry['body'] as Map;
+      final receipt = entry['receipt'] as Map;
       if (!withinDates({'invoice_date': body['invoiceDate']})) return false;
-      if (entry['sent'] == true &&
-          known.contains(body['requestId']?.toString().toLowerCase())) {
-        return false;
-      }
       final headerMatches =
           query.isEmpty ||
           [
@@ -954,10 +968,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             receipt['buyer'],
             receipt['register'],
           ].any((v) => v?.toString().toLowerCase().contains(query) == true);
-      if (headerMatches) return true;
-      return productIndex.matches(
+      if (headerMatches && selectedCategory == null) return true;
+      return matchesLines(
         productIndex.forLocal(entry, widget.lookup),
-        query,
+        headerMatches ? '' : query,
       );
     }).toList();
   }
@@ -1112,8 +1126,10 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
             ),
           ),
         ),
-        if (loading && !showColdStart) const LinearProgressIndicator(),
-        if (productIndex.partial && search.isNotEmpty)
+        if ((loading || productIndex.busy) && !showColdStart)
+          const LinearProgressIndicator(),
+        if (productIndex.partial &&
+            (search.isNotEmpty || selectedCategory != null))
           const Text(
             'Барааны мэдээлэл дутуу тул зөвхөн татсан мөрөөр шүүж байна.',
             style: TextStyle(color: warningInk),
@@ -1142,6 +1158,8 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                     ],
                   ),
                 )
+              : visible.isEmpty && local.isEmpty && productIndex.busy
+              ? const _BusyBar('Барааны мөрүүдийг ачаалж байна…')
               : visible.isEmpty && local.isEmpty
               ? const Center(child: Text('Тохирох баримт олдсонгүй.'))
               : ListView.separated(
@@ -1149,6 +1167,7 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
                   key: ValueKey((
                     deliveredOnly,
                     selectedStatus,
+                    selectedCategory,
                     dateRange,
                     filter,
                     search,
@@ -1309,6 +1328,8 @@ class _ZarlagaInvoicePageState extends State<ZarlagaInvoicePage> {
           ),
           const SizedBox(height: 8),
           invoiceGrid(row),
+          if (selectedCategory != null)
+            previewProducts(productIndex.forOrder(row, widget.lookup)),
           Wrap(
             spacing: 8,
             children: [

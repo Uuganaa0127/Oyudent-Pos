@@ -23,6 +23,9 @@ class _Preflight {
   _Preflight(LoanBook book) : snapshot = LoanSnapshot.cached(book) {
     for (final loan in book.loans) {
       counts[loan] = (counts[loan] ?? 0) + 1;
+      for (final key in loan.numberKeys) {
+        numberCounts[key] = (numberCounts[key] ?? 0) + 1;
+      }
       if (loan.agreement case final draft?) addId(draft.id);
     }
     for (final draft in book.drafts) {
@@ -36,6 +39,7 @@ class _Preflight {
 
   final LoanSnapshot snapshot;
   final counts = <Loan, int>{};
+  final numberCounts = <String, int>{};
   final ids = <String, int>{};
   final draftKeys = <String?>{};
 
@@ -62,6 +66,9 @@ class _Preflight {
         draftKeys.contains(loanContractKey(loan.name)) ||
         (draft != null && draftKeys.contains(_draftKey(draft)))) {
       return 'Энэ компьютерт ижил гэрээ эсвэл ноорог байна.';
+    }
+    if (loan.numberKeys.any((key) => numberCounts[key] != 1)) {
+      return loanNumberInUse;
     }
     if (draft != null) {
       draft.validate();
@@ -161,7 +168,7 @@ Future<({LoanBook book, int synced, List<String> issues})> pushLoanContracts(
       if (!ready()) break;
       before = await LoanSnapshot.fetch(server);
       if (!ready()) break;
-      final duplicate = before.duplicateReason(loan);
+      final duplicate = before.registrationProblem(loan);
       if (duplicate != null) {
         issue(duplicate);
         continue;
@@ -189,6 +196,9 @@ Future<({LoanBook book, int synced, List<String> issues})> pushLoanContracts(
           );
           continue;
         }
+        // A Word preview involves a separate upload. Recheck after it and
+        // before committing in case another register assigned this number.
+        await server.checkNewNumber(loan.agreement!.contractNumber);
       }
     } on FormatException catch (error) {
       issue(error.message);

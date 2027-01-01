@@ -338,10 +338,16 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
   final Map<int, int> cart = {};
   final Map<int, _DispatchFields> lineDispatchFields = {};
   final Map<int, String> lineNotes = {};
-  final Map<int, double> salePrices = {};
+  final Map<int, _SalePrices> salePrices = {};
 
-  double _salePrice(int index) =>
-      salePrices[index] ?? products[index].price.toDouble();
+  _SalePrices _prices(int index) =>
+      salePrices[index] ?? _SalePrices.catalog(products[index]);
+
+  double _chargedPrice(int index, bool includeVat) =>
+      _prices(index).charged(includeVat && !products[index].vatExempt);
+
+  double _netPrice(int index, bool includeVat) =>
+      _prices(index).net(includeVat && !products[index].vatExempt);
 
   void _clearCart() {
     resetTerms();
@@ -354,11 +360,11 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
 
   Future<void> _editSalePrice(int index) async {
     final product = products[index];
-    final price = await showDialog<double>(
+    final price = await showDialog<_SalePrices>(
       context: context,
       builder: (_) => _SalePriceDialog(
         product: product,
-        price: _salePrice(index),
+        prices: _prices(index),
         withVat: withVat && !product.vatExempt,
       ),
     );
@@ -415,17 +421,18 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
 
   List<MapEntry<String, String>> get categoryOptions => _saleIndex.options;
 
-  double _lineAmount(int index, int quantity, {bool withTax = false}) =>
-      double.parse(
-        (_salePrice(index) * quantity * (withTax ? 1.1 : 1)).toStringAsFixed(2),
-      );
-  double get total =>
-      cart.entries.fold(0.0, (sum, e) => sum + _lineAmount(e.key, e.value));
+  double _amount(double unit, int quantity) =>
+      double.parse((unit * quantity).toStringAsFixed(2));
+  double _subtotal(bool includeVat) => cart.entries.fold<double>(
+    0,
+    (sum, e) => sum + _amount(_netPrice(e.key, includeVat), e.value),
+  );
+  double get total => _subtotal(_ticketVat);
   double _lineVat(int index, int quantity) => products[index].vatExempt
       ? 0
       : double.parse(
-          (_lineAmount(index, quantity, withTax: true) -
-                  _lineAmount(index, quantity))
+          (_amount(_chargedPrice(index, true), quantity) -
+                  _amount(_netPrice(index, true), quantity))
               .toStringAsFixed(2),
         );
   double _taxFor(bool includeVat) => includeVat
@@ -877,7 +884,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       }
       if (!_hasOrderIds(stock))
         throw Exception('Барааны хувилбар, агуулахыг сонгоно уу.');
-      final netPrice = _salePrice(entry.key);
+      final netPrice = _netPrice(entry.key, includeVat);
       final lineVat = includeVat ? _lineVat(entry.key, entry.value) : 0.0;
       return {
         'productId': stock['product_id'],
@@ -886,10 +893,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
         'inInvoiceId': _orderInvoiceId(stock),
         'stockId': ?_orderStockId(stock),
         'netUnitPrice': netPrice,
-        'grossUnitPrice': double.parse(
-          (includeVat && !product.vatExempt ? netPrice * 1.1 : netPrice)
-              .toStringAsFixed(8),
-        ),
+        'grossUnitPrice': _chargedPrice(entry.key, includeVat),
         'quantity': entry.value,
         'discount': 0,
         'tax': lineVat,
@@ -912,7 +916,9 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       'discount': 0,
       'invoiceDate': _formatInvoiceDate(invoiceDate),
       'dueDate': _formatInvoiceDate(invoiceDate).substring(0, 10),
-      'total': double.parse((total + invoiceTax).toStringAsFixed(2)),
+      'total': double.parse(
+        (_subtotal(includeVat) + invoiceTax).toStringAsFixed(2),
+      ),
       'note': noteController.text.trim(),
       'items': items,
       'vatBankAccountNumber': vatAccountController.text.trim(),
@@ -1464,6 +1470,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
             ], directory: widget.draftDirectory),
       seller: _receiptSeller(currentBranch),
       book: loanBook,
+      currentBook: () => loanBook,
       available: activeDraftUser?.isNotEmpty == true,
       readError: loanReadError,
       companies: apiCompanies,
@@ -2101,9 +2108,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
             product: products[e.key],
             quantity: e.value,
             withVat: withVat && !products[e.key].vatExempt,
-            price: withVat && !products[e.key].vatExempt
-                ? _salePrice(e.key) * 1.1
-                : _salePrice(e.key),
+            price: _chargedPrice(e.key, withVat),
             editPrice: apiBusy ? null : () => _editSalePrice(e.key),
             onMinus: () => _editCart(() {
               if (e.value <= 1) {
@@ -2356,6 +2361,8 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
             'product_mn_name': product.mongolianName,
           if (product.categoryName.isNotEmpty)
             'category_name': product.categoryName,
+          if (product.categoryCode.isNotEmpty)
+            'category_code': product.categoryCode,
           if (product.warehouseName.isNotEmpty)
             'warehouse_name': product.warehouseName,
           if (product.sectionName.isNotEmpty)
@@ -2371,10 +2378,10 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
           'lot': lineDispatchFields[entry.key]?.lot ?? _stockLot(stock),
           'expiry': lineDispatchFields[entry.key]?.expiry ?? _lotExpiry(stock),
           'quantity': entry.value,
-          'unitPrice': _salePrice(entry.key),
+          'unitPrice': _netPrice(entry.key, includeVat),
         };
       }).toList();
-      final receiptSubtotal = total;
+      final receiptSubtotal = _subtotal(includeVat);
       final receiptTax = _taxFor(includeVat);
       final receiptTotal = receiptSubtotal + receiptTax;
       final company = apiCompanies.cast<Map<String, dynamic>?>().firstWhere(

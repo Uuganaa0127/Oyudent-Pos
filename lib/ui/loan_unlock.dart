@@ -271,6 +271,7 @@ class _OfflineLoansState extends State<_OfflineLoans>
           access: grant.access,
           settingsFile: _posFile('loan-settings', [grant.accountId]),
           book: book,
+          currentBook: () => book,
           available: !readError,
           readError: readError,
           companies: const [],

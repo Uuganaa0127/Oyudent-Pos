@@ -111,6 +111,7 @@ Future<void> withCashier(
           ],
         },
         '/product/list' || '/ref-data/PRODUCT_CATEGORY' => [],
+        '/loan-tracker/loans' => {'items': [], 'total': 0},
         '/order/list' => orders,
         '/order/item/list' => [],
         '/order/detail/101' => {...orders.first, 'items': []},

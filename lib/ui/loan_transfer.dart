@@ -8,6 +8,39 @@ String _loanTransferError(Object error) => switch (error) {
 
 enum _WordResult { drafts, uploaded }
 
+extension _NewAgreementChecks on _PosLoans {
+  LoanBook get latestBook => currentBook?.call() ?? book;
+
+  // A role can read contracts without permission to read payment rows. With
+  // an older sign-in that omits permissions, require an actual successful GET.
+  LoanApi? get numberServer => api.token.isEmpty || access?.loans == false
+      ? null
+      : server ?? LoanApi(api);
+
+  Future<void> verifyNumber(String number, LoanBook before) async {
+    final tracker = numberServer;
+    if (tracker == null) {
+      throw const FormatException(
+        'Дугаарыг шалгахын тулд гэрээ харах эрхтэй бүртгэлээр онлайнаар нэвтэрнэ үү.',
+      );
+    }
+    try {
+      await tracker.checkNewNumber(number);
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException(
+        'Дугаарыг серверээс шалгаж чадсангүй. Ноорог хадгалаад дахин оролдоно уу.',
+      );
+    }
+    if (!identical(before, latestBook)) {
+      throw const FormatException(
+        'Гэрээний жагсаалт өөрчлөгдлөө. Дахин шалгана уу.',
+      );
+    }
+  }
+}
+
 Future<bool?> _editLocalDraft(
   BuildContext context,
   _PosLoans widget,
@@ -19,7 +52,7 @@ Future<bool?> _editLocalDraft(
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _LoanDraftEditor(
+    builder: (editor) => _LoanDraftEditor(
       draft: draft,
       products: widget.products,
       seller: widget.seller == '—' ? '' : widget.seller,
@@ -28,8 +61,16 @@ Future<bool?> _editLocalDraft(
       companies: widget.companies,
       initialCompany: company,
       chooseCompany: widget.chooseCompany,
-      save: (value, confirm) {
-        var next = widget.book.saveDraft(value);
+      source: widget,
+      save: (value, confirm) async {
+        final before = widget.latestBook;
+        var next = before.saveDraft(value);
+        if (confirm) await widget.verifyNumber(value.contractNumber, before);
+        if (!editor.mounted ||
+            !context.mounted ||
+            ModalRoute.isCurrentOf(editor) != true) {
+          return false;
+        }
         if (original != null) next = widget.retainWord(next, original);
         final saved = widget.save(confirm ? next.confirmDraft(value.id) : next);
         if (saved) onSaved?.call(value);
@@ -341,13 +382,18 @@ Future<bool> _previewExcel(
       if (server != null) {
         final current = await LoanSnapshot.fetch(server);
         final candidate = loans.singleWhere((l) => l.name == entry.key);
-        final duplicate = current.duplicateReason(candidate);
+        final duplicate = current.registrationProblem(candidate);
         if (duplicate != null) {
           errors.add(duplicate);
           continue;
         }
-        if (!context.mounted) return false;
+      } else {
+        final candidate = loans.singleWhere((l) => l.name == entry.key);
+        for (final number in candidate.numberKeys) {
+          await LoanApi(source.api).checkNewNumber(number);
+        }
       }
+      if (!context.mounted) return false;
       if (await entry.value.commit() == 1) {
         saved.add(entry.key);
       } else {

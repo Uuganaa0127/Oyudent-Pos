@@ -102,6 +102,101 @@ class _Tracker {
 }
 
 void main() {
+  for (final canRead in [true, false]) {
+    testWidgets(
+      canRead
+          ? 'Contracts-only reader checks numbers even without payment permission'
+          : 'Cashier without contract access can save a draft only',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 850);
+        addTearDown(tester.view.reset);
+        final dir = Directory.systemTemp.createTempSync('agreement-number-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final tracker = _Tracker();
+        Future<void> tap(String label) async {
+          final item = find.text(label).first;
+          await tester.ensureVisible(item);
+          await tester.tap(item);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> type(String label, String value) async {
+          final item = find.byKey(ValueKey(label));
+          await tester.ensureVisible(item);
+          await tester.enterText(item, value);
+          await tester.pumpAndSettle();
+        }
+
+        await http.runWithClient(
+          () async {
+            await tester.pumpWidget(
+              MaterialApp(
+                home: PosShell(
+                  initialToken: 'fixture',
+                  accountId: 'cashier',
+                  draftDirectory: dir,
+                  loanAccess: LoanAccess({
+                    'perms': [if (canRead) 'GET_API_V1_LOAN_TRACKER_LOANS'],
+                  }),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tap('Зээл');
+            await tester.tap(find.byKey(const ValueKey('loan-tab-local')));
+            await tester.pumpAndSettle();
+            await tap('Шинэ зээл');
+            await type('Гэрээний дугаар', 'C-17');
+            await type('Зээлдэгчийн нэр', 'Local test');
+            await type('Нийт үнэ (₮)', '900000');
+            await tap('Хуваарь хянах');
+            if (!canRead) {
+              expect(
+                tester
+                    .widget<FilledButton>(
+                      find.widgetWithText(FilledButton, 'Баталж бүртгэх'),
+                    )
+                    .onPressed,
+                isNull,
+              );
+              await tap('Ноорог хадгалах');
+              expect(find.text('Зээлийн ноорог (1)'), findsOneWidget);
+              expect(tracker.uploads, isEmpty);
+              return;
+            }
+            tracker.add(_loan(name: 'Unrelated buyer №c-17'));
+            await tap('Баталж бүртгэх');
+            expect(find.text(loanNumberInUse), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('recent-agreement-word')),
+              findsNothing,
+            );
+            await tap('Засах');
+            await type('Гэрээний дугаар', 'C-18');
+            await tap('Хуваарь хянах');
+            await tap('Баталж бүртгэх');
+            expect(
+              find.byKey(const ValueKey('recent-agreement-word')),
+              findsOneWidget,
+            );
+            expect(tracker.uploads, isEmpty);
+            expect(tester.takeException(), isNull);
+          },
+          () => MockClient((r) async {
+            if (r.url.path.endsWith('/branch/ref')) {
+              return http.Response(
+                '{"data":[{"id":"a","name":"Branch"}]}',
+                200,
+              );
+            }
+            return tracker.call(r);
+          }),
+        );
+      },
+    );
+  }
+
   testWidgets(
     'Read-only access leaves local contracts queued and never records a full sync',
     (t) async {
